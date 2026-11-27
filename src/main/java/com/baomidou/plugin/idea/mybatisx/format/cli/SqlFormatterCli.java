@@ -91,9 +91,21 @@ public final class SqlFormatterCli {
     public static int execute(String[] args, PrintStream out, PrintStream err) {
         try {
             CliOptions opts = parseArgs(args);
-            SqlFormatterConfig config = opts.configPath != null
-                ? ConfigLoader.load(opts.configPath)
-                : SqlFormatterConfig.defaults();
+            SqlFormatterConfig config;
+            if (opts.configPath != null) {
+                config = ConfigLoader.load(opts.configPath);
+            } else {
+                Path cwd = Paths.get("").toAbsolutePath().normalize();
+                Path firstTarget = opts.targets.isEmpty() ? null : opts.targets.get(0).toAbsolutePath().normalize();
+                List<Path> discovered = ConfigLoader.discoverProjectConfigFiles(cwd, firstTarget);
+                if (firstTarget != null && !firstTarget.startsWith(cwd)) {
+                    Path targetDir = Files.isDirectory(firstTarget) ? firstTarget : firstTarget.getParent();
+                    discovered.addAll(ConfigLoader.discoverProjectConfigFiles(targetDir, null));
+                }
+                config = discovered.isEmpty()
+                    ? SqlFormatterConfig.defaults()
+                    : ConfigLoader.loadMerged(SqlFormatterConfig.defaults(), discovered.toArray(new Path[0]));
+            }
 
             if (opts.dialect != null && !opts.dialect.isBlank()) {
                 config.setDialect(opts.dialect);

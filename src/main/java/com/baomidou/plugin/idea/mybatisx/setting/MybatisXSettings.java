@@ -39,6 +39,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      * 强制找字段
      */
     private Boolean forceFindField;
+    /**
+     * SQL 格式化全局配置
+     */
+    private SqlFormatterSettingsState sqlFormatter;
 
     /**
      * Gets instance.
@@ -66,7 +70,17 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         if (service.forceFindField == null) {
             service.forceFindField = Boolean.TRUE;
         }
+        if (service.sqlFormatter == null) {
+            service.sqlFormatter = new SqlFormatterSettingsState();
+        }
         return service;
+    }
+
+    public SqlFormatterSettingsState getSqlFormatter() {
+        if (sqlFormatter == null) {
+            sqlFormatter = new SqlFormatterSettingsState();
+        }
+        return sqlFormatter;
     }
 
     @Nullable

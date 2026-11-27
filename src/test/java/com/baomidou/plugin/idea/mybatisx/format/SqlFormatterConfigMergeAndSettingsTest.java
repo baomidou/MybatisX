@@ -1,0 +1,230 @@
+package com.baomidou.plugin.idea.mybatisx.format;
+
+import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterProjectResolver.ResolveResult;
+import com.baomidou.plugin.idea.mybatisx.format.config.CaseOption;
+import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
+import com.baomidou.plugin.idea.mybatisx.format.config.ConfigLoader;
+import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
+import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
+import com.baomidou.plugin.idea.mybatisx.format.config.OperatorPosition;
+import com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode;
+import com.baomidou.plugin.idea.mybatisx.format.config.SemicolonMode;
+import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig;
+import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig.ResolvedFormatConfig;
+import com.baomidou.plugin.idea.mybatisx.format.config.StylePreset;
+import com.baomidou.plugin.idea.mybatisx.setting.SqlFormatterSettingsState;
+import org.junit.Rule;
+import org.junit.Test;
+import org.junit.rules.TemporaryFolder;
+
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertTrue;
+
+public class SqlFormatterConfigMergeAndSettingsTest {
+
+    @Rule
+    public TemporaryFolder tempFolder = new TemporaryFolder();
+
+    @Test
+    public void testGlobalSettingsStatePreservesPresetInheritanceAndOverrides() {
+        SqlFormatterConfig uiEdited = SqlFormatterConfig.defaults();
+        uiEdited.setDialect("mysql");
+        uiEdited.getStyle().setPreset(StylePreset.STANDARD);
+        // Matches STANDARD baseline -> stored as null
+        uiEdited.getStyle().setIndentSize(4);
+        uiEdited.getStyle().setMaxLineLength(100);
+        // Differs from STANDARD baseline -> stored explicitly
+        uiEdited.getStyle().getCaseConfig().setKeywords(CaseOption.LOWER);
+        uiEdited.getStyle().getNewlines().setCommaPosition(CommaPosition.BEFORE);
+        uiEdited.getMybatis().setFormatDynamicTags(false);
+        uiEdited.putCustomDialect("gaussdb", new CustomDialectConfig()
+            .setExtendsDialect("postgresql")
+            .setExtraKeywords(List.of("DISTRIBUTE BY"))
+            .setIdentifierQuote("\""));
+
+        SqlFormatterSettingsState state = new SqlFormatterSettingsState();
+        state.applyFrom(uiEdited);
+
+        assertEquals("mysql", state.getDialect());
+        assertEquals("STANDARD", state.getPreset());
+        assertNull(state.getIndentSize());
+        assertNull(state.getMaxLineLength());
+        assertEquals("LOWER", state.getKeywordCase());
+        assertEquals("BEFORE", state.getCommaPosition());
+        assertEquals(Boolean.FALSE, state.getFormatDynamicTags());
+        assertNotNull(state.getCustomDialects().get("gaussdb"));
+
+        SqlFormatterConfig restored = state.toSqlFormatterConfig();
+        ResolvedFormatConfig resolved = restored.resolve();
+        assertEquals("mysql", resolved.getDialect());
+        assertEquals(StylePreset.STANDARD, resolved.getPreset());
+        assertEquals(4, resolved.getIndentSize());
+        assertEquals(CaseOption.LOWER, resolved.getKeywordCase());
+        assertEquals(CommaPosition.BEFORE, resolved.getCommaPosition());
+        assertFalse(resolved.isFormatDynamicTags());
+        assertTrue(resolved.isPreservePlaceholders());
+
+        // Switching project preset to COMPACT inherits COMPACT indentSize=2 since global indentSize matched STANDARD baseline
+        SqlFormatterConfig projectOverlay = ConfigLoader.loadFromYaml("""
+            style:
+              preset: compact
+            """);
+        ResolvedFormatConfig mergedResolved = SqlFormatterConfig.merge(restored, projectOverlay).resolve();
+        assertEquals("mysql", mergedResolved.getDialect());
+        assertEquals(StylePreset.COMPACT, mergedResolved.getPreset());
+        assertEquals(2, mergedResolved.getIndentSize());
+        assertEquals(SelectColumnsMode.AUTO, mergedResolved.getSelectColumns());
+        // Global explicit overrides remain active unless overridden by .sqlformat
+        assertEquals(CaseOption.LOWER, mergedResolved.getKeywordCase());
+        assertEquals(CommaPosition.BEFORE, mergedResolved.getCommaPosition());
+        assertFalse(mergedResolved.isFormatDynamicTags());
+    }
+
+    @Test
+    public void testProjectSqlformatYamlAndJsonMergeWithHigherPriority() throws Exception {
+        SqlFormatterSettingsState globalState = new SqlFormatterSettingsState();
+        globalState.setDialect("mysql");
+        globalState.setPreset("ALIGNED");
+        globalState.setKeywordCase("UPPER");
+        globalState.setFormatDynamicTags(true);
+        SqlFormatterSettingsState.CustomDialectState globalCustom = new SqlFormatterSettingsState.CustomDialectState();
+        globalCustom.setExtendsDialect("postgresql");
+        globalCustom.setExtraKeywords(List.of("DISTRIBUTE BY"));
+        globalCustom.setIdentifierQuote("\"");
+        globalState.getCustomDialects().put("gaussdb", globalCustom);
+
+        SqlFormatterConfig globalConfig = globalState.toSqlFormatterConfig();
+
+        Path projectRoot = tempFolder.newFolder("project-yaml").toPath();
+        Path sqlFormatFile = projectRoot.resolve(".sqlformat");
+        Files.writeString(sqlFormatFile, """
+            # Project-level SQL formatter overrides
+            style:
+              indentSize: 2
+              case:
+                keywords: lower
+              semicolon: always
+            customDialects:
+              gaussdb:
+                extraFunctions:
+                  - GAUSS_HASH
+              dm8:
+                extends: oracle
+                extraKeywords:
+                  - CONNECT BY
+            mybatis:
+              preservePlaceholders: false
+            """, StandardCharsets.UTF_8);
+
+        Path mapperFile = projectRoot.resolve("src/main/resources/UserMapper.xml");
+        Files.createDirectories(mapperFile.getParent());
+        Files.writeString(mapperFile, "<mapper/>", StandardCharsets.UTF_8);
+
+        ResolveResult result = SqlFormatterProjectResolver.resolve(globalConfig, projectRoot, mapperFile);
+        assertTrue(result.getWarnings().isEmpty());
+        assertEquals(List.of(sqlFormatFile.toAbsolutePath().normalize()), result.getAppliedProjectFiles());
+
+        ResolvedFormatConfig resolved = result.getConfig().resolve();
+        // Inherited from global since .sqlformat omitted dialect & preset
+        assertEquals("mysql", resolved.getDialect());
+        assertEquals(StylePreset.ALIGNED, resolved.getPreset());
+        assertEquals(KeywordAlignment.RIGHT, resolved.getKeywordAlignment());
+        assertTrue(resolved.isAlignAliases());
+        assertTrue(resolved.isFormatDynamicTags());
+        // Overridden by .sqlformat
+        assertEquals(2, resolved.getIndentSize());
+        assertEquals(CaseOption.LOWER, resolved.getKeywordCase());
+        assertEquals(SemicolonMode.ALWAYS, resolved.getSemicolon());
+        assertFalse(resolved.isPreservePlaceholders());
+
+        // Custom dialects merged
+        CustomDialectConfig gauss = resolved.getCustomDialects().get("gaussdb");
+        assertNotNull(gauss);
+        assertEquals("postgresql", gauss.getExtendsDialect());
+        assertEquals(List.of("DISTRIBUTE BY"), gauss.getExtraKeywords());
+        assertEquals(List.of("GAUSS_HASH"), gauss.getExtraFunctions());
+        assertNotNull(resolved.getCustomDialects().get("dm8"));
+
+        // JSON .sqlformat with explicit dialect: ansi overrides global mysql
+        Path jsonRoot = tempFolder.newFolder("project-json").toPath();
+        Files.writeString(jsonRoot.resolve(".sqlformat"), """
+            {
+              // Override dialect explicitly back to ansi
+              "dialect": "ansi",
+              "style": {
+                "newlines": {
+                  "logicalOperator": "after"
+                }
+              }
+            }
+            """, StandardCharsets.UTF_8);
+        ResolveResult jsonRes = SqlFormatterProjectResolver.resolve(globalConfig, jsonRoot, null);
+        ResolvedFormatConfig jsonResolved = jsonRes.getConfig().resolve();
+        assertEquals("ansi", jsonResolved.getDialect());
+        assertEquals(OperatorPosition.AFTER, jsonResolved.getLogicalOperator());
+        assertEquals(StylePreset.ALIGNED, jsonResolved.getPreset());
+    }
+
+    @Test
+    public void testSubmoduleSqlformatOverridesRootSqlformatAndInvalidFileFallsBack() throws Exception {
+        SqlFormatterConfig global = SqlFormatterConfig.defaults().setDialect("mysql");
+        Path root = tempFolder.newFolder("multi-module").toPath();
+        Path subModule = root.resolve("analytics-module");
+        Files.createDirectories(subModule);
+        Path targetSql = subModule.resolve("query.sql");
+        Files.writeString(targetSql, "select 1;", StandardCharsets.UTF_8);
+
+        Files.writeString(root.resolve(".sqlformat"), """
+            dialect: postgresql
+            style:
+              indentSize: 4
+            """, StandardCharsets.UTF_8);
+        Files.writeString(subModule.resolve(".sqlformat"), """
+            style:
+              indentSize: 2
+            """, StandardCharsets.UTF_8);
+
+        ResolveResult result = SqlFormatterProjectResolver.resolve(global, root, targetSql);
+        assertEquals(2, result.getAppliedProjectFiles().size());
+        ResolvedFormatConfig resolved = result.getConfig().resolve();
+        assertEquals("postgresql", resolved.getDialect());
+        assertEquals(2, resolved.getIndentSize());
+
+        // Broken .sqlformat falls back cleanly with warning instead of throwing
+        Path brokenRoot = tempFolder.newFolder("broken-project").toPath();
+        Files.writeString(brokenRoot.resolve(".sqlformat"), "style:\n  indentSize: 999\n", StandardCharsets.UTF_8);
+        ResolveResult brokenResult = SqlFormatterProjectResolver.resolve(global, brokenRoot, null);
+        assertFalse(brokenResult.getWarnings().isEmpty());
+        assertTrue(brokenResult.getAppliedProjectFiles().isEmpty());
+        assertEquals("mysql", brokenResult.getConfig().resolve().getDialect());
+    }
+
+    @Test
+    public void testToYamlRoundTrip() {
+        SqlFormatterConfig original = SqlFormatterConfig.defaults()
+            .setDialect("postgresql");
+        original.getStyle().setPreset(StylePreset.ALIGNED).setIndentSize(2);
+        original.putCustomDialect("my_pg", new CustomDialectConfig()
+            .setExtendsDialect("postgresql")
+            .setExtraKeywords(List.of("DISTRIBUTE BY"))
+            .setIdentifierQuote("\""));
+
+        String yaml = original.toYaml();
+        ResolvedFormatConfig reparsed = ConfigLoader.loadFromYaml(yaml).resolve();
+        ResolvedFormatConfig origResolved = original.resolve();
+
+        assertEquals(origResolved.getDialect(), reparsed.getDialect());
+        assertEquals(origResolved.getPreset(), reparsed.getPreset());
+        assertEquals(origResolved.getIndentSize(), reparsed.getIndentSize());
+        assertEquals(origResolved.getKeywordAlignment(), reparsed.getKeywordAlignment());
+        assertEquals(origResolved.getCustomDialects(), reparsed.getCustomDialects());
+    }
+}

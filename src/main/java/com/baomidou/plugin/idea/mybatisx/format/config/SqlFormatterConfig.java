@@ -2,6 +2,8 @@ package com.baomidou.plugin.idea.mybatisx.format.config;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 
 /**
@@ -10,6 +12,7 @@ import java.util.Map;
  */
 public class SqlFormatterConfig {
     private String dialect = "ansi";
+    private boolean dialectExplicit;
     private Map<String, CustomDialectConfig> customDialects = new LinkedHashMap<>();
     private StyleConfig style = new StyleConfig();
     private MybatisConfig mybatis = new MybatisConfig();
@@ -18,12 +21,84 @@ public class SqlFormatterConfig {
         return new SqlFormatterConfig();
     }
 
+    public static SqlFormatterConfig merge(SqlFormatterConfig base, SqlFormatterConfig override) {
+        SqlFormatterConfig merged = base == null ? SqlFormatterConfig.defaults() : base.copy();
+        if (override == null) {
+            return merged;
+        }
+        if (override.isDialectExplicit() && override.getDialect() != null && !override.getDialect().isBlank()) {
+            merged.setDialect(override.getDialect());
+        }
+        if (override.getCustomDialects() != null && !override.getCustomDialects().isEmpty()) {
+            for (Map.Entry<String, CustomDialectConfig> entry : override.getCustomDialects().entrySet()) {
+                if (entry.getKey() == null || entry.getKey().isBlank() || entry.getValue() == null) {
+                    continue;
+                }
+                String key = entry.getKey().trim();
+                String existingKey = findCaseInsensitiveKey(merged.customDialects, key);
+                if (existingKey != null) {
+                    CustomDialectConfig combined = merged.customDialects.get(existingKey).mergeWith(entry.getValue());
+                    if (!existingKey.equals(key)) {
+                        merged.customDialects.remove(existingKey);
+                    }
+                    merged.customDialects.put(key, combined);
+                } else {
+                    merged.customDialects.put(key, entry.getValue().mutableCopy());
+                }
+            }
+        }
+        if (override.getStyle() != null) {
+            merged.getStyle().mergeFrom(override.getStyle());
+        }
+        if (override.getMybatis() != null) {
+            merged.getMybatis().mergeFrom(override.getMybatis());
+        }
+        return merged;
+    }
+
+    private static String findCaseInsensitiveKey(Map<String, ?> map, String targetKey) {
+        if (map.containsKey(targetKey)) {
+            return targetKey;
+        }
+        for (String existing : map.keySet()) {
+            if (existing != null && existing.equalsIgnoreCase(targetKey)) {
+                return existing;
+            }
+        }
+        return null;
+    }
+
+    public SqlFormatterConfig mergeWith(SqlFormatterConfig override) {
+        return merge(this, override);
+    }
+
+    public SqlFormatterConfig copy() {
+        SqlFormatterConfig copy = new SqlFormatterConfig();
+        copy.dialect = this.dialect;
+        copy.dialectExplicit = this.dialectExplicit;
+        if (this.customDialects != null) {
+            for (Map.Entry<String, CustomDialectConfig> entry : this.customDialects.entrySet()) {
+                if (entry.getKey() != null && !entry.getKey().isBlank() && entry.getValue() != null) {
+                    copy.customDialects.put(entry.getKey().trim(), entry.getValue().mutableCopy());
+                }
+            }
+        }
+        copy.style = this.style == null ? new StyleConfig() : this.style.copy();
+        copy.mybatis = this.mybatis == null ? new MybatisConfig() : this.mybatis.copy();
+        return copy;
+    }
+
     public String getDialect() {
         return dialect;
     }
 
+    public boolean isDialectExplicit() {
+        return dialectExplicit;
+    }
+
     public SqlFormatterConfig setDialect(String dialect) {
         this.dialect = (dialect == null || dialect.isBlank()) ? "ansi" : dialect.trim();
+        this.dialectExplicit = dialect != null && !dialect.isBlank();
         return this;
     }
 
@@ -143,6 +218,94 @@ public class SqlFormatterConfig {
         );
     }
 
+    public static ResolvedFormatConfig presetDefaults(StylePreset preset) {
+        SqlFormatterConfig tmp = new SqlFormatterConfig();
+        tmp.getStyle().setPreset(preset == null ? StylePreset.STANDARD : preset);
+        return tmp.resolve();
+    }
+
+    public String toYaml() {
+        ResolvedFormatConfig resolved = resolve();
+        StringBuilder sb = new StringBuilder();
+        sb.append("dialect: ").append(yamlScalar(resolved.getDialect())).append('\n');
+        if (!resolved.getCustomDialects().isEmpty()) {
+            sb.append("customDialects:\n");
+            for (Map.Entry<String, CustomDialectConfig> entry : resolved.getCustomDialects().entrySet()) {
+                CustomDialectConfig cd = entry.getValue();
+                sb.append("  ").append(yamlScalar(entry.getKey())).append(":\n");
+                if (cd.getExtendsDialect() != null && !cd.getExtendsDialect().isBlank()) {
+                    sb.append("    extends: ").append(yamlScalar(cd.getExtendsDialect())).append('\n');
+                }
+                if (cd.getExtraKeywords() != null && !cd.getExtraKeywords().isEmpty()) {
+                    sb.append("    extraKeywords:\n");
+                    for (String kw : cd.getExtraKeywords()) {
+                        sb.append("      - ").append(yamlScalar(kw)).append('\n');
+                    }
+                }
+                if (cd.getExtraFunctions() != null && !cd.getExtraFunctions().isEmpty()) {
+                    sb.append("    extraFunctions:\n");
+                    for (String fn : cd.getExtraFunctions()) {
+                        sb.append("      - ").append(yamlScalar(fn)).append('\n');
+                    }
+                }
+                if (cd.getIdentifierQuote() != null && !cd.getIdentifierQuote().isBlank()) {
+                    sb.append("    identifierQuote: ").append(yamlScalar(cd.getIdentifierQuote())).append('\n');
+                }
+                if (cd.getStringQuote() != null && !cd.getStringQuote().isBlank()) {
+                    sb.append("    stringQuote: ").append(yamlScalar(cd.getStringQuote())).append('\n');
+                }
+            }
+        }
+        sb.append("style:\n");
+        sb.append("  preset: ").append(resolved.getPreset().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("  indentSize: ").append(resolved.getIndentSize()).append('\n');
+        sb.append("  useTabs: ").append(resolved.isUseTabs()).append('\n');
+        sb.append("  maxLineLength: ").append(resolved.getMaxLineLength()).append('\n');
+        sb.append("  case:\n");
+        sb.append("    keywords: ").append(resolved.getKeywordCase().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    functions: ").append(resolved.getFunctionCase().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    dataTypes: ").append(resolved.getDataTypeCase().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    identifiers: ").append(resolved.getIdentifierCase().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("  newlines:\n");
+        sb.append("    majorClauses: ").append(resolved.isMajorClauses()).append('\n');
+        sb.append("    selectColumns: ").append(resolved.getSelectColumns().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    commaPosition: ").append(resolved.getCommaPosition().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    joinBreak: ").append(resolved.isJoinBreak()).append('\n');
+        sb.append("    joinOnNewLine: ").append(resolved.isJoinOnNewLine()).append('\n');
+        sb.append("    logicalOperator: ").append(resolved.getLogicalOperator().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    subqueryNewline: ").append(resolved.isSubqueryNewline()).append('\n');
+        sb.append("  alignment:\n");
+        sb.append("    keywords: ").append(resolved.getKeywordAlignment().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    aliases: ").append(resolved.isAlignAliases()).append('\n');
+        sb.append("    operators: ").append(resolved.isAlignOperators()).append('\n');
+        sb.append("  semicolon: ").append(resolved.getSemicolon().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("mybatis:\n");
+        sb.append("  preservePlaceholders: ").append(resolved.isPreservePlaceholders()).append('\n');
+        sb.append("  formatDynamicTags: ").append(resolved.isFormatDynamicTags()).append('\n');
+        return sb.toString();
+    }
+
+    private static String yamlScalar(String value) {
+        if (value == null) {
+            return "null";
+        }
+        if (value.isEmpty()
+            || value.contains(":")
+            || value.contains("#")
+            || value.contains("'")
+            || value.contains("\"")
+            || value.contains("`")
+            || value.contains("[")
+            || value.contains("]")
+            || value.contains("{")
+            || value.contains("}")
+            || Character.isWhitespace(value.charAt(0))
+            || Character.isWhitespace(value.charAt(value.length() - 1))) {
+            return "'" + value.replace("'", "''") + "'";
+        }
+        return value;
+    }
+
     private static <T> T pick(T overrideValue, T fallback) {
         return overrideValue != null ? overrideValue : fallback;
     }
@@ -225,6 +388,7 @@ public class SqlFormatterConfig {
 
     public static class StyleConfig {
         private StylePreset preset = StylePreset.STANDARD;
+        private boolean presetExplicit;
         private Integer indentSize;
         private Boolean useTabs;
         private Integer maxLineLength;
@@ -237,9 +401,67 @@ public class SqlFormatterConfig {
             return preset;
         }
 
+        public boolean isPresetExplicit() {
+            return presetExplicit;
+        }
+
         public StyleConfig setPreset(StylePreset preset) {
             this.preset = preset == null ? StylePreset.STANDARD : preset;
+            this.presetExplicit = preset != null;
             return this;
+        }
+
+        public void mergeFrom(StyleConfig override) {
+            if (override == null) {
+                return;
+            }
+            if (override.presetExplicit && override.preset != null) {
+                this.setPreset(override.preset);
+            }
+            if (override.indentSize != null) {
+                this.indentSize = override.indentSize;
+            }
+            if (override.useTabs != null) {
+                this.useTabs = override.useTabs;
+            }
+            if (override.maxLineLength != null) {
+                this.maxLineLength = override.maxLineLength;
+            }
+            if (override.caseConfig != null) {
+                if (this.caseConfig == null) {
+                    this.caseConfig = new CaseConfig();
+                }
+                this.caseConfig.mergeFrom(override.caseConfig);
+            }
+            if (override.newlines != null) {
+                if (this.newlines == null) {
+                    this.newlines = new NewlinesConfig();
+                }
+                this.newlines.mergeFrom(override.newlines);
+            }
+            if (override.alignment != null) {
+                if (this.alignment == null) {
+                    this.alignment = new AlignmentConfig();
+                }
+                this.alignment.mergeFrom(override.alignment);
+            }
+            if (override.semicolon != null) {
+                this.semicolon = override.semicolon;
+            }
+        }
+
+        public StyleConfig copy() {
+            StyleConfig copy = new StyleConfig();
+            copy.preset = this.preset;
+            copy.presetExplicit = this.presetExplicit;
+            copy.indentSize = this.indentSize;
+            copy.useTabs = this.useTabs;
+            copy.maxLineLength = this.maxLineLength;
+            copy.caseConfig = this.caseConfig == null ? new CaseConfig() : this.caseConfig.copy();
+            copy.newlines = this.newlines == null ? new NewlinesConfig() : this.newlines.copy();
+            copy.alignment = this.alignment == null ? new AlignmentConfig() : this.alignment.copy();
+            copy.semicolon = this.semicolon;
+            return copy;
         }
 
         public Integer getIndentSize() {
@@ -347,6 +569,23 @@ public class SqlFormatterConfig {
             this.identifiers = identifiers;
             return this;
         }
+
+        public void mergeFrom(CaseConfig override) {
+            if (override == null) return;
+            if (override.keywords != null) this.keywords = override.keywords;
+            if (override.functions != null) this.functions = override.functions;
+            if (override.dataTypes != null) this.dataTypes = override.dataTypes;
+            if (override.identifiers != null) this.identifiers = override.identifiers;
+        }
+
+        public CaseConfig copy() {
+            CaseConfig copy = new CaseConfig();
+            copy.keywords = this.keywords;
+            copy.functions = this.functions;
+            copy.dataTypes = this.dataTypes;
+            copy.identifiers = this.identifiers;
+            return copy;
+        }
     }
 
     public static class NewlinesConfig {
@@ -420,6 +659,29 @@ public class SqlFormatterConfig {
             this.subqueryNewline = subqueryNewline;
             return this;
         }
+
+        public void mergeFrom(NewlinesConfig override) {
+            if (override == null) return;
+            if (override.majorClauses != null) this.majorClauses = override.majorClauses;
+            if (override.selectColumns != null) this.selectColumns = override.selectColumns;
+            if (override.commaPosition != null) this.commaPosition = override.commaPosition;
+            if (override.joinBreak != null) this.joinBreak = override.joinBreak;
+            if (override.joinOnNewLine != null) this.joinOnNewLine = override.joinOnNewLine;
+            if (override.logicalOperator != null) this.logicalOperator = override.logicalOperator;
+            if (override.subqueryNewline != null) this.subqueryNewline = override.subqueryNewline;
+        }
+
+        public NewlinesConfig copy() {
+            NewlinesConfig copy = new NewlinesConfig();
+            copy.majorClauses = this.majorClauses;
+            copy.selectColumns = this.selectColumns;
+            copy.commaPosition = this.commaPosition;
+            copy.joinBreak = this.joinBreak;
+            copy.joinOnNewLine = this.joinOnNewLine;
+            copy.logicalOperator = this.logicalOperator;
+            copy.subqueryNewline = this.subqueryNewline;
+            return copy;
+        }
     }
 
     public static class AlignmentConfig {
@@ -453,6 +715,21 @@ public class SqlFormatterConfig {
             this.operators = operators;
             return this;
         }
+
+        public void mergeFrom(AlignmentConfig override) {
+            if (override == null) return;
+            if (override.keywords != null) this.keywords = override.keywords;
+            if (override.aliases != null) this.aliases = override.aliases;
+            if (override.operators != null) this.operators = override.operators;
+        }
+
+        public AlignmentConfig copy() {
+            AlignmentConfig copy = new AlignmentConfig();
+            copy.keywords = this.keywords;
+            copy.aliases = this.aliases;
+            copy.operators = this.operators;
+            return copy;
+        }
     }
 
     public static class MybatisConfig {
@@ -475,6 +752,19 @@ public class SqlFormatterConfig {
         public MybatisConfig setFormatDynamicTags(Boolean formatDynamicTags) {
             this.formatDynamicTags = formatDynamicTags;
             return this;
+        }
+
+        public void mergeFrom(MybatisConfig override) {
+            if (override == null) return;
+            if (override.preservePlaceholders != null) this.preservePlaceholders = override.preservePlaceholders;
+            if (override.formatDynamicTags != null) this.formatDynamicTags = override.formatDynamicTags;
+        }
+
+        public MybatisConfig copy() {
+            MybatisConfig copy = new MybatisConfig();
+            copy.preservePlaceholders = this.preservePlaceholders;
+            copy.formatDynamicTags = this.formatDynamicTags;
+            return copy;
         }
     }
 

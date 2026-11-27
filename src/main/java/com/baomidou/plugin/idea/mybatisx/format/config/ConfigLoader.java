@@ -13,6 +13,8 @@ import java.util.Map;
  * Loads and validates {@link SqlFormatterConfig} from YAML/JSON files or strings.
  */
 public final class ConfigLoader {
+    public static final String PROJECT_CONFIG_FILE_NAME = ".sqlformat";
+
     private ConfigLoader() {
     }
 
@@ -22,6 +24,70 @@ public final class ConfigLoader {
         }
         String content = Files.readString(path, StandardCharsets.UTF_8);
         return loadAuto(content, path.getFileName().toString());
+    }
+
+    public static SqlFormatterConfig loadMerged(SqlFormatterConfig globalBase, Path... overridePaths) throws IOException {
+        SqlFormatterConfig current = globalBase == null ? SqlFormatterConfig.defaults() : globalBase.copy();
+        if (overridePaths != null) {
+            for (Path overridePath : overridePaths) {
+                if (overridePath != null && Files.isRegularFile(overridePath)) {
+                    SqlFormatterConfig overlay = load(overridePath);
+                    current = SqlFormatterConfig.merge(current, overlay);
+                }
+            }
+        }
+        current.resolve();
+        return current;
+    }
+
+    public static SqlFormatterConfig mergeFromContent(SqlFormatterConfig globalBase, String content, String fileNameHint) {
+        SqlFormatterConfig base = globalBase == null ? SqlFormatterConfig.defaults() : globalBase.copy();
+        if (content == null || content.isBlank()) {
+            base.resolve();
+            return base;
+        }
+        SqlFormatterConfig overlay = loadAuto(content, fileNameHint);
+        SqlFormatterConfig merged = SqlFormatterConfig.merge(base, overlay);
+        merged.resolve();
+        return merged;
+    }
+
+    public static List<Path> discoverProjectConfigFiles(Path projectRoot, Path targetFile) {
+        List<Path> found = new ArrayList<>();
+        Path normalizedRoot = projectRoot != null ? projectRoot.toAbsolutePath().normalize() : null;
+        if (normalizedRoot != null) {
+            Path rootCfg = normalizedRoot.resolve(PROJECT_CONFIG_FILE_NAME);
+            if (Files.isRegularFile(rootCfg)) {
+                found.add(rootCfg);
+            }
+        }
+        if (targetFile != null) {
+            Path dir = targetFile.toAbsolutePath().normalize();
+            if (!Files.isDirectory(dir)) {
+                dir = dir.getParent();
+            }
+            List<Path> nested = new ArrayList<>();
+            while (dir != null) {
+                if (normalizedRoot != null && dir.equals(normalizedRoot)) {
+                    break;
+                }
+                if (normalizedRoot != null && !dir.startsWith(normalizedRoot)) {
+                    break;
+                }
+                Path candidate = dir.resolve(PROJECT_CONFIG_FILE_NAME);
+                if (Files.isRegularFile(candidate)) {
+                    nested.add(candidate);
+                }
+                if (normalizedRoot == null) {
+                    break;
+                }
+                dir = dir.getParent();
+            }
+            for (int i = nested.size() - 1; i >= 0; i--) {
+                found.add(nested.get(i));
+            }
+        }
+        return found;
     }
 
     public static SqlFormatterConfig loadFromYaml(String yamlContent) {
