@@ -1,0 +1,69 @@
+# MybatisX SQL & MyBatis 格式化工具示例配置 (YAML)
+# 目标数据库方言：内置 ansi / mysql / postgresql / sqlserver / oracle / sqlite / bigquery / snowflake
+# 若传入未知方言（如 oceanbase / custom_db），未在 customDialects 定义时会自动回退到 ansi 并输出告警
+dialect: mysql
+
+# 动态方言继承与未知方言增量扩展
+customDialects:
+  gaussdb:
+    extends: postgresql
+    extraKeywords:
+      - DISTRIBUTE BY
+      - PARTITION BY RANGE
+    extraFunctions:
+      - PG_STAT_ACTIVITY
+    identifierQuote: '"'
+    stringQuote: "'"
+
+  company_hive:
+    extends: custom_hive_base
+    extraKeywords:
+      - CLUSTER BY
+      - SORT BY
+    extraFunctions:
+      - GET_JSON_OBJECT
+      - EXPLODE
+    identifierQuote: "`"
+    stringQuote: "'"
+
+  custom_hive_base:
+    extends: ansi
+    extraKeywords:
+      - LATERAL VIEW
+    extraFunctions:
+      - NVL
+
+# 格式化风格配置（基于 preset 基线，支持任意子项局部覆盖）
+style:
+  # 预设风格：standard | compact | aligned
+  preset: standard
+  indentSize: 4
+  useTabs: false
+  maxLineLength: 100
+
+  case:
+    keywords: upper       # upper | lower | preserve
+    functions: upper      # upper | lower | preserve
+    dataTypes: upper      # upper | lower | preserve
+    identifiers: preserve # upper | lower | preserve
+
+  newlines:
+    majorClauses: true
+    selectColumns: always   # always | never | auto
+    commaPosition: after    # after | before
+    joinBreak: true
+    joinOnNewLine: false
+    logicalOperator: before # before | after
+    subqueryNewline: true
+
+  alignment:
+    keywords: none        # none | left | right
+    aliases: false
+    operators: false
+
+  semicolon: preserve     # preserve | always | never
+
+# MyBatis 专项适配配置
+mybatis:
+  preservePlaceholders: true
+  formatDynamicTags: true

@@ -1,0 +1,156 @@
+package com.baomidou.plugin.idea.mybatisx.format;
+
+import com.baomidou.plugin.idea.mybatisx.format.config.CaseOption;
+import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
+import com.baomidou.plugin.idea.mybatisx.format.config.ConfigLoader;
+import com.baomidou.plugin.idea.mybatisx.format.config.ConfigValidationException;
+import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
+import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
+import com.baomidou.plugin.idea.mybatisx.format.config.OperatorPosition;
+import com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode;
+import com.baomidou.plugin.idea.mybatisx.format.config.SemicolonMode;
+import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig;
+import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig.ResolvedFormatConfig;
+import com.baomidou.plugin.idea.mybatisx.format.config.StylePreset;
+import org.junit.Test;
+
+import java.nio.file.Paths;
+import java.util.List;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+public class ConfigLoaderTest {
+
+    @Test
+    public void testYamlConfigWithPresetAndPartialOverrides() {
+        String yaml = """
+            # Global comment with #{placeholder} text inside comment
+            dialect: postgresql
+            customDialects:
+              gaussdb:
+                extends: postgresql
+                extraKeywords:
+                  - DISTRIBUTE BY
+                  - PARTITION BY RANGE
+                extraFunctions: [PG_STAT_ACTIVITY, CUSTOM_HASH]
+                identifierQuote: '"'
+                stringQuote: "'"
+            style:
+              preset: compact
+              indentSize: 3 # inline comment should not affect value
+              case:
+                keywords: lower
+                identifiers: preserve
+              newlines:
+                commaPosition: before
+              alignment:
+                aliases: true
+            mybatis:
+              preservePlaceholders: true
+              formatDynamicTags: false
+            """;
+
+        SqlFormatterConfig raw = ConfigLoader.loadFromYaml(yaml);
+        ResolvedFormatConfig resolved = raw.resolve();
+
+        assertEquals("postgresql", resolved.getDialect());
+        assertEquals(StylePreset.COMPACT, resolved.getPreset());
+        // Overridden fields
+        assertEquals(3, resolved.getIndentSize());
+        assertEquals(CaseOption.LOWER, resolved.getKeywordCase());
+        assertEquals(CaseOption.PRESERVE, resolved.getIdentifierCase());
+        assertEquals(CommaPosition.BEFORE, resolved.getCommaPosition());
+        assertTrue(resolved.isAlignAliases());
+        assertFalse(resolved.isFormatDynamicTags());
+        // Inherited COMPACT baseline fields not explicitly overridden
+        assertEquals(120, resolved.getMaxLineLength());
+        assertEquals(SelectColumnsMode.AUTO, resolved.getSelectColumns());
+        assertEquals(OperatorPosition.AFTER, resolved.getLogicalOperator());
+        assertFalse(resolved.isSubqueryNewline());
+        assertTrue(resolved.isPreservePlaceholders());
+
+        CustomDialectConfig gaussdb = resolved.getCustomDialects().get("gaussdb");
+        assertNotNull(gaussdb);
+        assertEquals("postgresql", gaussdb.getExtendsDialect());
+        assertEquals(List.of("DISTRIBUTE BY", "PARTITION BY RANGE"), gaussdb.getExtraKeywords());
+        assertEquals(List.of("PG_STAT_ACTIVITY", "CUSTOM_HASH"), gaussdb.getExtraFunctions());
+        assertEquals("\"", gaussdb.getIdentifierQuote());
+        assertEquals("'", gaussdb.getStringQuote());
+    }
+
+    @Test
+    public void testJsonConfigWithAlignedPresetAndDottedCustomDialect() {
+        String json = """
+            {
+              // JSON comment support
+              "dialect": "oracle",
+              "customDialects": {
+                "tsql_ext": {
+                  "extends": "sqlserver",
+                  "extraKeywords": ["OPTION", "FOR JSON PATH"],
+                  "identifierQuote": "[]"
+                }
+              },
+              "style": {
+                "preset": "aligned",
+                "useTabs": false,
+                "semicolon": "always"
+              }
+            }
+            """;
+
+        SqlFormatterConfig config = ConfigLoader.loadFromJson(json);
+        ResolvedFormatConfig resolved = config.resolve();
+
+        assertEquals("oracle", resolved.getDialect());
+        assertEquals(StylePreset.ALIGNED, resolved.getPreset());
+        assertEquals(KeywordAlignment.RIGHT, resolved.getKeywordAlignment());
+        assertEquals(CommaPosition.BEFORE, resolved.getCommaPosition());
+        assertTrue(resolved.isJoinOnNewLine());
+        assertTrue(resolved.isAlignAliases());
+        assertTrue(resolved.isAlignOperators());
+        assertEquals(SemicolonMode.ALWAYS, resolved.getSemicolon());
+        assertEquals("[]", resolved.getCustomDialects().get("tsql_ext").getIdentifierQuote());
+    }
+
+    @Test
+    public void testDottedYamlKeysAndExampleFilesLoadCleanly() throws Exception {
+        String yaml = """
+            customDialects.my_db.extends: mysql
+            customDialects.my_db.identifierQuote: "`"
+            style.preset: standard
+            style.useTabs: true
+            """;
+        ResolvedFormatConfig resolved = ConfigLoader.loadFromYaml(yaml).resolve();
+        assertTrue(resolved.isUseTabs());
+        assertEquals("\t", resolved.indentUnit());
+        assertEquals("mysql", resolved.getCustomDialects().get("my_db").getExtendsDialect());
+        assertEquals("`", resolved.getCustomDialects().get("my_db").getIdentifierQuote());
+
+        ResolvedFormatConfig exampleYaml = ConfigLoader.load(Paths.get("config/sql-formatter.example.yml")).resolve();
+        assertEquals("mysql", exampleYaml.getDialect());
+        assertEquals(StylePreset.STANDARD, exampleYaml.getPreset());
+
+        ResolvedFormatConfig exampleJson = ConfigLoader.load(Paths.get("config/sql-formatter.example.json")).resolve();
+        assertEquals("postgresql", exampleJson.getDialect());
+        assertEquals(StylePreset.ALIGNED, exampleJson.getPreset());
+    }
+
+    @Test(expected = ConfigValidationException.class)
+    public void testInvalidIndentSizeThrowsValidationException() {
+        String yaml = """
+            style:
+              indentSize: 99
+            """;
+        ConfigLoader.loadFromYaml(yaml);
+    }
+
+    @Test(expected = ConfigValidationException.class)
+    public void testInvalidPresetThrowsValidationException() {
+        String json = "{\"style\": {\"preset\": \"unknown_preset\"}}";
+        ConfigLoader.loadFromJson(json);
+    }
+}

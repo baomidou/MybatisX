@@ -71,3 +71,51 @@ tasks.withType<JavaCompile> {
 tasks.named("buildSearchableOptions").configure {
     enabled = false
 }
+
+// =========================================================================
+// SQL & MyBatis Formatter Local Gradle Orchestration Tasks
+// =========================================================================
+fun buildFormatterCliArgs(mode: String): List<String> {
+    val cliArgs = mutableListOf("--mode=$mode")
+    val targetProp = providers.gradleProperty("formatTarget").orNull
+        ?: "sample/mybatis3-demo/src/main/resources/mapper"
+    cliArgs.add("--target=$targetProp")
+    providers.gradleProperty("formatConfig").orNull?.takeIf { it.isNotBlank() }?.let {
+        cliArgs.add("--config=$it")
+    }
+    providers.gradleProperty("formatDialect").orNull?.takeIf { it.isNotBlank() }?.let {
+        cliArgs.add("--dialect=$it")
+    }
+    providers.gradleProperty("formatPreset").orNull?.takeIf { it.isNotBlank() }?.let {
+        cliArgs.add("--preset=$it")
+    }
+    return cliArgs
+}
+
+tasks.register<JavaExec>("formatSql") {
+    group = "formatting"
+    description = "Format SQL and MyBatis Mapper XML files via SqlFormatterCli."
+    dependsOn("compileJava")
+    classpath = sourceSets.main.get().output
+    mainClass.set("com.baomidou.plugin.idea.mybatisx.format.cli.SqlFormatterCli")
+    args(buildFormatterCliArgs("format"))
+}
+
+tasks.register<JavaExec>("checkSqlFormat") {
+    group = "verification"
+    description = "Verify SQL and MyBatis Mapper XML formatting and idempotency without modifying files."
+    dependsOn("compileJava")
+    classpath = sourceSets.main.get().output
+    mainClass.set("com.baomidou.plugin.idea.mybatisx.format.cli.SqlFormatterCli")
+    args(buildFormatterCliArgs("check"))
+}
+
+tasks.register<Test>("formatSqlTest") {
+    group = "verification"
+    description = "Run unit and integration tests for the SQL & MyBatis formatter engine."
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    filter {
+        includeTestsMatching("com.baomidou.plugin.idea.mybatisx.format.*")
+    }
+}

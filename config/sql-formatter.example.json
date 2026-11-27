@@ -1,0 +1,43 @@
+{
+  "dialect": "postgresql",
+  "customDialects": {
+    "gaussdb": {
+      "extends": "postgresql",
+      "extraKeywords": ["DISTRIBUTE BY", "PARTITION BY RANGE"],
+      "extraFunctions": ["PG_STAT_ACTIVITY"],
+      "identifierQuote": "\"",
+      "stringQuote": "'"
+    }
+  },
+  "style": {
+    "preset": "aligned",
+    "indentSize": 4,
+    "useTabs": false,
+    "maxLineLength": 100,
+    "case": {
+      "keywords": "upper",
+      "functions": "upper",
+      "dataTypes": "upper",
+      "identifiers": "preserve"
+    },
+    "newlines": {
+      "majorClauses": true,
+      "selectColumns": "always",
+      "commaPosition": "before",
+      "joinBreak": true,
+      "joinOnNewLine": true,
+      "logicalOperator": "before",
+      "subqueryNewline": true
+    },
+    "alignment": {
+      "keywords": "right",
+      "aliases": true,
+      "operators": true
+    },
+    "semicolon": "preserve"
+  },
+  "mybatis": {
+    "preservePlaceholders": true,
+    "formatDynamicTags": true
+  }
+}
