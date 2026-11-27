@@ -12,13 +12,15 @@ import com.intellij.codeInsight.completion.CompletionResultSet;
 import com.intellij.codeInsight.completion.CompletionUtil;
 import com.intellij.codeInsight.completion.InsertHandler;
 import com.intellij.codeInsight.completion.JavaCompletionSorting;
+import com.intellij.codeInsight.completion.PrioritizedLookupElement;
 import com.intellij.codeInsight.lookup.LookupElement;
 import com.intellij.codeInsight.lookup.LookupElementBuilder;
+import com.intellij.lang.java.JavaLanguage;
 import com.intellij.openapi.editor.Editor;
+import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.IconLoader;
-import com.intellij.openapi.util.Key;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiClass;
-import com.intellij.psi.PsiElement;
 import com.intellij.sql.dialects.SqlLanguageDialect;
 import com.intellij.sql.psi.SqlPsiFacade;
 import lombok.extern.slf4j.Slf4j;
@@ -26,7 +28,6 @@ import org.jetbrains.annotations.NotNull;
 
 import java.util.LinkedList;
 import java.util.List;
-import java.util.Objects;
 import java.util.Optional;
 import java.util.stream.Collectors;
 
@@ -39,15 +40,6 @@ import static com.baomidou.plugin.idea.mybatisx.util.Icons.IMAGES_MAPPER_METHOD_
 public class SmartJpaCompletionProvider {
 
     /**
-     * 是否找到区域管理器
-     */
-    private final Key<Boolean> FOUND_OPERATOR_MANAGER = Key.create("FOUND_OPERATOR_MANAGER");
-    /**
-     * 实际上缓存的区域管理器
-     */
-    private final Key<AreaOperateManager> OPERATOR_MANAGER = Key.create("OPERATOR_MANAGER");
-
-    /**
      * Add completion.
      *
      * @param parameters  the parameters
@@ -55,20 +47,18 @@ public class SmartJpaCompletionProvider {
      * @param mapperClass the mapper class
      */
     public void addCompletion(@NotNull final CompletionParameters parameters, @NotNull final CompletionResultSet result, PsiClass mapperClass) {
-        PsiElement originalPosition = parameters.getOriginalPosition();
-        assert originalPosition != null;
-
-
         String prefix = CompletionUtil.findJavaIdentifierPrefix(parameters);
         // 按照 mybatisplus3 > mybatisplus2 > resultMap 的顺序查找映射关系
-        final Optional<AreaOperateManager> operateManagerOptional = getAreaOperateManager(mapperClass, parameters.getEditor());
+        final Optional<AreaOperateManager> operateManagerOptional = getAreaOperateManager(mapperClass, parameters);
         if (operateManagerOptional.isEmpty()) {
             log.info("不支持的区域操作管理器, prefix: {} ", prefix);
             return;
         }
         AreaOperateManager areaOperateManager = operateManagerOptional.get();
-        // 添加排序
-        CompletionResultSet completionResultSet = JavaCompletionSorting.addJavaSorting(parameters, result);
+        // 添加排序（仅对 Java 语言启用 JavaCompletionSorting，避免干扰 Kotlin 等其他语言）
+        CompletionResultSet completionResultSet = parameters.getPosition().getLanguage().isKindOf(JavaLanguage.INSTANCE)
+            ? JavaCompletionSorting.addJavaSorting(parameters, result)
+            : result;
 
         final LinkedList<SyntaxAppender> splitList = areaOperateManager.splitAppenderByText(prefix);
 
@@ -101,24 +91,24 @@ public class SmartJpaCompletionProvider {
     }
 
     /**
-     * 在editor级别做初始化字段的缓存
+     * 初始化实体映射与方言对应的区域操作管理器
      *
-     * @param mapperClass
-     * @param editor
-     * @return
+     * @param mapperClass the mapper class
+     * @param parameters  the completion parameters
+     * @return the area operate manager
      */
     @NotNull
-    private Optional<AreaOperateManager> getAreaOperateManager(PsiClass mapperClass, @NotNull Editor editor) {
-        Boolean foundAreaOperateManager = editor.getUserData(FOUND_OPERATOR_MANAGER);
-        if (foundAreaOperateManager != null && !foundAreaOperateManager) {
+    private Optional<AreaOperateManager> getAreaOperateManager(PsiClass mapperClass, @NotNull CompletionParameters parameters) {
+        Editor editor = parameters.getEditor();
+        Project project = editor.getProject();
+        if (project == null) {
             return Optional.empty();
         }
-        EntityMappingResolverFactory entityMappingResolverFactory = new EntityMappingResolverFactory(editor.getProject());
+        EntityMappingResolverFactory entityMappingResolverFactory = new EntityMappingResolverFactory(project);
         EntityMappingHolder entityMappingHolder = entityMappingResolverFactory.searchEntity(mapperClass);
         PsiClass entityClass = entityMappingHolder.getEntityClass();
 
         if (entityClass == null) {
-            editor.putUserData(FOUND_OPERATOR_MANAGER, false);
             return Optional.empty();
         }
         // 第一次初始化
@@ -126,9 +116,17 @@ public class SmartJpaCompletionProvider {
         // 旗舰版根据配置生成, 社区版固定为mysql的形式
         DbmsAdaptor dbms = DbmsAdaptor.MYSQL;
         try {
-            SqlPsiFacade instance = SqlPsiFacade.getInstance(Objects.requireNonNull(editor.getProject()));
-            SqlLanguageDialect dialectMapping = instance.getDialectMapping(mapperClass.getContainingFile().getVirtualFile());
-            dbms = DbmsAdaptor.castOf(dialectMapping.getDbms());
+            VirtualFile virtualFile = parameters.getOriginalFile().getVirtualFile();
+            if (virtualFile == null && mapperClass.getContainingFile() != null) {
+                virtualFile = mapperClass.getContainingFile().getVirtualFile();
+            }
+            if (virtualFile != null) {
+                SqlPsiFacade instance = SqlPsiFacade.getInstance(project);
+                SqlLanguageDialect dialectMapping = instance.getDialectMapping(virtualFile);
+                if (dialectMapping != null) {
+                    dbms = DbmsAdaptor.castOf(dialectMapping.getDbms());
+                }
+            }
         } catch (NoClassDefFoundError ignore) {
         }
 
@@ -137,9 +135,6 @@ public class SmartJpaCompletionProvider {
             entityClass,
             null,
             null);
-
-        editor.putUserData(FOUND_OPERATOR_MANAGER, true);
-        editor.putUserData(OPERATOR_MANAGER, areaOperateManager);
 
         return Optional.of(areaOperateManager);
     }
@@ -160,9 +155,10 @@ public class SmartJpaCompletionProvider {
 
 
     private LookupElement buildLookupElement(final String str, InsertHandler<LookupElement> insertHandler) {
-        return LookupElementBuilder.create(str)
+        LookupElementBuilder builder = LookupElementBuilder.create(str)
             .withIcon(IconLoader.getIcon(IMAGES_MAPPER_METHOD_SVG, this.getClass()))
             .bold()
             .withInsertHandler(insertHandler);
+        return PrioritizedLookupElement.withPriority(builder, 100.0);
     }
 }

@@ -14,7 +14,11 @@ import com.intellij.openapi.editor.highlighter.HighlighterIterator;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.util.Key;
 import com.intellij.psi.CustomHighlighterTokenType;
+import com.intellij.psi.JavaPsiFacade;
 import com.intellij.psi.PsiClass;
+import com.intellij.psi.PsiClassType;
+import com.intellij.psi.PsiComment;
+import com.intellij.psi.PsiDocCommentBase;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiInvalidElementAccessException;
 import com.intellij.psi.PsiJavaCodeReferenceElement;
@@ -27,6 +31,7 @@ import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Optional;
+import java.util.regex.Pattern;
 
 /**
  * mapper的jpa方法提示
@@ -44,7 +49,7 @@ public class MapperMethodCompletionContributor extends CompletionContributor {
      */
     public static final Key<PsiClass> MAPPER = Key.create("mapper.mapper");
 
-    private static boolean inCommentOrLiteral(CompletionParameters parameters) {
+    public static boolean inCommentOrLiteral(@NotNull CompletionParameters parameters) {
         HighlighterIterator iterator = parameters.getEditor().getHighlighter().createIterator(parameters.getOffset());
         if (iterator.atEnd()) {
             return false;
@@ -114,6 +119,16 @@ public class MapperMethodCompletionContributor extends CompletionContributor {
     }
 
     /**
+     * Check whether the given {@link PsiClass} is a MyBatis/MyBatis-Plus Mapper interface.
+     *
+     * @param mapperClass candidate mapper class
+     * @return true if recognized as a mapper interface
+     */
+    public static boolean isMapperClass(PsiClass mapperClass) {
+        return resolveIfIsMapper(mapperClass).isPresent();
+    }
+
+    /**
      * Find mapper class optional.
      *
      * @param mapperClass the mapperClass
@@ -121,6 +136,11 @@ public class MapperMethodCompletionContributor extends CompletionContributor {
      */
     @NotNull
     protected Optional<PsiClass> getIfIsMapper(PsiClass mapperClass) {
+        return resolveIfIsMapper(mapperClass);
+    }
+
+    @NotNull
+    private static Optional<PsiClass> resolveIfIsMapper(PsiClass mapperClass) {
         if (mapperClass == null) {
             return Optional.empty();
         }
@@ -134,22 +154,35 @@ public class MapperMethodCompletionContributor extends CompletionContributor {
             return psiMapper;
         }
         return getMapperIfExtendsFromMybatisPlus(mapperClass);
-
-
     }
 
     @NotNull
-    private Optional<PsiClass> getMapperIfHasAnnotation(PsiClass mapperClass) {
-        // 支持 mapper 接口上面写 @Entity 注解
+    private static Optional<PsiClass> getMapperIfHasAnnotation(PsiClass mapperClass) {
+        // 支持 mapper 接口上面写 @Entity 注解（兼容 Java Javadoc 与 Kotlin KDoc）
         PsiDocComment docComment = mapperClass.getDocComment();
         if (docComment != null && docComment.findTagByName(CommentAnnotationMappingResolver.TABLE_ENTITY) != null) {
             return Optional.of(mapperClass);
+        }
+        PsiElement nav = mapperClass.getNavigationElement();
+        if (nav != null) {
+            PsiDocCommentBase docBase = PsiTreeUtil.getChildOfType(nav, PsiDocCommentBase.class);
+            String commentText = docBase != null ? docBase.getText() : null;
+            if (commentText == null) {
+                PsiComment comment = PsiTreeUtil.getChildOfType(nav, PsiComment.class);
+                if (comment != null && comment.getText().startsWith("/**")) {
+                    commentText = comment.getText();
+                }
+            }
+            if (commentText != null && Pattern.compile("@" + Pattern.quote(CommentAnnotationMappingResolver.TABLE_ENTITY) + "\\s+[\\w.$]+")
+                .matcher(commentText).find()) {
+                return Optional.of(mapperClass);
+            }
         }
         return Optional.empty();
     }
 
     @NotNull
-    private Optional<PsiClass> getMapperIfExtendsFromMybatisPlus(PsiClass mapperClass) {
+    private static Optional<PsiClass> getMapperIfExtendsFromMybatisPlus(PsiClass mapperClass) {
         final PsiReferenceList extendsList = mapperClass.getExtendsList();
         if (extendsList != null) {
             final PsiJavaCodeReferenceElement[] referenceElements = extendsList.getReferenceElements();
@@ -158,6 +191,20 @@ public class MapperMethodCompletionContributor extends CompletionContributor {
                 if (MapperMethodInspection.MYBATIS_PLUS_BASE_MAPPER_NAMES.contains(qualifiedName)) {
                     return Optional.of(mapperClass);
                 }
+            }
+        }
+        // 兼容 Kotlin LightClass (extendsList.getReferenceElements() 可能为空) 以及多层继承
+        for (PsiClassType superType : mapperClass.getExtendsListTypes()) {
+            PsiClass resolved = superType.resolve();
+            if (resolved != null && MapperMethodInspection.MYBATIS_PLUS_BASE_MAPPER_NAMES.contains(resolved.getQualifiedName())) {
+                return Optional.of(mapperClass);
+            }
+        }
+        JavaPsiFacade javaPsiFacade = JavaPsiFacade.getInstance(mapperClass.getProject());
+        for (String baseMapperName : MapperMethodInspection.MYBATIS_PLUS_BASE_MAPPER_NAMES) {
+            PsiClass baseMapperClass = javaPsiFacade.findClass(baseMapperName, mapperClass.getResolveScope());
+            if (baseMapperClass != null && mapperClass.isInheritor(baseMapperClass, true)) {
+                return Optional.of(mapperClass);
             }
         }
         return Optional.empty();

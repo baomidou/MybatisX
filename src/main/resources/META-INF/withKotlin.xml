@@ -6,6 +6,11 @@
     <extensions defaultExtensionNs="com.intellij">
         <projectService id="baomidou.KotlinService" serviceImplementation="com.baomidou.plugin.idea.mybatisx.service.KotlinService"/>
 
+        <completion.contributor id="baomidou.KotlinMapperMethodCompletionContributor"
+                                language="kotlin"
+                                order="first"
+                                implementationClass="com.baomidou.plugin.idea.mybatisx.kotlin.contributor.KotlinMapperMethodCompletionContributor"/>
+
         <codeInsight.lineMarkerProvider language="kotlin" implementationClass="com.baomidou.plugin.idea.mybatisx.provider.MapperLineKotlinMarkerProvider"/>
 
         <!-- 生成参数注解 @Param -->
