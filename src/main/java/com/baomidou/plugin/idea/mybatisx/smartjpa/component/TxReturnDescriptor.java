@@ -100,4 +100,16 @@ public class TxReturnDescriptor implements TypeDescriptor {
         }
         this.simpleName = simpleNameStr;
     }
+
+    public boolean isWrapperList() {
+        return wrapperList;
+    }
+
+    public List<String> getQualifiedName() {
+        return qualifiedName;
+    }
+
+    public String getSimpleName() {
+        return simpleName;
+    }
 }

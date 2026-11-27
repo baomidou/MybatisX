@@ -1,7 +1,31 @@
 <idea-plugin>
+    <extensions defaultExtensionNs="org.jetbrains.kotlin">
+        <supportsKotlinPluginMode supportsK2="true"/>
+    </extensions>
+
     <extensions defaultExtensionNs="com.intellij">
         <projectService id="baomidou.KotlinService" serviceImplementation="com.baomidou.plugin.idea.mybatisx.service.KotlinService"/>
 
         <codeInsight.lineMarkerProvider language="kotlin" implementationClass="com.baomidou.plugin.idea.mybatisx.provider.MapperLineKotlinMarkerProvider"/>
+
+        <!-- 生成参数注解 @Param -->
+        <intentionAction id="baomidou.KotlinGenerateParamAnnotationIntention">
+            <language>kotlin</language>
+            <className>com.baomidou.plugin.idea.mybatisx.kotlin.intention.GenerateKotlinParamAnnotationIntention</className>
+        </intentionAction>
+        <!-- 通过方法名生成对应的 查询语句 -->
+        <intentionAction id="baomidou.KotlinGenerateStatementIntention">
+            <language>kotlin</language>
+            <className>com.baomidou.plugin.idea.mybatisx.kotlin.intention.GenerateKotlinStatementIntention</className>
+        </intentionAction>
+        <!-- 根据jpa名字生成方法和xml文件内容 -->
+        <intentionAction id="baomidou.KotlinGenerateMapperMethodSmartJpaAction">
+            <language>kotlin</language>
+            <className>com.baomidou.plugin.idea.mybatisx.kotlin.smartjpa.GenerateKotlinSmartJpaAction</className>
+        </intentionAction>
+        <intentionAction id="baomidou.KotlinGenerateMapperMethodSmartAdvanceJpaAction">
+            <language>kotlin</language>
+            <className>com.baomidou.plugin.idea.mybatisx.kotlin.smartjpa.GenerateKotlinSmartJpaAdvanceAction</className>
+        </intentionAction>
     </extensions>
 </idea-plugin>

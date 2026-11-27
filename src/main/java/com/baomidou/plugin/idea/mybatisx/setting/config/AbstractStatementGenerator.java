@@ -21,11 +21,12 @@ import com.intellij.openapi.ui.popup.PopupStep;
 import com.intellij.openapi.ui.popup.util.BaseListPopupStep;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiClass;
+import com.intellij.psi.PsiClassType;
 import com.intellij.psi.PsiMethod;
 import com.intellij.psi.PsiPrimitiveType;
 import com.intellij.psi.PsiType;
 import com.intellij.psi.PsiTypes;
-import com.intellij.psi.impl.source.PsiClassReferenceType;
+import com.intellij.psi.PsiWildcardType;
 import com.intellij.psi.xml.XmlFile;
 import com.intellij.psi.xml.XmlTag;
 import com.intellij.util.CommonProcessors.CollectProcessor;
@@ -103,29 +104,36 @@ public abstract class AbstractStatementGenerator {
         // 是基本类型, 并且不是 void
         if (returnType instanceof PsiPrimitiveType && !PsiTypes.voidType().equals(returnType)) {
             return JavaUtils.findClazz(method.getProject(), Objects.requireNonNull(((PsiPrimitiveType) returnType).getBoxedTypeName()));
-        } else if (returnType instanceof PsiClassReferenceType type) {
+        } else if (returnType instanceof PsiClassType type) {
             if (type.hasParameters()) {
                 PsiType[] parameters = type.getParameters();
                 // 处理是 List 的返回结果, 将List<T> 的泛型拿出来
                 if (parameters.length == 1) {
                     PsiType parameter = parameters[0];
-                    if (parameter instanceof com.intellij.psi.PsiWildcardType wildcardType) {
-                        if (wildcardType.isExtends() && wildcardType.getBound() instanceof PsiClassReferenceType boundType) {
-                            return Optional.ofNullable(boundType.resolve());
+                    if (parameter instanceof PsiWildcardType wildcardType) {
+                        if (wildcardType.isExtends() && wildcardType.getBound() instanceof PsiClassType boundType) {
+                            return resolveNonUnit(boundType.resolve());
                         }
                         // List<?> 无界通配符不设特定 target 类
                         return Optional.empty();
                     }
                     // 通常情况 List<?> 这里一定是引用类型, 但是进入这里的来源还有检查方法,
                     // 不仅仅只是生成xml,  所以这里加一个判断.
-                    if (parameter instanceof PsiClassReferenceType) {
-                        type = (PsiClassReferenceType) parameter;
+                    if (parameter instanceof PsiClassType paramClassType) {
+                        type = paramClassType;
                     }
                 }
             }
-            return Optional.ofNullable(type.resolve());
+            return resolveNonUnit(type.resolve());
         }
         return Optional.empty();
+    }
+
+    private static Optional<PsiClass> resolveNonUnit(@Nullable PsiClass psiClass) {
+        if (psiClass == null || "kotlin.Unit".equals(psiClass.getQualifiedName())) {
+            return Optional.empty();
+        }
+        return Optional.of(psiClass);
     }
 
     /**

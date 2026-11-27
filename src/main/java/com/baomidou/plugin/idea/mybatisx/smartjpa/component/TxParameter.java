@@ -3,12 +3,16 @@ package com.baomidou.plugin.idea.mybatisx.smartjpa.component;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.common.appender.AreaSequence;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.common.appender.JdbcTypeUtils;
 import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
+import com.intellij.psi.PsiArrayType;
 import com.intellij.psi.PsiClass;
+import com.intellij.psi.PsiClassType;
 import com.intellij.psi.PsiField;
 import com.intellij.psi.PsiJavaCodeReferenceElement;
 import com.intellij.psi.PsiParameter;
 import com.intellij.psi.PsiType;
 import com.intellij.psi.PsiTypeElement;
+import com.intellij.psi.PsiTypeParameter;
+import com.intellij.psi.PsiWildcardType;
 import lombok.Getter;
 import lombok.Setter;
 import org.jetbrains.annotations.NotNull;
@@ -120,7 +124,29 @@ public class TxParameter {
                 return importClasses;
             }
         }
-        return Collections.emptyList();
+        // Kotlin LightField 等场景没有 Java PsiTypeElement，直接从 PsiType 提取导入类
+        List<String> importClasses = new ArrayList<>();
+        collectImportClassesFromType(type, importClasses);
+        return importClasses;
+    }
+
+    private static void collectImportClassesFromType(PsiType type, List<String> importClasses) {
+        if (type instanceof PsiArrayType arrayType) {
+            collectImportClassesFromType(arrayType.getComponentType(), importClasses);
+        } else if (type instanceof PsiClassType classType) {
+            PsiClass resolved = classType.resolve();
+            if (resolved != null && !(resolved instanceof PsiTypeParameter)) {
+                String qualifiedName = resolved.getQualifiedName();
+                if (qualifiedName != null && !determinePrimitive(qualifiedName)) {
+                    importClasses.add(qualifiedName);
+                }
+            }
+            for (PsiType typeParameter : classType.getParameters()) {
+                collectImportClassesFromType(typeParameter, importClasses);
+            }
+        } else if (type instanceof PsiWildcardType wildcardType && wildcardType.getBound() != null) {
+            collectImportClassesFromType(wildcardType.getBound(), importClasses);
+        }
     }
 
     private static boolean typeIsPrimitive(PsiType type) {
@@ -153,6 +179,17 @@ public class TxParameter {
                     final PsiType typeParameter = typeParameters[0];
                     byOrigin.itemContent = JdbcTypeUtils.wrapperField("item", typeParameter.getCanonicalText());
                 }
+            }
+        } else if (psiParameter.getType() instanceof PsiClassType classType) {
+            PsiType[] typeParameters = classType.getParameters();
+            if (typeParameters.length > 0) {
+                PsiType typeParameter = typeParameters[0];
+                if (typeParameter instanceof PsiWildcardType wildcardType
+                    && wildcardType.isExtends()
+                    && wildcardType.getBound() != null) {
+                    typeParameter = wildcardType.getBound();
+                }
+                byOrigin.itemContent = JdbcTypeUtils.wrapperField("item", typeParameter.getCanonicalText());
             }
         }
         return byOrigin;

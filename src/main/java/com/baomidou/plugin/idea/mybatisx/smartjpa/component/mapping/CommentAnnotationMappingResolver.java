@@ -4,13 +4,19 @@ package com.baomidou.plugin.idea.mybatisx.smartjpa.component.mapping;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.TxField;
 import com.intellij.psi.JavaPsiFacade;
 import com.intellij.psi.PsiClass;
+import com.intellij.psi.PsiComment;
+import com.intellij.psi.PsiDocCommentBase;
+import com.intellij.psi.PsiElement;
 import com.intellij.psi.javadoc.PsiDocComment;
 import com.intellij.psi.javadoc.PsiDocTag;
 import com.intellij.psi.javadoc.PsiDocTagValue;
+import com.intellij.psi.util.PsiTreeUtil;
 import org.apache.commons.lang3.StringUtils;
 
 import java.util.List;
 import java.util.Optional;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
  * 在接口上加入注释, 注释内部加入注解:  @Entity com.xx.xx.User
@@ -32,44 +38,59 @@ public class CommentAnnotationMappingResolver extends JpaMappingResolver impleme
 
     @Override
     public Optional<PsiClass> findEntity(PsiClass mapperClass) {
-        PsiDocComment docComment = mapperClass.getDocComment();
-        if (docComment != null) {
-            PsiDocTag tableEntity = docComment.findTagByName(TABLE_ENTITY);
-            if (tableEntity != null) {
-                PsiDocTagValue valueElement = tableEntity.getValueElement();
-                if (valueElement != null) {
-                    String entityText = valueElement.getText();
-                    if (StringUtils.isNotBlank(entityText)) {
-                        JavaPsiFacade instance = JavaPsiFacade.getInstance(mapperClass.getProject());
-                        PsiClass entityClass = instance.findClass(entityText, mapperClass.getResolveScope());
-                        if (entityClass != null) {
-                            return Optional.of(entityClass);
-                        }
-                    }
-                }
+        String entityText = findDocTagValue(mapperClass, TABLE_ENTITY);
+        if (StringUtils.isNotBlank(entityText)) {
+            JavaPsiFacade instance = JavaPsiFacade.getInstance(mapperClass.getProject());
+            PsiClass entityClass = instance.findClass(entityText, mapperClass.getResolveScope());
+            if (entityClass != null) {
+                return Optional.of(entityClass);
             }
         }
-
         return Optional.empty();
     }
 
     @Override
     public Optional<String> findTableName(PsiClass entityClass) {
-        PsiDocComment docComment = entityClass.getDocComment();
-        if (docComment != null) {
-            PsiDocTag tableNameTag = docComment.findTagByName(TABLE_NAME);
-            if (tableNameTag != null) {
-                PsiDocTagValue valueElement = tableNameTag.getValueElement();
-                if (valueElement != null) {
-                    String tableNameText = valueElement.getText();
-                    if (StringUtils.isNotBlank(tableNameText)) {
-                        return Optional.of(tableNameText);
-                    }
-                }
-            }
+        String tableNameText = findDocTagValue(entityClass, TABLE_NAME);
+        if (StringUtils.isNotBlank(tableNameText)) {
+            return Optional.of(tableNameText);
         }
         return getTableNameByJpa(entityClass);
     }
 
+    private String findDocTagValue(PsiClass psiClass, String tagName) {
+        if (psiClass == null) {
+            return null;
+        }
+        PsiDocComment docComment = psiClass.getDocComment();
+        if (docComment != null) {
+            PsiDocTag docTag = docComment.findTagByName(tagName);
+            if (docTag != null) {
+                PsiDocTagValue valueElement = docTag.getValueElement();
+                if (valueElement != null && StringUtils.isNotBlank(valueElement.getText())) {
+                    return valueElement.getText().trim();
+                }
+            }
+        }
+        // 兼容 Kotlin KDoc 等非 Java PsiDocComment 实现
+        PsiElement nav = psiClass.getNavigationElement();
+        if (nav != null) {
+            PsiDocCommentBase docBase = PsiTreeUtil.getChildOfType(nav, PsiDocCommentBase.class);
+            String commentText = docBase != null ? docBase.getText() : null;
+            if (commentText == null) {
+                PsiComment comment = PsiTreeUtil.getChildOfType(nav, PsiComment.class);
+                if (comment != null && comment.getText().startsWith("/**")) {
+                    commentText = comment.getText();
+                }
+            }
+            if (commentText != null) {
+                Matcher matcher = Pattern.compile("@" + Pattern.quote(tagName) + "\\s+([\\w.$]+)").matcher(commentText);
+                if (matcher.find()) {
+                    return matcher.group(1);
+                }
+            }
+        }
+        return null;
+    }
 
 }

@@ -137,7 +137,11 @@ public class MybatisXmlGenerator implements Generator {
             dtoName = resultType;
         }
         ClassCreator classCreator = new ClassCreator();
-        classCreator.createFromAllowedFields(allowFields, entityClass, dtoName);
+        if (mapperClassGenerateFactory != null && mapperClassGenerateFactory.isKotlin()) {
+            classCreator.createKotlinFromAllowedFields(allowFields, entityClass, dtoName);
+        } else {
+            classCreator.createFromAllowedFields(allowFields, entityClass, dtoName);
+        }
     }
 
     private Boolean isGenerateResultMap(XmlTag xmlTag, String resultMapId) {

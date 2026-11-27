@@ -8,6 +8,7 @@ import com.intellij.psi.JavaPsiFacade;
 import com.intellij.psi.PsiAnnotation;
 import com.intellij.psi.PsiAnnotationMemberValue;
 import com.intellij.psi.PsiClass;
+import com.intellij.psi.PsiClassType;
 import com.intellij.psi.PsiConstantEvaluationHelper;
 import com.intellij.psi.PsiField;
 import com.intellij.psi.PsiJavaCodeReferenceElement;
@@ -16,6 +17,7 @@ import com.intellij.psi.PsiModifier;
 import com.intellij.psi.PsiReferenceList;
 import com.intellij.psi.PsiReferenceParameterList;
 import com.intellij.psi.PsiType;
+import com.intellij.psi.util.PsiUtil;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.Arrays;
@@ -56,32 +58,51 @@ public abstract class JpaMappingResolver {
     public static Optional<PsiClass> findEntityClassByMapperClass(PsiClass mapperClass) {
         JavaPsiFacade instance = JavaPsiFacade.getInstance(mapperClass.getProject());
         PsiReferenceList extendsList = mapperClass.getExtendsList();
-        if (extendsList == null) {
-            return Optional.empty();
+        if (extendsList != null) {
+            @NotNull PsiJavaCodeReferenceElement[] referenceElements = extendsList.getReferenceElements();
+            for (PsiJavaCodeReferenceElement referenceElement : referenceElements) {
+                PsiReferenceParameterList parameterList = referenceElement.getParameterList();
+                if (parameterList == null) {
+                    continue;
+                }
+                Optional<PsiClass> found = findJpaEntityFromTypes(parameterList.getTypeArguments(), mapperClass, instance);
+                if (found.isPresent()) {
+                    return found;
+                }
+            }
         }
-        @NotNull PsiJavaCodeReferenceElement[] referenceElements = extendsList.getReferenceElements();
-        for (PsiJavaCodeReferenceElement referenceElement : referenceElements) {
-            PsiReferenceParameterList parameterList = referenceElement.getParameterList();
-            if (parameterList == null) {
+        for (PsiClassType superType : mapperClass.getExtendsListTypes()) {
+            Optional<PsiClass> found = findJpaEntityFromTypes(superType.getParameters(), mapperClass, instance);
+            if (found.isPresent()) {
+                return found;
+            }
+        }
+        return Optional.empty();
+    }
+
+    private static Optional<PsiClass> findJpaEntityFromTypes(PsiType[] typeArguments,
+                                                              PsiClass mapperClass,
+                                                              JavaPsiFacade instance) {
+        for (PsiType type : typeArguments) {
+            String canonicalText = type.getCanonicalText();
+            // 当存在多个类型的时候, 排除主键类型. java/kotlin 开头的包
+            if (StringUtils.isEmpty(canonicalText)
+                || canonicalText.startsWith("java")
+                || canonicalText.startsWith("kotlin")) {
                 continue;
             }
-            @NotNull PsiType[] typeArguments = parameterList.getTypeArguments();
-            for (PsiType type : typeArguments) {
-                String canonicalText = type.getCanonicalText();
-                // 当存在多个类型的时候, 排除主键类型.  java开头的包
-                if (StringUtils.isEmpty(canonicalText) || canonicalText.startsWith("java")) {
-                    continue;
-                }
-                PsiClass entityClass = instance.findClass(canonicalText, mapperClass.getResolveScope());
-                if (entityClass == null) {
-                    continue;
-                }
-                PsiAnnotation annotation = entityClass.getAnnotation(JAVAX_PERSISTENCE_TABLE);
-                if (annotation == null) {
-                    continue;
-                }
-                return Optional.of(entityClass);
+            PsiClass entityClass = PsiUtil.resolveClassInClassTypeOnly(type);
+            if (entityClass == null) {
+                entityClass = instance.findClass(canonicalText, mapperClass.getResolveScope());
             }
+            if (entityClass == null) {
+                continue;
+            }
+            PsiAnnotation annotation = entityClass.getAnnotation(JAVAX_PERSISTENCE_TABLE);
+            if (annotation == null) {
+                continue;
+            }
+            return Optional.of(entityClass);
         }
         return Optional.empty();
     }
@@ -90,18 +111,22 @@ public abstract class JpaMappingResolver {
         if (entityClass == null) {
             throw new IllegalArgumentException("无法确认实体类, 请尝试重新打开Mapper");
         }
-        String tableName = null;
         PsiAnnotation annotation = entityClass.getAnnotation(JAVAX_PERSISTENCE_TABLE);
         if (annotation == null) {
             return Optional.empty();
         }
         PsiAnnotationMemberValue originTable = annotation.findAttributeValue(TABLE_NAME);
-        PsiLiteralExpression expression = (PsiLiteralExpression) originTable;
-        if (expression == null || expression.getValue() == null) {
+        if (originTable == null) {
             return Optional.empty();
         }
-        tableName = expression.getValue().toString();
-        return Optional.ofNullable(tableName);
+        if (originTable instanceof PsiLiteralExpression expression) {
+            Object val = expression.getValue();
+            return val == null ? Optional.empty() : Optional.of(val.toString());
+        }
+        Object evaluated = JavaPsiFacade.getInstance(entityClass.getProject())
+            .getConstantEvaluationHelper()
+            .computeConstantExpression(originTable);
+        return evaluated == null ? Optional.empty() : Optional.of(evaluated.toString());
     }
 
     /**

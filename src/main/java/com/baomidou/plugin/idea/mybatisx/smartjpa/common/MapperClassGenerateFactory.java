@@ -11,6 +11,7 @@ import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.JavaPsiFacade;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiDocumentManager;
+import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiElementFactory;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiJavaFile;
@@ -23,13 +24,13 @@ import java.util.Collections;
 import java.util.List;
 
 public class MapperClassGenerateFactory {
-    private final Project project;
-    private final Editor editor;
-    private final PsiTypeElement statementElement;
-    private final PsiClass mapperClass;
-    private final TypeDescriptor parameterDescriptor;
-    private final ConditionFieldWrapper conditionFieldWrapper;
-    private final TypeDescriptor returnDescriptor;
+    protected final Project project;
+    protected final Editor editor;
+    protected final PsiElement statementElement;
+    protected final PsiClass mapperClass;
+    protected final TypeDescriptor parameterDescriptor;
+    protected final ConditionFieldWrapper conditionFieldWrapper;
+    protected final TypeDescriptor returnDescriptor;
 
     public MapperClassGenerateFactory(Project project,
                                       Editor editor,
@@ -38,7 +39,16 @@ public class MapperClassGenerateFactory {
                                       TypeDescriptor parameterDescriptor,
                                       ConditionFieldWrapper conditionFieldWrapper,
                                       TypeDescriptor returnDescriptor) {
+        this(project, editor, (PsiElement) statementElement, mapperClass, parameterDescriptor, conditionFieldWrapper, returnDescriptor);
+    }
 
+    protected MapperClassGenerateFactory(Project project,
+                                         Editor editor,
+                                         PsiElement statementElement,
+                                         PsiClass mapperClass,
+                                         TypeDescriptor parameterDescriptor,
+                                         ConditionFieldWrapper conditionFieldWrapper,
+                                         TypeDescriptor returnDescriptor) {
         this.project = project;
         this.editor = editor;
         this.statementElement = statementElement;
@@ -46,6 +56,13 @@ public class MapperClassGenerateFactory {
         this.parameterDescriptor = parameterDescriptor;
         this.conditionFieldWrapper = conditionFieldWrapper;
         this.returnDescriptor = returnDescriptor;
+    }
+
+    /**
+     * Whether this factory targets a Kotlin mapper interface.
+     */
+    public boolean isKotlin() {
+        return false;
     }
 
     public String generateMethodStr(String returnClassName) {

@@ -12,6 +12,7 @@ import org.junit.Before;
 
 import java.io.File;
 import java.io.IOException;
+import java.nio.file.Paths;
 import java.util.List;
 import java.util.Optional;
 
@@ -32,11 +33,9 @@ public abstract class BaseJpaTest extends JavaCodeInsightFixtureTestCase {
         // 添加 src/test/resources 目录
         VfsRootAccess.allowRootAccess(
             getTestRootDisposable(),
-            "D:/IdeaProjects/MybatisX/src/test/resources"
+            "D:/IdeaProjects/MybatisX/src/test/resources",
+            Paths.get("src/test/resources").toAbsolutePath().toString()
         );
-        // 或者更通用地使用相对路径：
-        // VfsRootAccess.allowRootAccess(getTestRootDisposable(),
-        //     Paths.get("src/test/resources").toAbsolutePath().toString());
     }
 
     public static final String MYBATIS_X_GENERATE_MYBATIS_SQL = "[MybatisX] Generate Mybatis Sql";

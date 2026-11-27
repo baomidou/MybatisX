@@ -54,15 +54,12 @@ public class TxParameterDescriptor implements TypeDescriptor {
     }
 
     /**
-     * 参数字符串
-     * TODO 关于 updateUpdateTimeByUpdateTime 这种情况会导致两个参数都无法传， 事实上可能需要第一个不需要传，第二个需要传
+     * 获取过滤后的有效参数列表
      *
-     * @param defaultDateList
-     * @return
+     * @param defaultDateList 默认日期字段列名
+     * @return 有效参数列表
      */
-    @Override
-    public String getContent(List<String> defaultDateList) {
-        Set<String> addedParamNames = new HashSet<>();
+    public List<TxParameter> getEffectiveParameters(List<String> defaultDateList) {
         return parameterList.stream()
             .filter(parameter -> {
                 String fieldType = parameter.getTypeText();
@@ -74,6 +71,20 @@ public class TxParameterDescriptor implements TypeDescriptor {
                     || !defaultDateList.contains(txField.getColumnName())
                     || parameter.getAreaSequence() != AreaSequence.RESULT);
             })
+            .collect(Collectors.toList());
+    }
+
+    /**
+     * 参数字符串
+     * TODO 关于 updateUpdateTimeByUpdateTime 这种情况会导致两个参数都无法传， 事实上可能需要第一个不需要传，第二个需要传
+     *
+     * @param defaultDateList
+     * @return
+     */
+    @Override
+    public String getContent(List<String> defaultDateList) {
+        Set<String> addedParamNames = new HashSet<>();
+        return getEffectiveParameters(defaultDateList).stream()
             .map(param -> this.getParameterName(param, addedParamNames))
             .collect(Collectors.joining(",", "(", ");"));
     }
