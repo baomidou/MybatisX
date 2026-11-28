@@ -46,5 +46,6 @@ public class MybatisSettingForm {
     public JRadioButton noRadioButton;
     public JCheckBox sqlFormatterCheckBox;
     public JButton configureSqlFormatterButton;
+    public JCheckBox showFormatSqlMenuCheckBox;
 
 }

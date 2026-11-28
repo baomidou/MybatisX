@@ -48,6 +48,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private Boolean showSqlFormatterOptions;
     /**
+     * 是否显示 "Format SQL (MyBatisX)" 菜单动作（默认开启）
+     */
+    private Boolean showFormatSqlAction;
+    /**
      * SQL 格式化全局配置
      */
     private SqlFormatterSettingsState sqlFormatter;
@@ -84,6 +88,9 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         if (service.showSqlFormatterOptions == null) {
             service.showSqlFormatterOptions = Boolean.FALSE;
         }
+        if (service.showFormatSqlAction == null) {
+            service.showFormatSqlAction = Boolean.TRUE;
+        }
         if (service.sqlFormatter == null) {
             service.sqlFormatter = new SqlFormatterSettingsState();
         }
@@ -96,6 +103,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
 
     public boolean isShowSqlFormatterOptions() {
         return Boolean.TRUE.equals(showSqlFormatterOptions);
+    }
+
+    public boolean isShowFormatSqlAction() {
+        return !Boolean.FALSE.equals(showFormatSqlAction);
     }
 
     public SqlFormatterSettingsState getSqlFormatter() {

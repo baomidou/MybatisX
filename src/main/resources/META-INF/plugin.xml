@@ -211,4 +211,15 @@
         <!-- Reformat Code(Ctrl+Alt+L) 时, 仅重写 Mapper XML 语句标签与 Mapper Java 语句注解中的 SQL 部分 -->
         <postFormatProcessor implementation="com.baomidou.plugin.idea.mybatisx.format.ide.MybatisSqlPostFormatProcessor"/>
     </extensions>
+
+    <actions>
+        <action id="mybatisx.formatSql"
+                class="com.baomidou.plugin.idea.mybatisx.format.action.FormatSqlAction"
+                text="Format SQL (MyBatisX)"
+                description="Format SQL or MyBatis Mapper XML using MyBatisX global settings merged with .sqlformat">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <add-to-group group-id="CodeMenu" anchor="last"/>
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+        </action>
+    </actions>
 </idea-plugin>

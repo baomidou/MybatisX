@@ -15,6 +15,7 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
 
     private Boolean previousEnabled;
     private Boolean previousShowOptions;
+    private Boolean previousShowFormatSqlAction;
 
     @Override
     protected void setUp() throws Exception {
@@ -22,6 +23,7 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         MybatisXSettings settings = MybatisXSettings.getInstance();
         previousEnabled = settings.getEnableSqlFormatter();
         previousShowOptions = settings.getShowSqlFormatterOptions();
+        previousShowFormatSqlAction = settings.getShowFormatSqlAction();
     }
 
     @Override
@@ -30,6 +32,7 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
             MybatisXSettings settings = MybatisXSettings.getInstance();
             settings.setEnableSqlFormatter(previousEnabled);
             settings.setShowSqlFormatterOptions(previousShowOptions);
+            settings.setShowFormatSqlAction(previousShowFormatSqlAction);
         } finally {
             super.tearDown();
         }
@@ -140,6 +143,23 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         MybatisXSettings settings = MybatisXSettings.getInstance();
         assertTrue("SQL formatting should be enabled by default", settings.isSqlFormatterEnabled());
         assertFalse("SQL Formatter options UI should be hidden by default", settings.isShowSqlFormatterOptions());
+        assertTrue("Format SQL menu action should be visible by default", settings.isShowFormatSqlAction());
+    }
+
+    public void testFormatSqlActionVisibilitySwitch() {
+        myFixture.configureByText("ActionMapper.xml", """
+            <mapper namespace="com.example.ActionMapper">
+                <select id="selectById">select id from t_blog</select>
+            </mapper>
+            """);
+        var action = new com.baomidou.plugin.idea.mybatisx.format.action.FormatSqlAction();
+        MybatisXSettings.getInstance().setShowFormatSqlAction(Boolean.TRUE);
+        var enabledPresentation = myFixture.testAction(action);
+        assertTrue("FormatSqlAction should be visible when switch is on", enabledPresentation.isEnabledAndVisible());
+
+        MybatisXSettings.getInstance().setShowFormatSqlAction(Boolean.FALSE);
+        var disabledPresentation = myFixture.testAction(action);
+        assertFalse("FormatSqlAction should be hidden when switch is off", disabledPresentation.isEnabledAndVisible());
     }
 
     public void testDisabledInSqlFormatterSettingsDoesNotFormatSql() {
