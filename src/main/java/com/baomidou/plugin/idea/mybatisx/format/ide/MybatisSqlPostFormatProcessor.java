@@ -86,20 +86,23 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
         if (FormatterUtil.isFormatterCalledExplicitly()) {
             return true;
         }
-        // Also allow when Ctrl+Alt+L / Reformat File is chained with Optimize Imports, Rearrange,
-        // Code Cleanup, or triggered via Actions on Save (where current command name differs or is null).
         String cmd = CommandProcessor.getInstance().getCurrentCommandName();
         if (cmd == null) {
             return true;
         }
         String lower = cmd.toLowerCase(Locale.ROOT);
-        return lower.contains("reformat")
-            || lower.contains("optimize imports")
-            || lower.contains("rearrange")
-            || lower.contains("code cleanup")
-            || cmd.contains("格式化")
-            || cmd.contains("优化")
-            || cmd.contains("重排");
+        // Skip implicit editor actions (live templates, paste, typing, completion, code generation)
+        if (lower.contains("live template")
+            || lower.contains("paste")
+            || lower.contains("typing")
+            || lower.contains("completion")
+            || lower.contains("generate")
+            || cmd.contains("实时模板")
+            || cmd.contains("粘贴")
+            || cmd.contains("补全")) {
+            return false;
+        }
+        return true;
     }
 
     /**
