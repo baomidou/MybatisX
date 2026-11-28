@@ -66,6 +66,7 @@ public class SqlFormatterSettingsPanel {
     private final JPanel rootPanel = new JPanel(cardLayout);
     private final JPanel contentPanel = new JPanel(new BorderLayout(0, 6));
 
+    private final JBCheckBox enableSqlFormatCheckBox = new JBCheckBox("Enable SQL Formatting on Reformat Code (Ctrl+Alt+L)", true);
     private final ComboBox<String> dialectCombo = new ComboBox<>();
     private final ComboBox<StylePreset> presetCombo = new ComboBox<>(StylePreset.values());
     private final JBIntSpinner indentSizeSpinner = new JBIntSpinner(4, 1, 16);
@@ -115,6 +116,7 @@ public class SqlFormatterSettingsPanel {
         copyYamlButton.addActionListener(e -> copyAsYaml());
         bannerActions.add(resetPresetButton);
         bannerActions.add(copyYamlButton);
+        topBanner.add(enableSqlFormatCheckBox, BorderLayout.NORTH);
         topBanner.add(hintLabel, BorderLayout.CENTER);
         topBanner.add(bannerActions, BorderLayout.EAST);
 
@@ -140,7 +142,7 @@ public class SqlFormatterSettingsPanel {
         JPanel disabledPanel = new JPanel(new BorderLayout());
         disabledPanel.setBorder(JBUI.Borders.empty(16));
         disabledPanel.add(
-            new JBLabel("SQL Formatter is disabled. Enable \"Enable SQL Format\" in MybatisX settings to view and configure these options."),
+            new JBLabel("SQL Formatter options are hidden by default. Enable \"Show SQL Formatter options (Debug)\" in MybatisX settings to view or customize them."),
             BorderLayout.NORTH
         );
         rootPanel.add(contentPanel, CARD_ENABLED);
@@ -152,8 +154,16 @@ public class SqlFormatterSettingsPanel {
         updatePreview();
     }
 
-    public void setFormatterEnabled(boolean enabled) {
-        cardLayout.show(rootPanel, enabled ? CARD_ENABLED : CARD_DISABLED);
+    public void setOptionsVisible(boolean visible) {
+        cardLayout.show(rootPanel, visible ? CARD_ENABLED : CARD_DISABLED);
+    }
+
+    public boolean isSqlFormattingEnabled() {
+        return enableSqlFormatCheckBox.isSelected();
+    }
+
+    public void setSqlFormattingEnabled(boolean enabled) {
+        enableSqlFormatCheckBox.setSelected(enabled);
     }
 
     private JPanel buildGeneralAndCasePanel() {

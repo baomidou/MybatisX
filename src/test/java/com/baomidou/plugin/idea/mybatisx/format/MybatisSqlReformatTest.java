@@ -14,18 +14,22 @@ import org.jetbrains.annotations.NotNull;
 public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase {
 
     private Boolean previousEnabled;
+    private Boolean previousShowOptions;
 
     @Override
     protected void setUp() throws Exception {
         super.setUp();
-        previousEnabled = MybatisXSettings.getInstance().getEnableSqlFormatter();
-        MybatisXSettings.getInstance().setEnableSqlFormatter(Boolean.TRUE);
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        previousEnabled = settings.getEnableSqlFormatter();
+        previousShowOptions = settings.getShowSqlFormatterOptions();
     }
 
     @Override
     protected void tearDown() throws Exception {
         try {
-            MybatisXSettings.getInstance().setEnableSqlFormatter(previousEnabled);
+            MybatisXSettings settings = MybatisXSettings.getInstance();
+            settings.setEnableSqlFormatter(previousEnabled);
+            settings.setShowSqlFormatterOptions(previousShowOptions);
         } finally {
             super.tearDown();
         }
@@ -132,7 +136,13 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         assertEquals(sql, myFixture.getEditor().getDocument().getText());
     }
 
-    public void testDisabledByDefaultDoesNotFormatSql() {
+    public void testDefaultsEnableFormattingAndHideOptions() {
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        assertTrue("SQL formatting should be enabled by default", settings.isSqlFormatterEnabled());
+        assertFalse("SQL Formatter options UI should be hidden by default", settings.isShowSqlFormatterOptions());
+    }
+
+    public void testDisabledInSqlFormatterSettingsDoesNotFormatSql() {
         MybatisXSettings.getInstance().setEnableSqlFormatter(Boolean.FALSE);
         myFixture.configureByText("DisabledMapper.xml", """
             <mapper namespace="com.example.DisabledMapper">

@@ -72,7 +72,7 @@ public class MybatisConfigurable implements SearchableConfigurable {
         if (mybatisSettingForm == null || mybatisSettingForm.mainPanel == null) {
             return;
         }
-        mybatisXSettings.setEnableSqlFormatter(mybatisSettingForm.sqlFormatterCheckBox.isSelected());
+        mybatisXSettings.setShowSqlFormatterOptions(mybatisSettingForm.sqlFormatterCheckBox.isSelected());
         Settings settings = Settings.KEY.getData(DataManager.getInstance().getDataContext(mybatisSettingForm.mainPanel));
         if (settings != null) {
             Configurable target = settings.find("mybatisx.sqlFormatter");
@@ -92,7 +92,7 @@ public class MybatisConfigurable implements SearchableConfigurable {
             MybatisXSettings.MapperIcon.BIRD.name().equals(mybatisXSettings.getMapperIcon())
             : MybatisXSettings.MapperIcon.DEFAULT.name().equals(mybatisXSettings.getMapperIcon()))
             || (mybatisSettingForm.yesRadioButton.isSelected() != mybatisXSettings.getForceFindField())
-            || (mybatisSettingForm.sqlFormatterCheckBox.isSelected() != mybatisXSettings.isSqlFormatterEnabled());
+            || (mybatisSettingForm.sqlFormatterCheckBox.isSelected() != mybatisXSettings.isShowSqlFormatterOptions());
     }
 
     @Override
@@ -107,7 +107,7 @@ public class MybatisConfigurable implements SearchableConfigurable {
             MybatisXSettings.MapperIcon.BIRD.name();
         mybatisXSettings.setMapperIcon(mapperIcon);
         mybatisXSettings.setForceFindField(mybatisSettingForm.yesRadioButton.isSelected());
-        mybatisXSettings.setEnableSqlFormatter(mybatisSettingForm.sqlFormatterCheckBox.isSelected());
+        mybatisXSettings.setShowSqlFormatterOptions(mybatisSettingForm.sqlFormatterCheckBox.isSelected());
     }
 
     @Override
@@ -124,7 +124,7 @@ public class MybatisConfigurable implements SearchableConfigurable {
         jRadioButton.setSelected(true);
         mybatisSettingForm.yesRadioButton.setSelected(mybatisXSettings.getForceFindField());
         mybatisSettingForm.noRadioButton.setSelected(!mybatisXSettings.getForceFindField());
-        mybatisSettingForm.sqlFormatterCheckBox.setSelected(mybatisXSettings.isSqlFormatterEnabled());
+        mybatisSettingForm.sqlFormatterCheckBox.setSelected(mybatisXSettings.isShowSqlFormatterOptions());
         updateSqlFormatterLinkVisibility();
     }
 

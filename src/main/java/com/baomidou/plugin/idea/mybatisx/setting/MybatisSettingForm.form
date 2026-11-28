@@ -139,7 +139,7 @@
             </constraints>
             <properties>
               <selected value="false"/>
-              <text value="Enable SQL Format (Ctrl+Alt+L)"/>
+              <text value="Show SQL Formatter options (Debug)"/>
             </properties>
           </component>
           <component id="c8a13" class="javax.swing.JButton" binding="configureSqlFormatterButton">
