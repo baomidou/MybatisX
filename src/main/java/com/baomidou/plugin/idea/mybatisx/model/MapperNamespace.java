@@ -1,10 +1,9 @@
 package com.baomidou.plugin.idea.mybatisx.model;
 
 import com.baomidou.plugin.idea.mybatisx.dom.model.Mapper;
+import com.baomidou.plugin.idea.mybatisx.util.JavaUtils;
 import com.intellij.openapi.project.Project;
-import com.intellij.psi.JavaPsiFacade;
 import com.intellij.psi.PsiClass;
-import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.psi.util.ClassUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -95,16 +94,15 @@ public final class MapperNamespace implements Serializable {
         if (isEmpty()) {
             return Optional.empty();
         }
-        JavaPsiFacade facade = JavaPsiFacade.getInstance(project);
-        return Optional.ofNullable(facade.findClass(canonicalName, GlobalSearchScope.allScope(project)));
+        return JavaUtils.findClazz(project, canonicalName);
     }
 
     public Optional<PsiClass[]> findClasses(@NotNull Project project) {
         if (isEmpty()) {
             return Optional.empty();
         }
-        JavaPsiFacade facade = JavaPsiFacade.getInstance(project);
-        return Optional.of(facade.findClasses(canonicalName, GlobalSearchScope.allScope(project)));
+        return JavaUtils.findClasses(project, canonicalName)
+            .filter(classes -> classes.length > 0);
     }
 
     public boolean matches(@Nullable PsiClass clazz) {

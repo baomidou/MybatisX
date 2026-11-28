@@ -197,6 +197,30 @@ public class KotlinMapperXmlResolutionTest extends BaseKotlinIntentionTest {
     }
 
     @Test
+    public void testStatementLineMarkerOnKotlinUpdateTag() {
+        setupKotlinBlogAndMapper();
+
+        myFixture.configureByText("BlogUpdateMapper.xml",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n" +
+                "<!DOCTYPE mapper PUBLIC \"-//mybatis.org//DTD Mapper 3.0//EN\" \"http://mybatis.org/dtd/mybatis-3-mapper.dtd\" >\n" +
+                "<mapper namespace=\"com.baomidou.mybatis3.mapper.BlogUpdateMapper\">\n" +
+                "    <up<caret>date id=\"updateAgeAndContentByIdIn\">\n" +
+                "        UPDATE t_blog SET age = #{age} WHERE id = 1\n" +
+                "    </update>\n" +
+                "</mapper>");
+
+        com.intellij.psi.PsiElement element = myFixture.getFile().findElementAt(myFixture.getCaretOffset());
+        assertNotNull(element);
+        com.baomidou.plugin.idea.mybatisx.provider.StatementLineMarkerProvider provider =
+            new com.baomidou.plugin.idea.mybatisx.provider.StatementLineMarkerProvider();
+        assertTrue("StatementLineMarkerProvider should match <update> token", provider.isTheElement(element));
+        java.util.Optional<? extends com.intellij.psi.PsiElement[]> targets =
+            provider.apply((com.intellij.psi.xml.XmlToken) element);
+        assertTrue("StatementLineMarkerProvider should find Kotlin target method",
+            targets.isPresent() && targets.get().length > 0);
+    }
+
+    @Test
     public void testSingleEntityParamAndOgnlResolution() {
         setupKotlinBlogAndMapper();
 
