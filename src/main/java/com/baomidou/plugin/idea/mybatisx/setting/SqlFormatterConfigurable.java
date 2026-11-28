@@ -36,12 +36,13 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
             panel = new SqlFormatterSettingsPanel();
         }
         panel.loadFrom(settings.getSqlFormatter());
+        panel.setFormatterEnabled(settings.isSqlFormatterEnabled());
         return panel.getRootPanel();
     }
 
     @Override
     public boolean isModified() {
-        if (panel == null) {
+        if (panel == null || !settings.isSqlFormatterEnabled()) {
             return false;
         }
         return !panel.toSettingsState().equals(settings.getSqlFormatter());
@@ -65,6 +66,7 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
     public void reset() {
         if (panel != null) {
             panel.loadFrom(settings.getSqlFormatter());
+            panel.setFormatterEnabled(settings.isSqlFormatterEnabled());
         }
     }
 

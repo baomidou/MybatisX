@@ -5,9 +5,11 @@ import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterProjectResolver;
 import com.baomidou.plugin.idea.mybatisx.format.engine.FormatResult;
 import com.baomidou.plugin.idea.mybatisx.format.mybatis.MybatisXmlScanner;
 import com.baomidou.plugin.idea.mybatisx.injection.MapperAnnotationInjector;
+import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.util.DomUtils;
 import com.intellij.ide.highlighter.JavaFileType;
 import com.intellij.lang.injection.InjectedLanguageManager;
+import com.intellij.openapi.command.CommandProcessor;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.project.Project;
@@ -71,10 +73,33 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
     public @NotNull TextRange processText(@NotNull PsiFile source,
                                           @NotNull TextRange rangeToReformat,
                                           @NotNull CodeStyleSettings settings) {
-        if (!FormatterUtil.isFormatterCalledExplicitly()) {
+        if (!MybatisXSettings.getInstance().isSqlFormatterEnabled()) {
+            return rangeToReformat;
+        }
+        if (!isReformatCommandAllowed()) {
             return rangeToReformat;
         }
         return processTextUnconditionally(source, rangeToReformat, settings);
+    }
+
+    private static boolean isReformatCommandAllowed() {
+        if (FormatterUtil.isFormatterCalledExplicitly()) {
+            return true;
+        }
+        // Also allow when Ctrl+Alt+L / Reformat File is chained with Optimize Imports, Rearrange,
+        // Code Cleanup, or triggered via Actions on Save (where current command name differs or is null).
+        String cmd = CommandProcessor.getInstance().getCurrentCommandName();
+        if (cmd == null) {
+            return true;
+        }
+        String lower = cmd.toLowerCase(Locale.ROOT);
+        return lower.contains("reformat")
+            || lower.contains("optimize imports")
+            || lower.contains("rearrange")
+            || lower.contains("code cleanup")
+            || cmd.contains("格式化")
+            || cmd.contains("优化")
+            || cmd.contains("重排");
     }
 
     /**

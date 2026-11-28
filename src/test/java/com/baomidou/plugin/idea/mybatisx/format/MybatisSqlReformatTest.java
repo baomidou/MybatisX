@@ -1,15 +1,35 @@
 package com.baomidou.plugin.idea.mybatisx.format;
 
+import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.intellij.openapi.actionSystem.IdeActions;
+import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.testFramework.LightProjectDescriptor;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 import org.jetbrains.annotations.NotNull;
 
 /**
  * Verifies that IDE "Reformat Code" rewrites only the SQL parts of Mapper XML / Mapper Java files
- * through {@code MybatisSqlPostFormatProcessor}.
+ * through {@code MybatisSqlPostFormatProcessor}, and respects the {@code enableSqlFormatter} toggle.
  */
 public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase {
+
+    private Boolean previousEnabled;
+
+    @Override
+    protected void setUp() throws Exception {
+        super.setUp();
+        previousEnabled = MybatisXSettings.getInstance().getEnableSqlFormatter();
+        MybatisXSettings.getInstance().setEnableSqlFormatter(Boolean.TRUE);
+    }
+
+    @Override
+    protected void tearDown() throws Exception {
+        try {
+            MybatisXSettings.getInstance().setEnableSqlFormatter(previousEnabled);
+        } finally {
+            super.tearDown();
+        }
+    }
 
     @Override
     protected @NotNull LightProjectDescriptor getProjectDescriptor() {
@@ -110,5 +130,36 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         myFixture.configureByText("plain.txt", sql);
         reformat();
         assertEquals(sql, myFixture.getEditor().getDocument().getText());
+    }
+
+    public void testDisabledByDefaultDoesNotFormatSql() {
+        MybatisXSettings.getInstance().setEnableSqlFormatter(Boolean.FALSE);
+        myFixture.configureByText("DisabledMapper.xml", """
+            <mapper namespace="com.example.DisabledMapper">
+                <select id="selectById">select id, title from t_blog where id = #{id}</select>
+            </mapper>
+            """);
+        reformat();
+        String text = myFixture.getEditor().getDocument().getText();
+        assertTrue("SQL must stay untouched when disabled", text.contains("select id, title from t_blog where id = #{id}"));
+    }
+
+    public void testChainedReformatCommandAlsoFormatsSql() {
+        addMybatisAnnotations();
+        myFixture.configureByText("ChainedMapper.java", """
+            package demo;
+            import org.apache.ibatis.annotations.Delete;
+            public interface ChainedMapper {
+                @Delete("delete   from t_blog where id = #{id}")
+                int deleteById(Long id);
+            }
+            """);
+        WriteCommandAction.runWriteCommandAction(getProject(), "Optimize Imports", null, () ->
+            com.intellij.psi.codeStyle.CodeStyleManager.getInstance(getProject())
+                .reformatText(myFixture.getFile(), 0, myFixture.getFile().getTextLength())
+        );
+        String text = myFixture.getEditor().getDocument().getText();
+        assertTrue("Chained Optimize Imports + Reformat should still format SQL: " + text,
+            text.contains("@Delete(\"DELETE FROM t_blog WHERE id = #{id}\")"));
     }
 }

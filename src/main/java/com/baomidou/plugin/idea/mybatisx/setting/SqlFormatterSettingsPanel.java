@@ -36,6 +36,7 @@ import javax.swing.JPanel;
 import javax.swing.ListSelectionModel;
 import javax.swing.table.AbstractTableModel;
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
@@ -58,7 +59,12 @@ public class SqlFormatterSettingsPanel {
             </select>
         </mapper>""";
 
-    private final JPanel rootPanel;
+    private static final String CARD_ENABLED = "enabled";
+    private static final String CARD_DISABLED = "disabled";
+
+    private final CardLayout cardLayout = new CardLayout();
+    private final JPanel rootPanel = new JPanel(cardLayout);
+    private final JPanel contentPanel = new JPanel(new BorderLayout(0, 6));
 
     private final ComboBox<String> dialectCombo = new ComboBox<>();
     private final ComboBox<StylePreset> presetCombo = new ComboBox<>(StylePreset.values());
@@ -127,14 +133,27 @@ public class SqlFormatterSettingsPanel {
             .getPanel();
         previewPanel.setBorder(JBUI.Borders.emptyTop(6));
 
-        rootPanel = new JPanel(new BorderLayout(0, 6));
-        rootPanel.add(topBanner, BorderLayout.NORTH);
-        rootPanel.add(tabbedPane, BorderLayout.CENTER);
-        rootPanel.add(previewPanel, BorderLayout.SOUTH);
+        contentPanel.add(topBanner, BorderLayout.NORTH);
+        contentPanel.add(tabbedPane, BorderLayout.CENTER);
+        contentPanel.add(previewPanel, BorderLayout.SOUTH);
+
+        JPanel disabledPanel = new JPanel(new BorderLayout());
+        disabledPanel.setBorder(JBUI.Borders.empty(16));
+        disabledPanel.add(
+            new JBLabel("SQL Formatter is disabled. Enable \"Enable SQL Format\" in MybatisX settings to view and configure these options."),
+            BorderLayout.NORTH
+        );
+        rootPanel.add(contentPanel, CARD_ENABLED);
+        rootPanel.add(disabledPanel, CARD_DISABLED);
+        cardLayout.show(rootPanel, CARD_DISABLED);
 
         installListeners();
         refreshDialectCombo("ansi");
         updatePreview();
+    }
+
+    public void setFormatterEnabled(boolean enabled) {
+        cardLayout.show(rootPanel, enabled ? CARD_ENABLED : CARD_DISABLED);
     }
 
     private JPanel buildGeneralAndCasePanel() {

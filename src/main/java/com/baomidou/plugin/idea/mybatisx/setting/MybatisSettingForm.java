@@ -44,5 +44,7 @@ public class MybatisSettingForm {
     public JRadioButton birdRadioButton;
     public JRadioButton yesRadioButton;
     public JRadioButton noRadioButton;
+    public JCheckBox sqlFormatterCheckBox;
+    public JButton configureSqlFormatterButton;
 
 }

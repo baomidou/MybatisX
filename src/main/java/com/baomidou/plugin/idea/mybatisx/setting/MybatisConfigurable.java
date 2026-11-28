@@ -1,6 +1,9 @@
 package com.baomidou.plugin.idea.mybatisx.setting;
 
+import com.intellij.ide.DataManager;
+import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.options.SearchableConfigurable;
+import com.intellij.openapi.options.ex.Settings;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -53,8 +56,30 @@ public class MybatisConfigurable implements SearchableConfigurable {
     public JComponent createComponent() {
         if (null == mybatisSettingForm) {
             this.mybatisSettingForm = new MybatisSettingForm();
+            this.mybatisSettingForm.sqlFormatterCheckBox.addActionListener(e -> updateSqlFormatterLinkVisibility());
+            this.mybatisSettingForm.configureSqlFormatterButton.addActionListener(e -> openSqlFormatterSettings());
         }
         return mybatisSettingForm.mainPanel;
+    }
+
+    private void updateSqlFormatterLinkVisibility() {
+        if (mybatisSettingForm != null && mybatisSettingForm.configureSqlFormatterButton != null) {
+            mybatisSettingForm.configureSqlFormatterButton.setVisible(mybatisSettingForm.sqlFormatterCheckBox.isSelected());
+        }
+    }
+
+    private void openSqlFormatterSettings() {
+        if (mybatisSettingForm == null || mybatisSettingForm.mainPanel == null) {
+            return;
+        }
+        mybatisXSettings.setEnableSqlFormatter(mybatisSettingForm.sqlFormatterCheckBox.isSelected());
+        Settings settings = Settings.KEY.getData(DataManager.getInstance().getDataContext(mybatisSettingForm.mainPanel));
+        if (settings != null) {
+            Configurable target = settings.find("mybatisx.sqlFormatter");
+            if (target != null) {
+                settings.select(target);
+            }
+        }
     }
 
     @Override
@@ -66,7 +91,8 @@ public class MybatisConfigurable implements SearchableConfigurable {
             || (mybatisSettingForm.defaultRadioButton.isSelected() ?
             MybatisXSettings.MapperIcon.BIRD.name().equals(mybatisXSettings.getMapperIcon())
             : MybatisXSettings.MapperIcon.DEFAULT.name().equals(mybatisXSettings.getMapperIcon()))
-            || (mybatisSettingForm.yesRadioButton.isSelected() != mybatisXSettings.getForceFindField());
+            || (mybatisSettingForm.yesRadioButton.isSelected() != mybatisXSettings.getForceFindField())
+            || (mybatisSettingForm.sqlFormatterCheckBox.isSelected() != mybatisXSettings.isSqlFormatterEnabled());
     }
 
     @Override
@@ -81,6 +107,7 @@ public class MybatisConfigurable implements SearchableConfigurable {
             MybatisXSettings.MapperIcon.BIRD.name();
         mybatisXSettings.setMapperIcon(mapperIcon);
         mybatisXSettings.setForceFindField(mybatisSettingForm.yesRadioButton.isSelected());
+        mybatisXSettings.setEnableSqlFormatter(mybatisSettingForm.sqlFormatterCheckBox.isSelected());
     }
 
     @Override
@@ -97,6 +124,8 @@ public class MybatisConfigurable implements SearchableConfigurable {
         jRadioButton.setSelected(true);
         mybatisSettingForm.yesRadioButton.setSelected(mybatisXSettings.getForceFindField());
         mybatisSettingForm.noRadioButton.setSelected(!mybatisXSettings.getForceFindField());
+        mybatisSettingForm.sqlFormatterCheckBox.setSelected(mybatisXSettings.isSqlFormatterEnabled());
+        updateSqlFormatterLinkVisibility();
     }
 
     @Override

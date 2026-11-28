@@ -40,6 +40,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private Boolean forceFindField;
     /**
+     * 是否启用 SQL 格式化（默认关闭）
+     */
+    private Boolean enableSqlFormatter;
+    /**
      * SQL 格式化全局配置
      */
     private SqlFormatterSettingsState sqlFormatter;
@@ -70,10 +74,17 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         if (service.forceFindField == null) {
             service.forceFindField = Boolean.TRUE;
         }
+        if (service.enableSqlFormatter == null) {
+            service.enableSqlFormatter = Boolean.FALSE;
+        }
         if (service.sqlFormatter == null) {
             service.sqlFormatter = new SqlFormatterSettingsState();
         }
         return service;
+    }
+
+    public boolean isSqlFormatterEnabled() {
+        return Boolean.TRUE.equals(enableSqlFormatter);
     }
 
     public SqlFormatterSettingsState getSqlFormatter() {
