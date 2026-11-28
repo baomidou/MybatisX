@@ -64,7 +64,7 @@ public class ContextPsiFieldReference extends PsiReferenceBase<XmlAttributeValue
      * @param index   the index
      */
     public ContextPsiFieldReference(XmlAttributeValue element, TextRange range, int index) {
-        super(element, range, false);
+        super(element, range, true);
         this.index = index;
         resolver = ReferenceSetResolverFactory.createPsiFieldResolver(element);
     }

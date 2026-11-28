@@ -13,11 +13,15 @@ import com.intellij.psi.PsiReferenceContributor;
 import com.intellij.psi.PsiReferenceProvider;
 import com.intellij.psi.PsiReferenceRegistrar;
 import com.intellij.psi.impl.source.tree.LeafPsiElement;
+import com.intellij.psi.xml.XmlText;
 import com.intellij.psi.xml.XmlToken;
 import com.intellij.util.ProcessingContext;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * 参考 com.intellij.spring.el.contextProviders.extensions.SpringElCommentReferenceContributor
@@ -28,7 +32,7 @@ public class ContextHashMarkReferenceContributor extends PsiReferenceContributor
 
     private static final String SIMPLE_PREFIX_STR = "#{";
     public static final PsiElementPattern.Capture<PsiElement> EL_VAR_COMMENT = PlatformPatterns.psiElement(PsiElement.class)
-        .withText(StandardPatterns.string().startsWith(SIMPLE_PREFIX_STR).contains("}"));
+        .withText(StandardPatterns.string().contains(SIMPLE_PREFIX_STR).contains("}"));
 
 
     @Override
@@ -36,15 +40,37 @@ public class ContextHashMarkReferenceContributor extends PsiReferenceContributor
         registrar.registerReferenceProvider(EL_VAR_COMMENT, new PsiReferenceProvider() {
             @Override
             public PsiReference @NotNull [] getReferencesByElement(@NotNull PsiElement element, @NotNull ProcessingContext context) {
-                if (!(element instanceof XmlToken) && !isSqlHashMarkElement(element)) {
+                String value = element.getText();
+                if (value == null) {
                     return PsiReference.EMPTY_ARRAY;
                 }
-                String value = element.getText();
-                if (value == null || !value.startsWith(SIMPLE_PREFIX_STR)) {
+                int prefixLength = SIMPLE_PREFIX_STR.length();
+                if (element instanceof XmlToken || element instanceof XmlText) {
+                    List<PsiReference> references = new ArrayList<>();
+                    int searchFrom = 0;
+                    while (searchFrom < value.length()) {
+                        int start = value.indexOf(SIMPLE_PREFIX_STR, searchFrom);
+                        if (start == -1) {
+                            break;
+                        }
+                        int braceIndex = value.indexOf('}', start + prefixLength);
+                        if (braceIndex == -1) {
+                            break;
+                        }
+                        if (braceIndex > start + prefixLength) {
+                            int commaIndex = value.indexOf(',', start + prefixLength);
+                            int endIndex = (commaIndex > start + prefixLength && commaIndex < braceIndex) ? commaIndex : braceIndex;
+                            TextRange property = new TextRange(start + prefixLength, endIndex);
+                            references.add(new HashMarkReference(element, property));
+                        }
+                        searchFrom = braceIndex + 1;
+                    }
+                    return references.toArray(PsiReference.EMPTY_ARRAY);
+                }
+                if (!isSqlHashMarkElement(element) || !value.startsWith(SIMPLE_PREFIX_STR)) {
                     return PsiReference.EMPTY_ARRAY;
                 }
                 int braceIndex = value.indexOf('}');
-                int prefixLength = SIMPLE_PREFIX_STR.length();
                 if (braceIndex <= prefixLength) {
                     return PsiReference.EMPTY_ARRAY;
                 }
@@ -79,7 +105,7 @@ public class ContextHashMarkReferenceContributor extends PsiReferenceContributor
 
         @Override
         public @Nullable PsiElement resolve() {
-            return compositeHashMarkTip.findReference(this.myElement);
+            return compositeHashMarkTip.findReference(this.myElement, getRangeInElement());
         }
     }
 

@@ -3,6 +3,7 @@ package com.baomidou.plugin.idea.mybatisx.dom.converter;
 import org.jetbrains.annotations.NotNull;
 import com.baomidou.plugin.idea.mybatisx.alias.AliasClassReference;
 import com.baomidou.plugin.idea.mybatisx.alias.AliasFacade;
+import com.baomidou.plugin.idea.mybatisx.util.JavaUtils;
 import com.baomidou.plugin.idea.mybatisx.util.MybatisConstants;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.psi.PsiClass;
@@ -42,7 +43,11 @@ public class AliasConverter extends ConverterAdaptor<PsiClass> implements Custom
                 .orElse(null);
         }
         // 根据全程查找
-        return DomJavaUtil.findClass(s, context.getFile(), context.getModule(), GlobalSearchScope.allScope(context.getProject()));
+        PsiClass found = DomJavaUtil.findClass(s, context.getFile(), context.getModule(), GlobalSearchScope.allScope(context.getProject()));
+        if (found != null) {
+            return found;
+        }
+        return JavaUtils.findClazz(context.getProject(), s).orElse(null);
     }
 
 

@@ -6,6 +6,7 @@ import com.baomidou.plugin.idea.mybatisx.dom.model.Mapper;
 import com.baomidou.plugin.idea.mybatisx.dom.model.Sql;
 import com.baomidou.plugin.idea.mybatisx.injection.MapperAnnotationInjector;
 import com.baomidou.plugin.idea.mybatisx.model.MapperNamespace;
+import com.intellij.codeInsight.AnnotationUtil;
 import com.intellij.lang.injection.InjectedLanguageManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.JavaPsiFacade;
@@ -101,9 +102,12 @@ public class OgnlUtils {
         String rootName = parts[0];
         if (rootName.isEmpty()) return null;
 
-        PsiElement foreachVar = resolveForeachVariable(contextElement, rootName);
-        if (foreachVar != null) {
-            PsiElement current = foreachVar;
+        PsiElement scopedVar = resolveBindVariable(contextElement, rootName);
+        if (scopedVar == null) {
+            scopedVar = resolveForeachVariable(contextElement, rootName);
+        }
+        if (scopedVar != null) {
+            PsiElement current = scopedVar;
             for (int i = 1; i < parts.length; i++) {
                 if ("length".equals(parts[i]) && getType(current) instanceof PsiArrayType) continue;
                 current = resolveMemberInType(getType(current), parts[i], contextElement.getProject());
@@ -117,6 +121,47 @@ public class OgnlUtils {
             PsiElement target = resolveTarget(psiMethod, expression, contextElement.getProject());
             if (target != null) {
                 return target;
+            }
+        }
+        return null;
+    }
+
+    /**
+     * Collects {@code <bind>} tags visible at the given PSI context, ordered from nearest/latest to outermost.
+     */
+    @NotNull
+    public static List<XmlTag> findVisibleBindTags(@NotNull PsiElement context) {
+        List<XmlTag> result = new ArrayList<>();
+        PsiLanguageInjectionHost host = InjectedLanguageManager.getInstance(context.getProject()).getInjectionHost(context);
+        PsiElement xmlContext = host != null ? host : context;
+        int contextOffset = xmlContext.getTextOffset();
+        PsiElement current = xmlContext;
+        while (current != null) {
+            if (current instanceof XmlTag tag) {
+                if ("mapper".equals(tag.getName())) {
+                    break;
+                }
+                XmlTag[] subTags = tag.getSubTags();
+                for (int i = subTags.length - 1; i >= 0; i--) {
+                    XmlTag subTag = subTags[i];
+                    if ("bind".equals(subTag.getName()) && subTag.getTextRange().getEndOffset() <= contextOffset) {
+                        result.add(subTag);
+                    }
+                }
+            }
+            current = current.getParent();
+        }
+        return result;
+    }
+
+    @Nullable
+    public static PsiElement resolveBindVariable(@NotNull PsiElement context, @NotNull String name) {
+        for (XmlTag bindTag : findVisibleBindTags(context)) {
+            if (name.equals(bindTag.getAttributeValue("name"))) {
+                XmlAttribute nameAttr = bindTag.getAttribute("name");
+                if (nameAttr != null) {
+                    return nameAttr.getValueElement();
+                }
             }
         }
         return null;
@@ -158,6 +203,12 @@ public class OgnlUtils {
             return Collections.singletonList(annotationMethod);
         }
         IdDomElement domElement = DomUtil.findDomElement(contextElement, IdDomElement.class);
+        if (domElement == null) {
+            PsiLanguageInjectionHost host = InjectedLanguageManager.getInstance(contextElement.getProject()).getInjectionHost(contextElement);
+            if (host != null) {
+                domElement = DomUtil.findDomElement(host, IdDomElement.class);
+            }
+        }
         if (domElement == null) {
             return Collections.emptyList();
         }
@@ -302,8 +353,7 @@ public class OgnlUtils {
             boolean isAnnotated = false;
 
             if (annotation != null) {
-                PsiAnnotationMemberValue paramAnnotationValue = annotation.findAttributeValue("value");
-                definedName = (String) constantEvaluationHelper.computeConstantExpression(paramAnnotationValue);
+                definedName = extractParamValue(annotation, constantEvaluationHelper);
                 isAnnotated = true;
             }
             if (definedName == null) definedName = psiParameter.getName();
@@ -326,6 +376,28 @@ public class OgnlUtils {
     }
 
     @Nullable
+    public static String extractParamValue(@NotNull PsiAnnotation annotation,
+                                           @NotNull PsiConstantEvaluationHelper constantEvaluationHelper) {
+        String value = AnnotationUtil.getStringAttributeValue(annotation, "value");
+        if (value != null) {
+            return value;
+        }
+        PsiAnnotationMemberValue attrValue = annotation.findAttributeValue("value");
+        if (attrValue == null) {
+            return null;
+        }
+        Object computed = constantEvaluationHelper.computeConstantExpression(attrValue);
+        if (computed != null) {
+            return computed.toString();
+        }
+        String raw = attrValue.getText();
+        if (raw != null && raw.length() >= 2 && raw.startsWith("\"") && raw.endsWith("\"")) {
+            return raw.substring(1, raw.length() - 1);
+        }
+        return null;
+    }
+
+    @Nullable
     public static PsiElement resolveTarget(PsiMethod psiMethod, String targetPath, Project project) {
         PsiParameterList parameterList = psiMethod.getParameterList();
         PsiConstantEvaluationHelper constantEvaluationHelper = JavaPsiFacade.getInstance(project).getConstantEvaluationHelper();
@@ -341,8 +413,7 @@ public class OgnlUtils {
             boolean isAnnotated = false;
 
             if (annotation != null) {
-                PsiAnnotationMemberValue paramAnnotationValue = annotation.findAttributeValue("value");
-                definedName = (String) constantEvaluationHelper.computeConstantExpression(paramAnnotationValue);
+                definedName = extractParamValue(annotation, constantEvaluationHelper);
                 isAnnotated = true;
             }
             if (definedName == null) definedName = psiParameter.getName();
@@ -392,19 +463,58 @@ public class OgnlUtils {
         if (element instanceof PsiVariable) return ((PsiVariable) element).getType();
         if (element instanceof PsiMethod) return ((PsiMethod) element).getReturnType();
         if (element instanceof XmlAttributeValue) {
-            return getForeachVariableType((XmlAttributeValue) element);
+            return getXmlAttributeVariableType((XmlAttributeValue) element);
         }
         return null;
     }
 
     @Nullable
-    private static PsiType getForeachVariableType(@NotNull XmlAttributeValue attributeValue) {
+    private static PsiType getXmlAttributeVariableType(@NotNull XmlAttributeValue attributeValue) {
         PsiElement parent = attributeValue.getParent();
         if (!(parent instanceof XmlAttribute attribute)) return null;
         XmlTag tag = attribute.getParent();
-        if (tag == null || !"foreach".equals(tag.getName())) return null;
+        if (tag == null) return null;
 
-        String attrName = attribute.getName();
+        if ("foreach".equals(tag.getName())) {
+            return getForeachVariableType(attributeValue, tag, attribute.getName());
+        }
+        if ("bind".equals(tag.getName()) && "name".equals(attribute.getName())) {
+            return getBindVariableType(attributeValue, tag);
+        }
+        return null;
+    }
+
+    @Nullable
+    private static PsiType getBindVariableType(@NotNull XmlAttributeValue attributeValue, @NotNull XmlTag bindTag) {
+        String valueExpr = bindTag.getAttributeValue("value");
+        if (valueExpr == null) return null;
+        String trimmed = valueExpr.trim();
+        if (trimmed.isEmpty()) return null;
+
+        if (containsStringLiteral(trimmed)) {
+            return JavaPsiFacade.getElementFactory(attributeValue.getProject())
+                .createTypeByFQClassName("java.lang.String", attributeValue.getResolveScope());
+        }
+        if ("true".equals(trimmed) || "false".equals(trimmed)) {
+            return PsiTypes.booleanType().getBoxedType(attributeValue.getManager(), attributeValue.getResolveScope());
+        }
+        PsiElement resolved = resolveExpression(attributeValue, trimmed);
+        return resolved != null ? getType(resolved) : null;
+    }
+
+    private static boolean containsStringLiteral(@NotNull String expr) {
+        for (int i = 0; i < expr.length(); i++) {
+            if (skipStringLiteral(expr, i, expr.length()) != -1) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    @Nullable
+    private static PsiType getForeachVariableType(@NotNull XmlAttributeValue attributeValue,
+                                                  @NotNull XmlTag tag,
+                                                  @NotNull String attrName) {
         if ("index".equals(attrName)) {
             return PsiTypes.intType().getBoxedType(attributeValue.getManager(), attributeValue.getResolveScope());
         }

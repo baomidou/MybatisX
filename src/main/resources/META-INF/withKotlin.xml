@@ -5,6 +5,9 @@
 
     <extensions defaultExtensionNs="com.intellij">
         <projectService id="baomidou.KotlinService" serviceImplementation="com.baomidou.plugin.idea.mybatisx.service.KotlinService"/>
+        <projectService id="baomidou.KotlinClassResolver"
+                        serviceInterface="com.baomidou.plugin.idea.mybatisx.service.KotlinClassResolver"
+                        serviceImplementation="com.baomidou.plugin.idea.mybatisx.kotlin.service.KotlinClassResolverImpl"/>
 
         <completion.contributor id="baomidou.KotlinMapperMethodCompletionContributor"
                                 language="kotlin"

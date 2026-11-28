@@ -44,8 +44,15 @@ public class PropertySetterFind {
             return Optional.empty();
         }
         Boolean forceFindField = MybatisXSettings.getInstance().getForceFindField();
-        if (forceFindField) {
-            return Optional.ofNullable(PropertyUtil.findPropertyField(psiClass, firstText, false));
+        if (forceFindField || isKotlinClass(psiClass)) {
+            PsiField field = PropertyUtil.findPropertyField(psiClass, firstText, false);
+            if (field == null) {
+                field = psiClass.findFieldByName(firstText, true);
+                if (field != null && field.hasModifierProperty(PsiModifier.STATIC)) {
+                    field = null;
+                }
+            }
+            return Optional.ofNullable(field);
         }
         PsiMethod propertySetter = PropertyUtil.findPropertySetter(psiClass, firstText, false, true);
         if (null == propertySetter) {
@@ -73,6 +80,10 @@ public class PropertySetterFind {
             return psiMethod;
         }
         return null;
+    }
+
+    private boolean isKotlinClass(@NotNull PsiClass psiClass) {
+        return "kotlin".equalsIgnoreCase(psiClass.getLanguage().getID());
     }
 
 }

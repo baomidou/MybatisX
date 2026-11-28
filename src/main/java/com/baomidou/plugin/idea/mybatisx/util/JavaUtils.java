@@ -4,6 +4,7 @@ import com.baomidou.plugin.idea.mybatisx.model.MapperNamespace;
 
 import com.baomidou.plugin.idea.mybatisx.annotation.Annotation;
 import com.baomidou.plugin.idea.mybatisx.dom.model.IdDomElement;
+import com.baomidou.plugin.idea.mybatisx.service.KotlinClassResolver;
 import com.google.common.collect.Lists;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.JavaPsiFacade;
@@ -112,7 +113,15 @@ public final class JavaUtils {
             classNameNeedFind = classNameNeedFind.replace("$", ".");
         }
         final JavaPsiFacade instance = JavaPsiFacade.getInstance(project);
-        return Optional.ofNullable(instance.findClass(classNameNeedFind, GlobalSearchScope.allScope(project)));
+        PsiClass found = instance.findClass(classNameNeedFind, GlobalSearchScope.allScope(project));
+        if (found != null) {
+            return Optional.of(found);
+        }
+        KotlinClassResolver kotlinResolver = project.getService(KotlinClassResolver.class);
+        if (kotlinResolver != null) {
+            return kotlinResolver.findClass(classNameNeedFind);
+        }
+        return Optional.empty();
     }
 
     /**
@@ -127,7 +136,15 @@ public final class JavaUtils {
         if (classNameNeedFind.contains("$")) {
             classNameNeedFind = classNameNeedFind.replace("$", ".");
         }
-        return Optional.of(JavaPsiFacade.getInstance(project).findClasses(classNameNeedFind, GlobalSearchScope.allScope(project)));
+        PsiClass[] classes = JavaPsiFacade.getInstance(project).findClasses(classNameNeedFind, GlobalSearchScope.allScope(project));
+        if (classes.length > 0) {
+            return Optional.of(classes);
+        }
+        KotlinClassResolver kotlinResolver = project.getService(KotlinClassResolver.class);
+        if (kotlinResolver != null) {
+            return Optional.of(kotlinResolver.findClasses(classNameNeedFind));
+        }
+        return Optional.of(classes);
     }
 
     /**

@@ -12,6 +12,7 @@ import com.intellij.codeInsight.completion.CompletionResultSet;
 import com.intellij.codeInsight.completion.JavaLookupElementBuilder;
 import com.intellij.codeInsight.lookup.LookupElementBuilder;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.JavaPsiFacade;
 import com.intellij.psi.PsiAnnotation;
 import com.intellij.psi.PsiAnnotationMemberValue;
@@ -22,10 +23,12 @@ import com.intellij.psi.PsiField;
 import com.intellij.psi.PsiMethod;
 import com.intellij.psi.PsiParameter;
 import com.intellij.psi.PsiParameterList;
+import com.intellij.psi.PsiType;
 import com.intellij.psi.javadoc.PsiDocComment;
 import com.intellij.psi.javadoc.PsiDocTag;
 import com.intellij.psi.javadoc.PsiDocTagValue;
 import com.intellij.psi.javadoc.PsiDocToken;
+import com.intellij.psi.util.PsiUtil;
 import com.intellij.psi.xml.XmlTag;
 import com.intellij.util.xml.DomUtil;
 import lombok.extern.slf4j.Slf4j;
@@ -121,13 +124,20 @@ public class CompositeHashMarkTip {
             }
 
             if (xmlElement != null) {
+                CompletionResultSet scopedResult = result.withPrefixMatcher(fieldFrontOfCaret);
+                for (XmlTag bindTag : com.baomidou.plugin.idea.mybatisx.util.OgnlUtils.findVisibleBindTags(xmlElement)) {
+                    String bindName = bindTag.getAttributeValue("name");
+                    if (!StringUtils.isEmpty(bindName)) {
+                        scopedResult.addElement(LookupElementBuilder.create(bindName));
+                    }
+                }
                 PsiElement current = xmlElement;
                 while (current != null && !current.equals(rootTag)) {
                     if (current instanceof XmlTag tag) {
                         if ("foreach".equals(tag.getName())) {
                             String item = tag.getAttributeValue("item");
                             if (!StringUtils.isEmpty(item)) {
-                                result.addElement(LookupElementBuilder.create(item));
+                                scopedResult.addElement(LookupElementBuilder.create(item));
                             }
                         }
                     }
@@ -293,8 +303,10 @@ public class CompositeHashMarkTip {
         PsiAnnotation annotation = psiParameter.getAnnotation(Annotation.PARAM.getQualifiedName());
         // 有注解, 优先使用注解名称
         if (annotation != null) {
-            PsiAnnotationMemberValue valueAttr = annotation.findAttributeValue("value");
-            fieldName = Objects.requireNonNull(constantEvaluationHelper.computeConstantExpression(valueAttr)).toString();
+            String paramValue = OgnlUtils.extractParamValue(annotation, constantEvaluationHelper);
+            if (paramValue != null) {
+                fieldName = paramValue;
+            }
         }
 
         return fieldName;
@@ -311,9 +323,21 @@ public class CompositeHashMarkTip {
     }
 
     public PsiElement findReference(PsiElement myElement) {
+        return findReference(myElement, null);
+    }
+
+    public PsiElement findReference(PsiElement myElement, @Nullable TextRange rangeInElement) {
+        String fieldName = findFieldName(myElement, rangeInElement);
+        if (!StringUtils.isEmpty(fieldName)) {
+            String rootName = fieldName.contains(".") ? fieldName.substring(0, fieldName.indexOf('.')) : fieldName;
+            PsiElement bindVar = com.baomidou.plugin.idea.mybatisx.util.OgnlUtils.resolveBindVariable(myElement, rootName);
+            if (bindVar != null) {
+                return com.baomidou.plugin.idea.mybatisx.util.OgnlUtils.resolveExpression(myElement, fieldName);
+            }
+        }
         List<PsiMethod> candidateMethods = OgnlUtils.findCandidatePsiMethods(myElement);
         for (PsiMethod psiMethod : candidateMethods) {
-            PsiElement ref = findReferenceInMethod(psiMethod, myElement);
+            PsiElement ref = findReferenceInMethod(psiMethod, fieldName);
             if (ref != null) {
                 return ref;
             }
@@ -321,12 +345,11 @@ public class CompositeHashMarkTip {
         return null;
     }
 
-    private PsiElement findReferenceInMethod(PsiMethod psiMethod, PsiElement myElement) {
+    private PsiElement findReferenceInMethod(PsiMethod psiMethod, String fieldName) {
         PsiParameterList parameterList = psiMethod.getParameterList();
-        if (parameterList.isEmpty()) {
+        if (parameterList.isEmpty() || StringUtils.isEmpty(fieldName)) {
             return null;
         }
-        String fieldName = findFieldName(myElement);
         // 没有字段名称, 不需要查找引用
         PsiConstantEvaluationHelper constantEvaluationHelper = JavaPsiFacade.getInstance(project).getConstantEvaluationHelper();
         int parametersCount = parameterList.getParametersCount();
@@ -334,8 +357,7 @@ public class CompositeHashMarkTip {
         for (PsiParameter psiParameter : parameters) {
             PsiAnnotation annotation = psiParameter.getAnnotation(Annotation.PARAM.getQualifiedName());
             if (annotation != null) {
-                PsiAnnotationMemberValue paramAnnotationValue = annotation.findAttributeValue("value");
-                String paramValue = (String) constantEvaluationHelper.computeConstantExpression(paramAnnotationValue);
+                String paramValue = OgnlUtils.extractParamValue(annotation, constantEvaluationHelper);
                 // 设置了 @Param 但是内容是空, 这种情况不予处理
                 if (paramValue == null) {
                     continue;
@@ -372,23 +394,42 @@ public class CompositeHashMarkTip {
 
     @Nullable
     private PsiElement getPsiElement(String fieldName, PsiParameter psiParameter) {
-        String canonicalText = psiParameter.getType().getCanonicalText();
-        Optional<PsiClass> clazzOpt = JavaUtils.findClazz(project, canonicalText);
-        // 如果是引用类型, 则找到匹配的字段，并进行跳转
-        if (clazzOpt.isPresent()) {
-            PsiClass psiClass = clazzOpt.get();
-            for (PsiField field : psiClass.getAllFields()) {
-                if (Objects.equals(field.getName(), fieldName)) {
-                    return field;
+        PsiType currentType = psiParameter.getType();
+        String[] parts = fieldName.split("\\.");
+        PsiElement resolved = null;
+        for (String part : parts) {
+            if (part.isEmpty() || currentType == null) {
+                return null;
+            }
+            resolved = OgnlUtils.resolveMemberInType(currentType, part, project);
+            if (resolved == null) {
+                PsiClass psiClass = PsiUtil.resolveClassInClassTypeOnly(currentType);
+                if (psiClass == null) {
+                    psiClass = JavaUtils.findClazz(project, currentType.getCanonicalText()).orElse(null);
+                }
+                if (psiClass != null) {
+                    for (PsiField field : psiClass.getAllFields()) {
+                        if (Objects.equals(field.getName(), part)) {
+                            resolved = field;
+                            break;
+                        }
+                    }
                 }
             }
+            if (resolved == null) {
+                return null;
+            }
+            currentType = OgnlUtils.getType(resolved);
         }
-        return null;
+        return resolved;
     }
 
     @NotNull
-    private String findFieldName(PsiElement myElement) {
+    private String findFieldName(PsiElement myElement, @Nullable TextRange rangeInElement) {
         String text = myElement.getText();
+        if (rangeInElement != null && rangeInElement.getEndOffset() <= text.length()) {
+            return rangeInElement.substring(text).trim();
+        }
         int commaIndex = text.indexOf(",");
         int braceIndex = text.indexOf("}");
         int endIndex = -1;
@@ -400,6 +441,9 @@ public class CompositeHashMarkTip {
         if (endIndex == -1) {
             endIndex = braceIndex;
         }
-        return text.substring(2, endIndex);
+        if (endIndex <= 2) {
+            return "";
+        }
+        return text.substring(2, endIndex).trim();
     }
 }
