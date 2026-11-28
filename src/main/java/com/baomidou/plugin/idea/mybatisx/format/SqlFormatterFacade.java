@@ -62,6 +62,17 @@ public final class SqlFormatterFacade {
         return mybatisFormatter.formatMapperXml(xml, config, dialect);
     }
 
+    /**
+     * Formats one Mapper XML statement element ({@code <select>/<insert>/<update>/<delete>/<sql>}).
+     *
+     * @param elementText   element text from open tag to close tag
+     * @param leadingIndent whitespace that precedes the open tag on its line
+     */
+    public FormatResult formatMapperStatement(String elementText, String leadingIndent) {
+        SqlDialect dialect = resolveDialect(null);
+        return mybatisFormatter.formatStatementElement(elementText, leadingIndent, config, dialect);
+    }
+
     public FormatResult formatContent(String content, String fileName) {
         return formatContent(content, fileName, config.getDialect());
     }

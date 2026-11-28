@@ -103,6 +103,32 @@ public final class MybatisSqlFormatter {
         return new FormatResult(out.toString(), dialect.getName(), dialect.isFallbackUsed(), degraded, false, warnings);
     }
 
+    /**
+     * Formats a single Mapper statement element ({@code <select>}, {@code <insert>}, {@code <update>},
+     * {@code <delete>}, {@code <sql>}) in isolation, e.g. when invoked from the IDE Reformat Code pipeline.
+     * Only the element body is rewritten; the open/close tags keep their attributes.
+     *
+     * @param elementText   full element text starting with the open tag and ending with the close tag
+     * @param leadingIndent whitespace preceding the open tag on its line (determines body indentation)
+     */
+    public FormatResult formatStatementElement(String elementText,
+                                               String leadingIndent,
+                                               ResolvedFormatConfig config,
+                                               SqlDialect dialect) {
+        String indent = leadingIndent == null ? "" : leadingIndent;
+        String prefix = "<mapper>\n" + indent;
+        String suffix = "\n</mapper>";
+        FormatResult wrapped = formatMapperXml(prefix + elementText + suffix, config, dialect);
+        String text = wrapped.getFormattedText();
+        if (wrapped.isSkipped() || !text.startsWith(prefix) || !text.endsWith(suffix)) {
+            return new FormatResult(elementText, dialect.getName(), dialect.isFallbackUsed(),
+                wrapped.isDegraded(), true, wrapped.getWarnings());
+        }
+        String body = text.substring(prefix.length(), text.length() - suffix.length());
+        return new FormatResult(body, dialect.getName(), dialect.isFallbackUsed(),
+            wrapped.isDegraded(), false, wrapped.getWarnings());
+    }
+
     public FormatResult formatStandaloneSqlOrDynamic(String sql, ResolvedFormatConfig config, SqlDialect dialect) {
         List<String> warnings = new ArrayList<>();
         if (dialect.isFallbackUsed() && dialect.getFallbackWarning() != null) {

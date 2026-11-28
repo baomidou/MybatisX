@@ -1,0 +1,412 @@
+package com.baomidou.plugin.idea.mybatisx.format.ide;
+
+import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterFacade;
+import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterProjectResolver;
+import com.baomidou.plugin.idea.mybatisx.format.engine.FormatResult;
+import com.baomidou.plugin.idea.mybatisx.format.mybatis.MybatisXmlScanner;
+import com.baomidou.plugin.idea.mybatisx.injection.MapperAnnotationInjector;
+import com.baomidou.plugin.idea.mybatisx.util.DomUtils;
+import com.intellij.ide.highlighter.JavaFileType;
+import com.intellij.lang.injection.InjectedLanguageManager;
+import com.intellij.openapi.diagnostic.Logger;
+import com.intellij.openapi.editor.Document;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.TextRange;
+import com.intellij.openapi.util.text.StringUtil;
+import com.intellij.pom.java.LanguageLevel;
+import com.intellij.psi.JavaTokenType;
+import com.intellij.psi.PsiAnnotation;
+import com.intellij.psi.PsiAnnotationMemberValue;
+import com.intellij.psi.PsiArrayInitializerMemberValue;
+import com.intellij.psi.PsiDocumentManager;
+import com.intellij.psi.PsiElement;
+import com.intellij.psi.PsiExpression;
+import com.intellij.psi.PsiFile;
+import com.intellij.psi.PsiJavaFile;
+import com.intellij.psi.PsiLiteralExpression;
+import com.intellij.psi.PsiPolyadicExpression;
+import com.intellij.psi.codeStyle.CodeStyleSettings;
+import com.intellij.psi.codeStyle.CommonCodeStyleSettings;
+import com.intellij.psi.formatter.FormatterUtil;
+import com.intellij.psi.impl.source.codeStyle.PostFormatProcessor;
+import com.intellij.psi.util.PsiTreeUtil;
+import com.intellij.psi.util.PsiUtil;
+import com.intellij.psi.xml.XmlFile;
+import com.intellij.psi.xml.XmlTag;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Locale;
+
+/**
+ * Hooks MyBatisX SQL formatting into the IDE "Reformat Code" pipeline (Ctrl+Alt+L / project view
+ * "Reformat Code" / reformat before commit).
+ * <p>
+ * Only the SQL parts are rewritten:
+ * <ul>
+ *     <li>Mapper XML: body of {@code <select>/<insert>/<update>/<delete>/<sql>} directly under {@code <mapper>};</li>
+ *     <li>Mapper Java: string value of {@code @Select/@Insert/@Update/@Delete}.</li>
+ * </ul>
+ * Everything else keeps the platform formatter result. The effective formatter configuration is the
+ * global MybatisX SQL Formatter settings merged with project {@code .sqlformat} overrides.
+ */
+public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
+
+    private static final Logger LOG = Logger.getInstance(MybatisSqlPostFormatProcessor.class);
+
+    private static final String SCRIPT_OPEN = "<script>";
+    private static final String SCRIPT_CLOSE = "</script>";
+
+    @Override
+    public @NotNull PsiElement processElement(@NotNull PsiElement source, @NotNull CodeStyleSettings settings) {
+        // Element-level reformat is triggered by code generation / refactorings; SQL is left untouched there.
+        return source;
+    }
+
+    @Override
+    public @NotNull TextRange processText(@NotNull PsiFile source,
+                                          @NotNull TextRange rangeToReformat,
+                                          @NotNull CodeStyleSettings settings) {
+        if (!FormatterUtil.isFormatterCalledExplicitly()) {
+            return rangeToReformat;
+        }
+        return processTextUnconditionally(source, rangeToReformat, settings);
+    }
+
+    /**
+     * Applies SQL formatting regardless of how the formatter was invoked. Visible for tests.
+     */
+    @NotNull
+    TextRange processTextUnconditionally(@NotNull PsiFile file,
+                                         @NotNull TextRange range,
+                                         @NotNull CodeStyleSettings settings) {
+        boolean xmlMapper = file instanceof XmlFile && DomUtils.isMybatisFile(file);
+        boolean javaFile = file instanceof PsiJavaFile;
+        if (!xmlMapper && !javaFile) {
+            return range;
+        }
+        Project project = file.getProject();
+        if (InjectedLanguageManager.getInstance(project).isInjectedFragment(file)) {
+            return range;
+        }
+        PsiDocumentManager documentManager = PsiDocumentManager.getInstance(project);
+        Document document = documentManager.getDocument(file);
+        if (document == null || !file.isWritable()) {
+            return range;
+        }
+        try {
+            documentManager.doPostponedOperationsAndUnblockDocument(document);
+            documentManager.commitDocument(document);
+
+            SqlFormatterFacade facade = SqlFormatterProjectResolver.resolve(project, file.getVirtualFile()).getFacade();
+            List<Replacement> replacements = xmlMapper
+                ? collectXmlReplacements((XmlFile) file, document, range, facade)
+                : collectJavaReplacements((PsiJavaFile) file, document, range, facade, settings);
+            if (replacements.isEmpty()) {
+                return range;
+            }
+            replacements.sort(Comparator.comparingInt((Replacement r) -> r.range.getStartOffset()).reversed());
+            int delta = 0;
+            for (Replacement r : replacements) {
+                document.replaceString(r.range.getStartOffset(), r.range.getEndOffset(), r.text);
+                delta += r.text.length() - r.range.getLength();
+            }
+            documentManager.commitDocument(document);
+            int newEnd = Math.max(range.getStartOffset(), Math.min(document.getTextLength(), range.getEndOffset() + delta));
+            return new TextRange(range.getStartOffset(), newEnd);
+        } catch (RuntimeException ex) {
+            if (ex instanceof com.intellij.openapi.progress.ProcessCanceledException) {
+                throw ex;
+            }
+            LOG.warn("MybatisX SQL formatting skipped for " + file.getName(), ex);
+            return range;
+        }
+    }
+
+    // ------------------------------------------------------------------ Mapper XML
+
+    private List<Replacement> collectXmlReplacements(XmlFile file, Document document, TextRange range, SqlFormatterFacade facade) {
+        List<Replacement> result = new ArrayList<>();
+        XmlTag root = file.getRootTag();
+        if (root == null) {
+            return result;
+        }
+        for (XmlTag tag : root.getSubTags()) {
+            String name = tag.getName().toLowerCase(Locale.ROOT);
+            if (!MybatisXmlScanner.STATEMENT_TAGS.contains(name)) {
+                continue;
+            }
+            TextRange tagRange = tag.getTextRange();
+            if (!range.intersects(tagRange)) {
+                continue;
+            }
+            String original = tag.getText();
+            FormatResult formatted = facade.formatMapperStatement(original, lineIndentAt(document, tagRange.getStartOffset()));
+            if (formatted.isSkipped() || formatted.getFormattedText().equals(original)) {
+                continue;
+            }
+            result.add(new Replacement(tagRange, formatted.getFormattedText()));
+        }
+        return result;
+    }
+
+    // ------------------------------------------------------------------ Mapper Java
+
+    private List<Replacement> collectJavaReplacements(PsiJavaFile file,
+                                                      Document document,
+                                                      TextRange range,
+                                                      SqlFormatterFacade facade,
+                                                      CodeStyleSettings settings) {
+        List<Replacement> result = new ArrayList<>();
+        CommonCodeStyleSettings.IndentOptions indentOptions = settings.getIndentOptions(JavaFileType.INSTANCE);
+        JavaIndent javaIndent = new JavaIndent(indentOptions);
+        boolean textBlocksSupported = PsiUtil.getLanguageLevel(file).isAtLeast(LanguageLevel.JDK_15);
+
+        for (PsiAnnotation annotation : PsiTreeUtil.findChildrenOfType(file, PsiAnnotation.class)) {
+            if (!MapperAnnotationInjector.isStatementAnnotation(annotation)) {
+                continue;
+            }
+            PsiAnnotationMemberValue value = annotation.findDeclaredAttributeValue("value");
+            if (value == null || !range.intersects(value.getTextRange())) {
+                continue;
+            }
+            String baseIndent = lineIndentAt(document, value.getTextRange().getStartOffset());
+            String replacement = renderAnnotationValue(value, baseIndent, javaIndent, facade, textBlocksSupported);
+            if (replacement != null && !replacement.equals(value.getText())) {
+                result.add(new Replacement(value.getTextRange(), replacement));
+            }
+        }
+        return result;
+    }
+
+    private @Nullable String renderAnnotationValue(PsiAnnotationMemberValue value,
+                                                   String baseIndent,
+                                                   JavaIndent javaIndent,
+                                                   SqlFormatterFacade facade,
+                                                   boolean textBlocksSupported) {
+        if (value instanceof PsiLiteralExpression literal) {
+            String sql = stringValue(literal);
+            if (sql == null) {
+                return null;
+            }
+            if (literal.isTextBlock()) {
+                List<String> lines = formatSqlLines(sql, facade);
+                return lines == null ? null : renderTextBlock(lines, baseIndent + javaIndent.indent);
+            }
+            List<String> lines = formatSqlLines(sql, facade);
+            return lines == null ? null : renderSingleLine(lines);
+        }
+        if (value instanceof PsiArrayInitializerMemberValue array) {
+            PsiAnnotationMemberValue[] initializers = array.getInitializers();
+            if (initializers.length == 0) {
+                return null;
+            }
+            if (initializers.length == 1 && initializers[0] instanceof PsiLiteralExpression only && only.isTextBlock()) {
+                String sql = stringValue(only);
+                List<String> lines = sql == null ? null : formatSqlLines(sql, facade);
+                return lines == null ? null : "{" + renderTextBlock(lines, baseIndent + javaIndent.indent) + "}";
+            }
+            StringBuilder sql = new StringBuilder();
+            for (PsiAnnotationMemberValue initializer : initializers) {
+                if (!(initializer instanceof PsiLiteralExpression literal) || literal.isTextBlock()) {
+                    return null;
+                }
+                String part = stringValue(literal);
+                if (part == null) {
+                    return null;
+                }
+                // MyBatis joins annotation string arrays with a single space
+                sql.append(part).append(' ');
+            }
+            List<String> lines = formatSqlLines(sql.toString(), facade);
+            return lines == null ? null : renderArray(lines, baseIndent, baseIndent + javaIndent.indent);
+        }
+        if (value instanceof PsiPolyadicExpression polyadic
+            && polyadic.getOperationTokenType() == JavaTokenType.PLUS) {
+            StringBuilder sql = new StringBuilder();
+            boolean hasTextBlock = false;
+            for (PsiExpression operand : polyadic.getOperands()) {
+                if (!(operand instanceof PsiLiteralExpression literal)) {
+                    return null;
+                }
+                String part = stringValue(literal);
+                if (part == null) {
+                    return null;
+                }
+                hasTextBlock |= literal.isTextBlock();
+                sql.append(part);
+            }
+            List<String> lines = formatSqlLines(sql.toString(), facade);
+            if (lines == null) {
+                return null;
+            }
+            if (hasTextBlock && textBlocksSupported) {
+                return renderTextBlock(lines, baseIndent + javaIndent.indent);
+            }
+            return renderConcatenation(lines, baseIndent + javaIndent.continuation);
+        }
+        return null;
+    }
+
+    private static @Nullable String stringValue(PsiLiteralExpression literal) {
+        return literal.getValue() instanceof String s ? s : null;
+    }
+
+    /**
+     * Formats the SQL (optionally wrapped by {@code <script>}) and returns non-trailing-blank lines,
+     * or {@code null} when formatting is skipped / not applicable.
+     */
+    private static @Nullable List<String> formatSqlLines(String sql, SqlFormatterFacade facade) {
+        if (sql == null || sql.isBlank()) {
+            return null;
+        }
+        String trimmed = sql.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        boolean script = lower.startsWith(SCRIPT_OPEN) && lower.endsWith(SCRIPT_CLOSE)
+            && trimmed.length() >= SCRIPT_OPEN.length() + SCRIPT_CLOSE.length();
+        String body = script
+            ? trimmed.substring(SCRIPT_OPEN.length(), trimmed.length() - SCRIPT_CLOSE.length())
+            : trimmed;
+        if (body.isBlank()) {
+            return null;
+        }
+        FormatResult result = facade.formatSql(body);
+        if (result.isSkipped() || result.getFormattedText().isBlank()) {
+            return null;
+        }
+        List<String> lines = new ArrayList<>(Arrays.asList(stripTrailingNewlines(result.getFormattedText()).split("\r?\n", -1)));
+        for (int i = 0; i < lines.size(); i++) {
+            lines.set(i, StringUtil.trimTrailing(lines.get(i)));
+        }
+        if (!script) {
+            return lines;
+        }
+        String unit = facade.getConfig().indentUnit();
+        List<String> wrapped = new ArrayList<>(lines.size() + 2);
+        wrapped.add(SCRIPT_OPEN);
+        for (String line : lines) {
+            wrapped.add(line.isEmpty() ? line : unit + line);
+        }
+        wrapped.add(SCRIPT_CLOSE);
+        return wrapped;
+    }
+
+    private static String stripTrailingNewlines(String text) {
+        int end = text.length();
+        while (end > 0 && (text.charAt(end - 1) == '\n' || text.charAt(end - 1) == '\r')) {
+            end--;
+        }
+        return text.substring(0, end);
+    }
+
+    private static String renderTextBlock(List<String> lines, String contentIndent) {
+        StringBuilder sb = new StringBuilder("\"\"\"\n");
+        for (String line : lines) {
+            if (!line.isEmpty()) {
+                sb.append(contentIndent).append(escapeTextBlock(line));
+            }
+            sb.append('\n');
+        }
+        sb.append(contentIndent).append("\"\"\"");
+        return sb.toString();
+    }
+
+    private static @Nullable String renderSingleLine(List<String> lines) {
+        StringBuilder sb = new StringBuilder();
+        for (String line : lines) {
+            String t = line.trim();
+            if (t.isEmpty()) {
+                continue;
+            }
+            if (t.contains("--")) {
+                // A line comment would swallow the rest of the joined statement
+                return null;
+            }
+            if (sb.length() > 0) {
+                sb.append(' ');
+            }
+            sb.append(t);
+        }
+        return sb.length() == 0 ? null : "\"" + StringUtil.escapeStringCharacters(sb.toString()) + "\"";
+    }
+
+    private static String renderArray(List<String> lines, String closingIndent, String elementIndent) {
+        StringBuilder sb = new StringBuilder("{\n");
+        List<String> nonEmpty = lines.stream().filter(l -> !l.isBlank()).toList();
+        for (int i = 0; i < nonEmpty.size(); i++) {
+            sb.append(elementIndent).append('"').append(StringUtil.escapeStringCharacters(nonEmpty.get(i))).append('"');
+            if (i < nonEmpty.size() - 1) {
+                sb.append(',');
+            }
+            sb.append('\n');
+        }
+        sb.append(closingIndent).append('}');
+        return sb.toString();
+    }
+
+    private static @Nullable String renderConcatenation(List<String> lines, String continuationIndent) {
+        List<String> nonEmpty = lines.stream().filter(l -> !l.isBlank()).toList();
+        if (nonEmpty.isEmpty()) {
+            return null;
+        }
+        StringBuilder sb = new StringBuilder();
+        for (int i = 0; i < nonEmpty.size(); i++) {
+            boolean last = i == nonEmpty.size() - 1;
+            String line = nonEmpty.get(i);
+            if (!last && line.contains("--")) {
+                // keep statement semantics: a line comment needs a real line break
+                line = line + "\n";
+            } else if (!last) {
+                line = line + " ";
+            }
+            if (i > 0) {
+                sb.append(" +\n").append(continuationIndent);
+            }
+            sb.append('"').append(StringUtil.escapeStringCharacters(line)).append('"');
+        }
+        return sb.toString();
+    }
+
+    private static String escapeTextBlock(String line) {
+        return line.replace("\\", "\\\\").replace("\"\"\"", "\\\"\"\"");
+    }
+
+    // ------------------------------------------------------------------ helpers
+
+    private static String lineIndentAt(Document document, int offset) {
+        int line = document.getLineNumber(offset);
+        int lineStart = document.getLineStartOffset(line);
+        CharSequence chars = document.getCharsSequence();
+        int i = lineStart;
+        while (i < offset && (chars.charAt(i) == ' ' || chars.charAt(i) == '\t')) {
+            i++;
+        }
+        return chars.subSequence(lineStart, i).toString();
+    }
+
+    private static final class JavaIndent {
+        final String indent;
+        final String continuation;
+
+        JavaIndent(CommonCodeStyleSettings.IndentOptions options) {
+            if (options == null) {
+                indent = "    ";
+                continuation = "        ";
+            } else if (options.USE_TAB_CHARACTER) {
+                indent = "\t";
+                int tabSize = Math.max(1, options.TAB_SIZE);
+                continuation = "\t".repeat(Math.max(1, options.CONTINUATION_INDENT_SIZE / tabSize));
+            } else {
+                indent = " ".repeat(Math.max(0, options.INDENT_SIZE));
+                continuation = " ".repeat(Math.max(0, options.CONTINUATION_INDENT_SIZE));
+            }
+        }
+    }
+
+    private record Replacement(TextRange range, String text) {
+    }
+}
