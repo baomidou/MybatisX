@@ -208,7 +208,10 @@
 
         <notificationGroup displayType="BALLOON" id="MybatisX Notification" isLogByDefault="true"/>
 
-        <!-- Reformat Code(Ctrl+Alt+L) 时, 仅重写 Mapper XML 语句标签与 Mapper Java 语句注解中的 SQL 部分 -->
+        <!-- Reformat Code(Ctrl+Alt+L) 时, 保护 Mapper XML 语句标签不被平台 XML 格式化改写，并交由 MybatisSqlPostFormatProcessor 严格按 MybatisX SQL 规则格式化 -->
+        <lang.formatter language="XML"
+                        order="first"
+                        implementationClass="com.baomidou.plugin.idea.mybatisx.format.ide.MybatisMapperXmlFormattingModelBuilder"/>
         <postFormatProcessor implementation="com.baomidou.plugin.idea.mybatisx.format.ide.MybatisSqlPostFormatProcessor"/>
     </extensions>
 
