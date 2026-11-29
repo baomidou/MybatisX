@@ -1,6 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.smartjpa.operate.generate;
 
 import com.baomidou.plugin.idea.mybatisx.dom.model.Mapper;
+import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.common.MapperClassGenerateFactory;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.TxField;
 import com.intellij.openapi.project.Project;
@@ -51,21 +52,27 @@ public class MybatisAnnotationGenerator implements Generator {
     public void generateSelect(String id, String value, Boolean isResultType, String resultMap, String resultType, List<TxField> resultFields, PsiClass entityClass) {
         List<String> importClass = new ArrayList<>();
 
-        String text = "<script>" + value + "</script>";
         String resultMapAnnotationPrefix = "";
         if (!isResultType) {
             resultMapAnnotationPrefix = "@ResultMap(\"BaseResultMap\")";
             importClass.add("org.apache.ibatis.annotations.ResultMap");
         }
-        text = wrappedText(text);
-        text = "@Select(\"" + text + "\")" + "\n";
-        text = resultMapAnnotationPrefix + text;
+        String text = resultMapAnnotationPrefix + formatAnnotation("Select", value) + "\n";
         importClass.add("org.apache.ibatis.annotations.Select");
         mapperClassGenerateFactory.generateMethod(text, importClass);
     }
 
+    private String formatAnnotation(String annotationName, String value) {
+        String text = "<script>" + value + "</script>";
+        if (MybatisXSettings.getInstance().isUseJdk17TextBlock()) {
+            String escaped = text.replace("\"\"\"", "\\\"\"\"");
+            return "@" + annotationName + "(\"\"\"\n" + escaped + "\n\"\"\")";
+        }
+        return "@" + annotationName + "(\"" + wrappedText(text) + "\")";
+    }
+
     private String wrappedText(String text) {
-        text = text.replaceAll("\"", "\\\\\"");
+        text = text.replace("\"", "\\\"");
         String[] split = text.split("\n");
         if (split.length > 1) {
             text = String.join("\" \n + \"", split);
@@ -75,26 +82,19 @@ public class MybatisAnnotationGenerator implements Generator {
 
     @Override
     public void generateDelete(String id, String value) {
-        String text = "<script>" + value + "</script>";
-        text = wrappedText(text);
-        text = "@Delete(\"" + text + "\")";
+        String text = formatAnnotation("Delete", value);
         mapperClassGenerateFactory.generateMethod(text, Collections.singletonList("org.apache.ibatis.annotations.Delete"));
     }
 
     @Override
     public void generateInsert(String id, String value) {
-        String text = "<script>" + value + "</script>";
-
-        text = wrappedText(text);
-        text = "@Insert(\"" + text + "\")";
+        String text = formatAnnotation("Insert", value);
         mapperClassGenerateFactory.generateMethod(text, Collections.singletonList("org.apache.ibatis.annotations.Insert"));
     }
 
     @Override
     public void generateUpdate(String id, String value) {
-        String text = "<script>" + value + "</script>";
-        text = wrappedText(text);
-        text = "@Update(\"" + text + "\")";
+        String text = formatAnnotation("Update", value);
         mapperClassGenerateFactory.generateMethod(text, Collections.singletonList("org.apache.ibatis.annotations.Update"));
     }
 

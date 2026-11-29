@@ -3,6 +3,7 @@ package com.baomidou.plugin.idea.mybatisx.kotlin;
 import com.baomidou.plugin.idea.mybatisx.dom.model.Mapper;
 import com.baomidou.plugin.idea.mybatisx.kotlin.smartjpa.KotlinMapperClassGenerateFactory;
 import com.baomidou.plugin.idea.mybatisx.kotlin.util.KotlinPsiUtils;
+import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.common.iftest.ConditionIfTestWrapper;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.mapping.EntityMappingHolder;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.mapping.EntityMappingResolverFactory;
@@ -216,9 +217,80 @@ public class KotlinSmartJpaAdvanceTest extends BaseKotlinIntentionTest {
             ktText.contains("import org.apache.ibatis.annotations.Select"));
         assertTrue("Expected @Param import, got:\n" + ktText,
             ktText.contains("import org.apache.ibatis.annotations.Param"));
-        assertTrue("Expected @Select annotation with <script>, got:\n" + ktText,
-            ktText.contains("@Select(\"<script>"));
+        assertTrue("Expected @Select annotation with JDK 17+ text block <script>, got:\n" + ktText,
+            ktText.contains("@Select(")
+                && ktText.contains("\"\"\"\n<script>")
+                && ktText.contains("<if test=\"title != null and title != ''\">")
+                && ktText.contains("\"\"\""));
         assertTrue("Expected Kotlin fun declaration, got:\n" + ktText,
             ktText.contains("fun selectByTitle(@Param(\"title\") title: String?): List<Blog>"));
+    }
+
+    @Test
+    public void testAdvanceAnnotationGenerationBeforeJdk17InKotlinMapper() {
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        Boolean previous = settings.getUseJdk17TextBlock();
+        settings.setUseJdk17TextBlock(Boolean.FALSE);
+        try {
+            addMybatisAndPersistenceStubs();
+            addKotlinBlogEntity();
+
+            myFixture.configureByText("AnnotAdvanceLegacyMapper.kt",
+                "package com.baomidou.mybatis3.mapper\n\n" +
+                    "import com.baomidou.mybatisplus.core.mapper.BaseMapper\n" +
+                    "import com.baomidou.mybatis3.domain.Blog\n\n" +
+                    "interface AnnotAdvanceLegacyMapper : BaseMapper<Blog> {\n" +
+                    "    selectByTitle<caret>\n" +
+                    "}\n");
+
+            PsiElement element = KotlinPsiUtils.findElementAtCaret(myFixture.getFile(), myFixture.getEditor());
+            assertNotNull(element);
+            PsiElement statementElement = element.getParent();
+            KtClass ktClass = PsiTreeUtil.getParentOfType(element, KtClass.class);
+            assertNotNull(ktClass);
+            PsiClass mapperClass = KotlinPsiUtils.toPsiClass(ktClass).orElseThrow();
+
+            EntityMappingHolder holder = new EntityMappingResolverFactory(getProject()).searchEntity(mapperClass);
+            PlatformGenerator platformGenerator = new PlatformSimpleGenerator().getPlatformGenerator(
+                getProject(), statementElement, holder, "selectByTitle");
+
+            ConditionIfTestWrapper wrapper = new ConditionIfTestWrapper(
+                getProject(),
+                Set.of("title"),
+                Collections.emptyList(),
+                platformGenerator.getAllFields(),
+                platformGenerator.getDefaultDateWord()
+            );
+            wrapper.setAllFields("id, title");
+            wrapper.setResultType(true);
+            wrapper.setResultTypeClass("com.baomidou.mybatis3.domain.Blog");
+            wrapper.setGeneratorType(SmartJpaAdvanceUI.GeneratorEnum.MYBATIS_ANNOTATION);
+            wrapper.setDefaultDateList(Collections.emptyList());
+            wrapper.setNewLine(3);
+
+            KotlinMapperClassGenerateFactory factory = new KotlinMapperClassGenerateFactory(
+                getProject(),
+                myFixture.getEditor(),
+                statementElement,
+                "selectByTitle",
+                mapperClass,
+                platformGenerator.getParameter(),
+                wrapper,
+                platformGenerator.getReturn()
+            );
+            PsiMethod tempJavaMethod = factory.createTempJavaMethod();
+            Generator generator = wrapper.getGenerator(factory);
+
+            WriteCommandAction.runWriteCommandAction(getProject(), () ->
+                platformGenerator.generateMapperXml(tempJavaMethod, wrapper, wrapper.getResultTxFields(), generator));
+
+            String ktText = myFixture.getFile().getText();
+            assertTrue("Expected @Select annotation with legacy <script> string concatenation, got:\n" + ktText,
+                ktText.contains("@Select(")
+                    && ktText.contains("\"<script>\"")
+                    && ktText.contains("+ \"<if test=\\\"title != null and title != ''\\\">\""));
+        } finally {
+            settings.setUseJdk17TextBlock(previous);
+        }
     }
 }

@@ -93,7 +93,8 @@ public class MybatisConfigurable implements SearchableConfigurable {
             : MybatisXSettings.MapperIcon.DEFAULT.name().equals(mybatisXSettings.getMapperIcon()))
             || (mybatisSettingForm.yesRadioButton.isSelected() != mybatisXSettings.getForceFindField())
             || (mybatisSettingForm.sqlFormatterCheckBox.isSelected() != mybatisXSettings.isShowSqlFormatterOptions())
-            || (mybatisSettingForm.showFormatSqlMenuCheckBox.isSelected() != mybatisXSettings.isShowFormatSqlAction());
+            || (mybatisSettingForm.showFormatSqlMenuCheckBox.isSelected() != mybatisXSettings.isShowFormatSqlAction())
+            || (mybatisSettingForm.jdk17PlusRadioButton.isSelected() != mybatisXSettings.isUseJdk17TextBlock());
     }
 
     @Override
@@ -110,6 +111,7 @@ public class MybatisConfigurable implements SearchableConfigurable {
         mybatisXSettings.setForceFindField(mybatisSettingForm.yesRadioButton.isSelected());
         mybatisXSettings.setShowSqlFormatterOptions(mybatisSettingForm.sqlFormatterCheckBox.isSelected());
         mybatisXSettings.setShowFormatSqlAction(mybatisSettingForm.showFormatSqlMenuCheckBox.isSelected());
+        mybatisXSettings.setUseJdk17TextBlock(mybatisSettingForm.jdk17PlusRadioButton.isSelected());
     }
 
     @Override
@@ -128,6 +130,9 @@ public class MybatisConfigurable implements SearchableConfigurable {
         mybatisSettingForm.noRadioButton.setSelected(!mybatisXSettings.getForceFindField());
         mybatisSettingForm.sqlFormatterCheckBox.setSelected(mybatisXSettings.isShowSqlFormatterOptions());
         mybatisSettingForm.showFormatSqlMenuCheckBox.setSelected(mybatisXSettings.isShowFormatSqlAction());
+        boolean useJdk17TextBlock = mybatisXSettings.isUseJdk17TextBlock();
+        mybatisSettingForm.jdk17PlusRadioButton.setSelected(useJdk17TextBlock);
+        mybatisSettingForm.beforeJdk17RadioButton.setSelected(!useJdk17TextBlock);
         updateSqlFormatterLinkVisibility();
     }
 

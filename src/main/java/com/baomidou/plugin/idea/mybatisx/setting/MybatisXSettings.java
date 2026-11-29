@@ -55,6 +55,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      * SQL 格式化全局配置
      */
     private SqlFormatterSettingsState sqlFormatter;
+    /**
+     * Annotation 生成 SQL 时是否使用 JDK 17+ Text Block（"""）语法（默认开启）
+     */
+    private Boolean useJdk17TextBlock;
 
     /**
      * Gets instance.
@@ -94,7 +98,14 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         if (service.sqlFormatter == null) {
             service.sqlFormatter = new SqlFormatterSettingsState();
         }
+        if (service.useJdk17TextBlock == null) {
+            service.useJdk17TextBlock = Boolean.TRUE;
+        }
         return service;
+    }
+
+    public boolean isUseJdk17TextBlock() {
+        return !Boolean.FALSE.equals(useJdk17TextBlock);
     }
 
     public boolean isSqlFormatterEnabled() {
