@@ -3,6 +3,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 plugins {
     kotlin("jvm") version "2.4.20"
     kotlin("plugin.spring") version "2.4.20"
+    application
 }
 
 group = "com.baomidou.sample.mybatis-plus3-kotlin"
@@ -23,7 +24,7 @@ dependencies {
 
     testImplementation("org.springframework.boot:spring-boot-starter-test:2.7.18")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
-    testImplementation("com.h2database:h2:1.4.200")
+    runtimeOnly("com.h2database:h2:1.4.200")
 }
 
 java {
@@ -36,6 +37,10 @@ kotlin {
         jvmTarget.set(JvmTarget.JVM_17)
         freeCompilerArgs.add("-Xjsr305=strict")
     }
+}
+
+application {
+    mainClass.set("com.baomidou.mybatis3.MybatisPlus3ApplicationKt")
 }
 
 tasks.withType<Test> {
