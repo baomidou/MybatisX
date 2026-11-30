@@ -1,6 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.setting;
 
 import com.baomidou.plugin.idea.mybatisx.format.config.ConfigValidationException;
+import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.options.SearchableConfigurable;
 import org.jetbrains.annotations.Nls;
@@ -15,6 +16,7 @@ import javax.swing.JComponent;
 public class SqlFormatterConfigurable implements SearchableConfigurable {
     private final MybatisXSettings settings;
     private SqlFormatterSettingsPanel panel;
+    private Runnable languageChangeListener;
 
     public SqlFormatterConfigurable() {
         this.settings = MybatisXSettings.getInstance();
@@ -27,7 +29,7 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
 
     @Override
     public @Nls String getDisplayName() {
-        return "SQL Formatter";
+        return MybatisXBundle.message("settings.sqlFormatter.displayName");
     }
 
     @Override
@@ -35,18 +37,28 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
         if (panel == null) {
             panel = new SqlFormatterSettingsPanel();
         }
+        if (languageChangeListener == null) {
+            languageChangeListener = () -> {
+                if (panel != null) {
+                    panel.applyTexts();
+                }
+            };
+            settings.addLanguageChangeListener(languageChangeListener);
+        }
+        panel.applyTexts();
         panel.loadFrom(settings.getSqlFormatter());
         panel.setSqlFormattingEnabled(settings.isSqlFormatterEnabled());
-        panel.setOptionsVisible(settings.isShowSqlFormatterOptions());
+        panel.setShowFormatSqlAction(settings.isShowFormatSqlAction());
         return panel.getRootPanel();
     }
 
     @Override
     public boolean isModified() {
-        if (panel == null || !settings.isShowSqlFormatterOptions()) {
+        if (panel == null) {
             return false;
         }
         return panel.isSqlFormattingEnabled() != settings.isSqlFormatterEnabled()
+            || panel.isShowFormatSqlAction() != settings.isShowFormatSqlAction()
             || !panel.toSettingsState().equals(settings.getSqlFormatter());
     }
 
@@ -59,6 +71,7 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
             var cfg = panel.toSqlFormatterConfig();
             cfg.resolve();
             settings.setEnableSqlFormatter(panel.isSqlFormattingEnabled());
+            settings.setShowFormatSqlAction(panel.isShowFormatSqlAction());
             settings.getSqlFormatter().applyFrom(cfg);
         } catch (ConfigValidationException ex) {
             throw new ConfigurationException(ex.getMessage());
@@ -68,14 +81,19 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
     @Override
     public void reset() {
         if (panel != null) {
+            panel.applyTexts();
             panel.loadFrom(settings.getSqlFormatter());
             panel.setSqlFormattingEnabled(settings.isSqlFormatterEnabled());
-            panel.setOptionsVisible(settings.isShowSqlFormatterOptions());
+            panel.setShowFormatSqlAction(settings.isShowFormatSqlAction());
         }
     }
 
     @Override
     public void disposeUIResources() {
+        if (languageChangeListener != null) {
+            settings.removeLanguageChangeListener(languageChangeListener);
+            languageChangeListener = null;
+        }
         panel = null;
     }
 }

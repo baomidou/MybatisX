@@ -8,6 +8,7 @@ import com.baomidou.plugin.idea.mybatisx.generate.dto.TemplateContext;
 import com.baomidou.plugin.idea.mybatisx.generate.setting.TemplatesSettings;
 import com.baomidou.plugin.idea.mybatisx.generate.ui.CodeGenerateUI;
 import com.baomidou.plugin.idea.mybatisx.generate.ui.TablePreviewUI;
+import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
 import com.intellij.database.psi.DbTable;
 import com.intellij.openapi.project.Project;
@@ -44,17 +45,17 @@ public class ClassGenerateDialogWrapper extends DialogWrapper {
 
     protected ClassGenerateDialogWrapper(@Nullable Project project) {
         super(project);
-        this.setTitle("Generate Options");
-        setOKButtonText("Next");
-        setCancelButtonText("Cancel");
+        this.setTitle(MybatisXBundle.message("generator.dialog.title"));
+        setOKButtonText(MybatisXBundle.message("generator.button.next"));
+        setCancelButtonText(MybatisXBundle.message("generator.button.cancel"));
 
-        previousAction = new DialogWrapperAction("Previous") {
+        previousAction = new DialogWrapperAction(MybatisXBundle.message("generator.button.previous")) {
             @Override
             protected void doAction(ActionEvent e) {
                 page = page - 1;
                 switchPage(page);
                 previousAction.setEnabled(false);
-                setOKButtonText("Next");
+                setOKButtonText(MybatisXBundle.message("generator.button.next"));
             }
         };
         // 默认禁用 上一个设置
@@ -79,15 +80,23 @@ public class ClassGenerateDialogWrapper extends DialogWrapper {
         // 替换第二个panel的占位符
         DomainInfo domainInfo = tablePreviewUI.buildDomainInfo();
         if (StringUtils.isEmpty(domainInfo.getModulePath())) {
-            Messages.showMessageDialog("Please select module to generate files", "Generate File", Messages.getWarningIcon());
+            Messages.showMessageDialog(
+                MybatisXBundle.message("generator.message.selectModule"),
+                MybatisXBundle.message("generator.message.title"),
+                Messages.getWarningIcon()
+            );
             return;
         }
         if (!new File(domainInfo.getModulePath()).exists()) {
-            Messages.showMessageDialog("ModulePath is not a legal path", "Generate File", Messages.getWarningIcon());
+            Messages.showMessageDialog(
+                MybatisXBundle.message("generator.message.illegalModulePath"),
+                MybatisXBundle.message("generator.message.title"),
+                Messages.getWarningIcon()
+            );
             return;
         }
         page = page + 1;
-        setOKButtonText("Finish");
+        setOKButtonText(MybatisXBundle.message("generator.button.finish"));
         previousAction.setEnabled(true);
 
         TemplatesSettings templatesSettings = TemplatesSettings.getInstance(project);

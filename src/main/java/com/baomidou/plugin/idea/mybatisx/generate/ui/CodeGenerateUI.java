@@ -11,6 +11,7 @@ import com.baomidou.plugin.idea.mybatisx.generate.typemapping.TypeMappingCatalog
 import com.baomidou.plugin.idea.mybatisx.generate.typemapping.TypeMappingOption;
 import com.baomidou.plugin.idea.mybatisx.generate.typemapping.TypeMappingSelection;
 import com.baomidou.plugin.idea.mybatisx.generate.util.DomainPlaceHolder;
+import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.util.CollectionUtils;
 import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
 import com.intellij.openapi.actionSystem.ActionToolbarPosition;
@@ -58,10 +59,10 @@ import java.util.stream.IntStream;
 public class CodeGenerateUI {
     public static final String DOMAIN = "domain";
     final ListTableModel<ModuleInfoGo> model = new ListTableModel<>(
-        new MyBaitsXModuleInfo("config name", false),
-        new MyBaitsXModuleInfo("module path", true, true),
-        new MyBaitsXModuleInfo("base path", true),
-        new MyBaitsXModuleInfo("package name", true)
+        new MyBaitsXModuleInfo("config name", MybatisXBundle.message("generator.codeGenerate.column.configName"), false),
+        new MyBaitsXModuleInfo("module path", MybatisXBundle.message("generator.codeGenerate.column.modulePath"), true, true),
+        new MyBaitsXModuleInfo("base path", MybatisXBundle.message("generator.codeGenerate.column.basePath"), true),
+        new MyBaitsXModuleInfo("package name", MybatisXBundle.message("generator.codeGenerate.column.packageName"), true)
     );
     private final ButtonGroup templateButtonGroup = new ButtonGroup();
     @Getter
@@ -83,11 +84,41 @@ public class CodeGenerateUI {
     private JCheckBox serializableCheckBox;
     private JCheckBox needJdbcTypeCheckBox;
     private JComboBox<TypeMappingOption> typeMappingComboBox;
+    private JLabel optionsLabel;
+    private JLabel annotationLabel;
+    private JLabel typeMappingLabel;
+    private JLabel templateLabel;
     private Project project;
     private DomainInfo domainInfo;
     private String selectedTemplateName;
     private boolean refresh = false;
     private boolean initRadioTemplates = false;
+
+    public CodeGenerateUI() {
+        applyTexts();
+    }
+
+    private void applyTexts() {
+        annotationLabel.setText(MybatisXBundle.message("generator.codeGenerate.annotation"));
+        noneRadioButton.setText(MybatisXBundle.message("generator.codeGenerate.annotation.none"));
+        mybatisPlus3RadioButton.setText(MybatisXBundle.message("generator.codeGenerate.annotation.mybatisPlus3"));
+        mybatisPlus2RadioButton.setText(MybatisXBundle.message("generator.codeGenerate.annotation.mybatisPlus2"));
+        JPARadioButton.setText(MybatisXBundle.message("generator.codeGenerate.annotation.jpa"));
+
+        optionsLabel.setText(MybatisXBundle.message("generator.codeGenerate.options"));
+        commentCheckBox.setText(MybatisXBundle.message("generator.codeGenerate.option.comment"));
+        toStringHashCodeEqualsCheckBox.setText(MybatisXBundle.message("generator.codeGenerate.option.toStringHashCodeEquals"));
+        lombokCheckBox.setText(MybatisXBundle.message("generator.codeGenerate.option.lombok"));
+        actualColumnCheckBox.setText(MybatisXBundle.message("generator.codeGenerate.option.actualColumn"));
+        useActualColumnAnnotationInjectCheckBox.setText(MybatisXBundle.message("generator.codeGenerate.option.actualColumnAnnotation"));
+        JSR310DateAPICheckBox.setText(MybatisXBundle.message("generator.codeGenerate.option.jsr310"));
+        needsModelCheckBox.setText(MybatisXBundle.message("generator.codeGenerate.option.model"));
+        serializableCheckBox.setText(MybatisXBundle.message("generator.codeGenerate.option.serializable"));
+        needJdbcTypeCheckBox.setText(MybatisXBundle.message("generator.codeGenerate.option.jdbcType"));
+
+        typeMappingLabel.setText(MybatisXBundle.message("generator.codeGenerate.typeMapping"));
+        templateLabel.setText(MybatisXBundle.message("generator.codeGenerate.template"));
+    }
 
     public void fillData(Project project,
                          GenerateConfig generateConfig,
@@ -289,7 +320,7 @@ public class CodeGenerateUI {
                            GridConstraints gridConstraints) {
         templateExtraPanel.add(ToolbarDecorator.createDecorator(tableView)
             .setToolbarPosition(ActionToolbarPosition.LEFT)
-            .addExtraAction((AnAction) (new AnActionButton("Refresh Template", PlatformIcons.SYNCHRONIZE_ICON) {
+            .addExtraAction((AnAction) (new AnActionButton(MybatisXBundle.message("generator.button.refreshTemplate"), PlatformIcons.SYNCHRONIZE_ICON) {
                 @Override
                 public void actionPerformed(@NotNull AnActionEvent e) {
                     AbstractButton selectedTemplateName = findSelectedTemplateName();
@@ -530,16 +561,19 @@ public class CodeGenerateUI {
 
     private class MyBaitsXModuleInfo extends ColumnInfo<ModuleInfoGo, String> {
 
+        private final String columnKey;
         private final boolean editable;
         private boolean moduleEditor;
 
-        public MyBaitsXModuleInfo(String name, boolean editable) {
-            super(name);
+        public MyBaitsXModuleInfo(String columnKey, String displayName, boolean editable) {
+            super(displayName);
+            this.columnKey = columnKey;
             this.editable = editable;
         }
 
-        public MyBaitsXModuleInfo(String name, boolean editable, boolean moduleEditor) {
-            super(name);
+        public MyBaitsXModuleInfo(String columnKey, String displayName, boolean editable, boolean moduleEditor) {
+            super(displayName);
+            this.columnKey = columnKey;
             this.editable = editable;
             this.moduleEditor = moduleEditor;
         }
@@ -557,7 +591,12 @@ public class CodeGenerateUI {
 
         private void chooseModule(JTextField textField, ModuleInfoGo moduleUIInfo) {
             Module[] modules = ModuleManager.getInstance(project).getModules();
-            ChooseModulesDialog dialog = new ChooseModulesDialog(project, Arrays.asList(modules), "Choose Module", "Choose Single Module");
+            ChooseModulesDialog dialog = new ChooseModulesDialog(
+                project,
+                Arrays.asList(modules),
+                MybatisXBundle.message("generator.chooseModule.title"),
+                MybatisXBundle.message("generator.chooseModule.description")
+            );
             dialog.setSingleSelectionMode();
             dialog.show();
 
@@ -594,8 +633,7 @@ public class CodeGenerateUI {
                         return;
                     }
                     String s = defaultCellEditor.getCellEditorValue().toString();
-                    String columnName = getName().toLowerCase();
-                    switch (columnName) {
+                    switch (columnKey) {
                         case "module path" -> moduleUIInfo.setModulePath(s);
                         case "base path" -> moduleUIInfo.setBasePath(s);
                         case "package name" -> moduleUIInfo.setPackageName(s);
@@ -624,9 +662,7 @@ public class CodeGenerateUI {
             if (item == null) {
                 return "";
             }
-            String columnName = getName().toLowerCase();
-
-            return switch (columnName) {
+            return switch (columnKey) {
                 case "config name" -> item.getConfigName();
                 case "module path" -> DomainPlaceHolder.replace(item.getModulePath(), domainInfo);
                 case "base path" -> DomainPlaceHolder.replace(item.getBasePath(), domainInfo);

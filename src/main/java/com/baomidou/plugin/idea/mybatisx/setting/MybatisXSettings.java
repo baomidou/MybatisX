@@ -8,12 +8,15 @@ import com.intellij.openapi.components.RoamingType;
 import com.intellij.openapi.components.State;
 import com.intellij.openapi.components.Storage;
 import com.intellij.util.xmlb.XmlSerializerUtil;
+import lombok.AccessLevel;
 import lombok.Getter;
 import lombok.Setter;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.Serializable;
+import java.util.List;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * The type Mybatis setting.
@@ -44,11 +47,7 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private Boolean enableSqlFormatter;
     /**
-     * 是否展示 SQL 格式化配置选项（默认关闭，在 MybatisX 主配置中控制，供开发者调试）
-     */
-    private Boolean showSqlFormatterOptions;
-    /**
-     * 是否显示 "Format SQL (MyBatisX)" 菜单动作（默认开启）
+     * 是否显示 "Format SQL (MyBatisX)" 菜单动作（默认开启，在 SQL Formatter 页面中控制）
      */
     private Boolean showFormatSqlAction;
     /**
@@ -59,6 +58,14 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      * Annotation 生成 SQL 时是否使用 JDK 17+ Text Block（"""）语法（默认开启）
      */
     private Boolean useJdk17TextBlock;
+    /**
+     * 插件界面语言偏好（默认跟随编辑器语言，可切换英语或简体中文）
+     */
+    private String language;
+
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private final transient List<Runnable> languageChangeListeners = new CopyOnWriteArrayList<>();
 
     /**
      * Gets instance.
@@ -89,9 +96,6 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         if (service.enableSqlFormatter == null) {
             service.enableSqlFormatter = Boolean.TRUE;
         }
-        if (service.showSqlFormatterOptions == null) {
-            service.showSqlFormatterOptions = Boolean.FALSE;
-        }
         if (service.showFormatSqlAction == null) {
             service.showFormatSqlAction = Boolean.TRUE;
         }
@@ -101,7 +105,38 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         if (service.useJdk17TextBlock == null) {
             service.useJdk17TextBlock = Boolean.TRUE;
         }
+        if (service.language == null) {
+            service.language = PluginLanguage.FOLLOW_IDE.name();
+        }
         return service;
+    }
+
+    public PluginLanguage getLanguageOption() {
+        return PluginLanguage.fromCode(language);
+    }
+
+    public void setLanguageOption(PluginLanguage option) {
+        PluginLanguage target = option == null ? PluginLanguage.FOLLOW_IDE : option;
+        String next = target.name();
+        boolean changed = !next.equals(this.language);
+        this.language = next;
+        if (changed) {
+            notifyLanguageChanged();
+        }
+    }
+
+    public void addLanguageChangeListener(@NotNull Runnable listener) {
+        languageChangeListeners.add(listener);
+    }
+
+    public void removeLanguageChangeListener(@NotNull Runnable listener) {
+        languageChangeListeners.remove(listener);
+    }
+
+    public void notifyLanguageChanged() {
+        for (Runnable listener : languageChangeListeners) {
+            listener.run();
+        }
     }
 
     public boolean isUseJdk17TextBlock() {
@@ -110,10 +145,6 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
 
     public boolean isSqlFormatterEnabled() {
         return !Boolean.FALSE.equals(enableSqlFormatter);
-    }
-
-    public boolean isShowSqlFormatterOptions() {
-        return Boolean.TRUE.equals(showSqlFormatterOptions);
     }
 
     public boolean isShowFormatSqlAction() {

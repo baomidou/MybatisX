@@ -1,6 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.ui;
 
 import org.jetbrains.annotations.NotNull;
+import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.TxField;
 import com.baomidou.plugin.idea.mybatisx.util.CollectionUtils;
 import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
@@ -9,6 +10,7 @@ import lombok.Getter;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
+import javax.swing.border.TitledBorder;
 import java.awt.*;
 import java.util.Arrays;
 import java.util.Collections;
@@ -58,6 +60,12 @@ public class SmartJpaAdvanceUI {
     private JRadioButton radioUseEntityClass;
     private JRadioButton radioCreateCustomClass;
     private JSpinner splitFieldSpiner;
+    private JLabel nameLabel;
+    private JLabel scriptTypeLabel;
+    private JLabel resultMapLabel;
+    private JLabel splitNumberLabel;
+    private JLabel resultFieldsLabel;
+    private JLabel replaceDefaultDateLabel;
     private List<TxField> allFields;
     /**
      * -- GETTER --
@@ -75,6 +83,7 @@ public class SmartJpaAdvanceUI {
      * Instantiates a new Smart jpa advance ui.
      */
     public SmartJpaAdvanceUI() {
+        applyTexts();
         checkAllConditionField.addChangeListener(e -> {
             // 将条件区的选择状态变更
             JCheckBox mainCheck = (JCheckBox) e.getSource();
@@ -132,6 +141,26 @@ public class SmartJpaAdvanceUI {
         includeAllResults(BASE_COLUMN_LIST);
 
         splitFieldSpiner.setValue(3);
+    }
+
+    private void applyTexts() {
+        resultMapLabel.setText(MybatisXBundle.message("smartJpa.label.resultMap"));
+        scriptTypeLabel.setText(MybatisXBundle.message("smartJpa.label.scriptType"));
+        nameLabel.setText(MybatisXBundle.message("smartJpa.label.name"));
+        xmlGenerateType.setText(MybatisXBundle.message("smartJpa.radio.xml"));
+        annotationScriptType.setText(MybatisXBundle.message("smartJpa.radio.annotation"));
+        radioUseEntityClass.setText(MybatisXBundle.message("smartJpa.radio.useEntityClass"));
+        radioCreateCustomClass.setText(MybatisXBundle.message("smartJpa.radio.createCustomClass"));
+        resultFieldsLabel.setText(MybatisXBundle.message("smartJpa.label.resultFields"));
+        includeRadioButton.setText(MybatisXBundle.message("smartJpa.radio.include"));
+        allColumnRadioButton.setText(MybatisXBundle.message("smartJpa.radio.allColumn"));
+        asFieldRadioButton.setText(MybatisXBundle.message("smartJpa.radio.asField"));
+        splitNumberLabel.setText(MybatisXBundle.message("smartJpa.label.splitNumber"));
+        replaceDefaultDateLabel.setText(MybatisXBundle.message("smartJpa.label.replaceDefaultDate"));
+        checkAllConditionField.setText(MybatisXBundle.message("smartJpa.checkbox.checkAll"));
+        if (conditionPanel.getBorder() instanceof TitledBorder titledBorder) {
+            titledBorder.setTitle(MybatisXBundle.message("smartJpa.border.ifTestFields"));
+        }
     }
 
     @NotNull

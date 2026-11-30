@@ -7,8 +7,10 @@ import com.baomidou.plugin.idea.mybatisx.generate.dto.TemplateContext;
 import com.baomidou.plugin.idea.mybatisx.generate.notify.Notifier;
 import com.baomidou.plugin.idea.mybatisx.generate.setting.TemplatesSettings;
 import com.baomidou.plugin.idea.mybatisx.generate.template.GenerateCode;
+import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.intellij.database.model.DasObject;
 import com.intellij.database.psi.DbTable;
+import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.LangDataKeys;
@@ -31,6 +33,17 @@ import java.util.stream.Stream;
 public class MybatisGeneratorMainAction extends AnAction {
 
     public static final String TITLE = "MybatisX Generate";
+
+    @Override
+    public @NotNull ActionUpdateThread getActionUpdateThread() {
+        return ActionUpdateThread.BGT;
+    }
+
+    @Override
+    public void update(@NotNull AnActionEvent e) {
+        e.getPresentation().setText(MybatisXBundle.message("action.bmd-mybatis-generate-action.text"));
+        e.getPresentation().setDescription(MybatisXBundle.message("action.bmd-mybatis-generate-action.description"));
+    }
 
     /**
      * 点击后打开插件主页面
@@ -96,7 +109,7 @@ public class MybatisGeneratorMainAction extends AnAction {
 
     private void notify(Project project, GenerateConfig generateConfig) {
         Notifier.notifyInformation(project,
-            TITLE,
-            generateConfig.getModuleName() + " generate finished");
+            MybatisXBundle.message("generator.notify.title"),
+            MybatisXBundle.message("generator.notify.finished", generateConfig.getModuleName()));
     }
 }

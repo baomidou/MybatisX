@@ -6,6 +6,7 @@ import com.baomidou.plugin.idea.mybatisx.generate.classname.SameAsTableNameStrat
 import com.baomidou.plugin.idea.mybatisx.generate.dto.DomainInfo;
 import com.baomidou.plugin.idea.mybatisx.generate.dto.GenerateConfig;
 import com.baomidou.plugin.idea.mybatisx.generate.dto.TableUIInfo;
+import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
 import com.intellij.database.psi.DbTable;
 import com.intellij.ide.util.TreeJavaClassChooserDialog;
@@ -43,8 +44,8 @@ import java.util.Optional;
 
 public class TablePreviewUI {
     final ListTableModel<TableUIInfo> model = new ListTableModel<>(
-        new MybaitsxTableColumnInfo("tableName", false),
-        new MybaitsxTableColumnInfo("className", true)
+        new MybaitsxTableColumnInfo("tableName", MybatisXBundle.message("generator.tablePreview.column.tableName"), false),
+        new MybaitsxTableColumnInfo("className", MybatisXBundle.message("generator.tablePreview.column.className"), true)
     );
     final List<ClassNameStrategy> classNameStrategies = new ArrayList<>() {
         {
@@ -74,12 +75,23 @@ public class TablePreviewUI {
     private JRadioButton camelRadioButton;
     private JRadioButton sameAsTablenameRadioButton;
     private JPanel classNameStrategyPanel;
+    private JLabel modulePathLabel;
+    private JLabel basePackageLabel;
+    private JLabel basePathLabel;
+    private JLabel relativePackageLabel;
+    private JLabel extraClassSuffixLabel;
+    private JLabel encodingLabel;
+    private JLabel ignoreFieldPrefixLabel;
+    private JLabel superClassLabel;
+    private JLabel ignoreTablePrefixLabel;
+    private JLabel ignoreTableSuffixLabel;
     private PsiElement[] tableElements;
     private List<DbTable> dbTables;
     private String moduleName;
 
 
     public TablePreviewUI() {
+        applyTexts();
         TableView<TableUIInfo> tableView = new TableView<>(model);
         GridConstraints gridConstraints = new GridConstraints();
         gridConstraints.setFill(GridConstraints.FILL_HORIZONTAL);
@@ -91,8 +103,26 @@ public class TablePreviewUI {
                 .disableUpDownActions()
                 .createPanel(),
             gridConstraints);
+    }
 
+    private void applyTexts() {
+        modulePathLabel.setText(MybatisXBundle.message("generator.tablePreview.modulePath"));
+        basePackageLabel.setText(MybatisXBundle.message("generator.tablePreview.basePackage"));
+        basePathLabel.setText(MybatisXBundle.message("generator.tablePreview.basePath"));
+        relativePackageLabel.setText(MybatisXBundle.message("generator.tablePreview.relativePackage"));
+        extraClassSuffixLabel.setText(MybatisXBundle.message("generator.tablePreview.extraClassSuffix"));
+        encodingLabel.setText(MybatisXBundle.message("generator.tablePreview.encoding"));
+        ignoreFieldPrefixLabel.setText(MybatisXBundle.message("generator.tablePreview.ignoreFieldPrefix"));
+        lblFieldSuffix.setText(MybatisXBundle.message("generator.tablePreview.ignoreFieldSuffix"));
+        keepTableName.setText(MybatisXBundle.message("generator.tablePreview.classNameStrategy"));
+        superClassLabel.setText(MybatisXBundle.message("generator.tablePreview.superClass"));
+        ignoreTablePrefixLabel.setText(MybatisXBundle.message("generator.tablePreview.ignoreTablePrefix"));
+        ignoreTableSuffixLabel.setText(MybatisXBundle.message("generator.tablePreview.ignoreTableSuffix"));
 
+        camelRadioButton.setActionCommand("camel");
+        camelRadioButton.setText(MybatisXBundle.message("generator.tablePreview.strategy.camel"));
+        sameAsTablenameRadioButton.setActionCommand("same as tablename");
+        sameAsTablenameRadioButton.setText(MybatisXBundle.message("generator.tablePreview.strategy.sameAsTable"));
     }
 
     public DomainInfo buildDomainInfo() {
@@ -185,7 +215,7 @@ public class TablePreviewUI {
             @Override
             public void mouseClicked(MouseEvent e) {
                 TreeJavaClassChooserDialog treeJavaClassChooserDialog =
-                    new TreeJavaClassChooserDialog("Please Select a Parent Class", project, GlobalSearchScope.allScope(project), null, null);
+                    new TreeJavaClassChooserDialog(MybatisXBundle.message("generator.chooseSuperClass.title"), project, GlobalSearchScope.allScope(project), null, null);
                 treeJavaClassChooserDialog.show();
                 PsiClass selectedClass = treeJavaClassChooserDialog.getSelected();
                 // 没有选择类
@@ -227,7 +257,12 @@ public class TablePreviewUI {
 
     private void chooseModule(Project project) {
         Module[] modules = ModuleManager.getInstance(project).getModules();
-        ChooseModulesDialog dialog = new ChooseModulesDialog(project, Arrays.asList(modules), "Choose Module", "Choose single module");
+        ChooseModulesDialog dialog = new ChooseModulesDialog(
+            project,
+            Arrays.asList(modules),
+            MybatisXBundle.message("generator.chooseModule.title"),
+            MybatisXBundle.message("generator.chooseModule.description")
+        );
         dialog.setSingleSelectionMode();
         dialog.show();
         if (dialog.getExitCode() != ChooseModulesDialog.OK_EXIT_CODE) {
@@ -304,7 +339,7 @@ public class TablePreviewUI {
     private void selectClassNameStrategyByName(ClassNameStrategy classNameStrategy) {
         for (Component component : classNameStrategyPanel.getComponents()) {
             if (component instanceof JRadioButton radioButton) {
-                if (radioButton.getText().equals(classNameStrategy.getText())) {
+                if (classNameStrategy.getText().equals(radioButton.getActionCommand())) {
                     radioButton.setSelected(true);
                     break;
                 }
@@ -317,7 +352,7 @@ public class TablePreviewUI {
         for (Component component : classNameStrategyPanel.getComponents()) {
             if (component instanceof JRadioButton radioButton) {
                 if (radioButton.isSelected()) {
-                    name = radioButton.getText();
+                    name = radioButton.getActionCommand();
                     break;
                 }
             }
@@ -327,10 +362,12 @@ public class TablePreviewUI {
 
     private static class MybaitsxTableColumnInfo extends ColumnInfo<TableUIInfo, String> {
 
+        private final String columnKey;
         private final boolean editable;
 
-        public MybaitsxTableColumnInfo(String name, boolean editable) {
-            super(name);
+        public MybaitsxTableColumnInfo(String columnKey, String displayName, boolean editable) {
+            super(displayName);
+            this.columnKey = columnKey;
             this.editable = editable;
         }
 
@@ -362,9 +399,9 @@ public class TablePreviewUI {
         @Override
         public String valueOf(TableUIInfo item) {
             String value = null;
-            if (getName().equals("tableName")) {
+            if ("tableName".equals(columnKey)) {
                 value = item.getTableName();
-            } else if (getName().equals("className")) {
+            } else if ("className".equals(columnKey)) {
                 value = item.getClassName();
             }
             return value;

@@ -43,6 +43,8 @@
     <depends optional="true" config-file="withKotlin.xml">org.jetbrains.kotlin</depends>
     <depends optional="true" config-file="injection-mybatisx.xml">org.intellij.intelliLang</depends>
 
+    <resource-bundle>messages.MybatisXBundle</resource-bundle>
+
     <extensions defaultExtensionNs="com.intellij">
         <projectService id="baomidou.TemplatesSettings"
                         serviceImplementation="com.baomidou.plugin.idea.mybatisx.generate.setting.TemplatesSettings"/>
@@ -94,7 +96,8 @@
         <applicationConfigurable id="mybatisx.settings" displayName="MybatisX"
                                  instance="com.baomidou.plugin.idea.mybatisx.setting.MybatisConfigurable"/>
         <applicationConfigurable id="mybatisx.sqlFormatter" parentId="mybatisx.settings"
-                                 displayName="SQL Formatter"
+                                 bundle="messages.MybatisXBundle"
+                                 key="settings.sqlFormatter.displayName"
                                  instance="com.baomidou.plugin.idea.mybatisx.setting.SqlFormatterConfigurable"/>
 
 

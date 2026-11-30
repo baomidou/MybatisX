@@ -24,7 +24,7 @@
             <properties/>
             <border type="none"/>
             <children>
-              <component id="6f3d2" class="javax.swing.JLabel">
+              <component id="6f3d2" class="javax.swing.JLabel" binding="basePackageLabel">
                 <constraints>
                   <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
                 </constraints>
@@ -32,7 +32,7 @@
                   <text value="base package"/>
                 </properties>
               </component>
-              <component id="3878f" class="javax.swing.JLabel">
+              <component id="3878f" class="javax.swing.JLabel" binding="basePathLabel">
                 <constraints>
                   <grid row="1" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
                 </constraints>
@@ -56,7 +56,7 @@
                 </constraints>
                 <properties/>
               </component>
-              <component id="58d00" class="javax.swing.JLabel">
+              <component id="58d00" class="javax.swing.JLabel" binding="relativePackageLabel">
                 <constraints>
                   <grid row="2" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
                 </constraints>
@@ -72,7 +72,7 @@
                 </constraints>
                 <properties/>
               </component>
-              <component id="a93f3" class="javax.swing.JLabel">
+              <component id="a93f3" class="javax.swing.JLabel" binding="extraClassSuffixLabel">
                 <constraints>
                   <grid row="3" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
                 </constraints>
@@ -98,7 +98,7 @@
             <properties/>
             <border type="none"/>
             <children>
-              <component id="30f8e" class="javax.swing.JLabel">
+              <component id="30f8e" class="javax.swing.JLabel" binding="ignoreTablePrefixLabel">
                 <constraints>
                   <grid row="1" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
                 </constraints>
@@ -114,7 +114,7 @@
                 </constraints>
                 <properties/>
               </component>
-              <component id="d65e1" class="javax.swing.JLabel">
+              <component id="d65e1" class="javax.swing.JLabel" binding="ignoreTableSuffixLabel">
                 <constraints>
                   <grid row="2" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
                 </constraints>
@@ -130,7 +130,7 @@
                 </constraints>
                 <properties/>
               </component>
-              <component id="3664a" class="javax.swing.JLabel">
+              <component id="3664a" class="javax.swing.JLabel" binding="superClassLabel">
                 <constraints>
                   <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
                 </constraints>
@@ -169,7 +169,7 @@
                 </constraints>
                 <properties/>
               </component>
-              <component id="eb416" class="javax.swing.JLabel">
+              <component id="eb416" class="javax.swing.JLabel" binding="encodingLabel">
                 <constraints>
                   <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
                 </constraints>
@@ -177,7 +177,7 @@
                   <text value="encoding"/>
                 </properties>
               </component>
-              <component id="15ca9" class="javax.swing.JLabel">
+              <component id="15ca9" class="javax.swing.JLabel" binding="ignoreFieldPrefixLabel">
                 <constraints>
                   <grid row="1" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
                 </constraints>
@@ -272,7 +272,7 @@
             </constraints>
             <properties/>
           </component>
-          <component id="2e78f" class="javax.swing.JLabel">
+          <component id="2e78f" class="javax.swing.JLabel" binding="modulePathLabel">
             <constraints>
               <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
             </constraints>

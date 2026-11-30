@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.ui;
 
+import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.TxField;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.DialogWrapper;
@@ -32,7 +33,9 @@ public class JpaAdvanceDialog extends DialogWrapper {
     public JpaAdvanceDialog(@Nullable Project project) {
         super(project);
         super.init();
-        setTitle("Generate Options");
+        setTitle(MybatisXBundle.message("smartJpa.dialog.title"));
+        setOKButtonText(MybatisXBundle.message("common.button.ok"));
+        setCancelButtonText(MybatisXBundle.message("common.button.cancel"));
         setSize(600, 400);
     }
 

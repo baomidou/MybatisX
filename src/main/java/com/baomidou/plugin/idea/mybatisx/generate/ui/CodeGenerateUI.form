@@ -16,7 +16,7 @@
         <properties/>
         <border type="none"/>
         <children>
-          <component id="aa6a2" class="javax.swing.JLabel">
+          <component id="aa6a2" class="javax.swing.JLabel" binding="optionsLabel">
             <constraints>
               <grid row="2" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="9" fill="0" indent="0" use-parent-layout="false"/>
             </constraints>
@@ -114,7 +114,7 @@
               </component>
             </children>
           </grid>
-          <component id="dcf3f" class="javax.swing.JLabel">
+          <component id="dcf3f" class="javax.swing.JLabel" binding="annotationLabel">
             <constraints>
               <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
             </constraints>
@@ -155,7 +155,7 @@
               <text value="JPA"/>
             </properties>
           </component>
-          <component id="a1c01" class="javax.swing.JLabel">
+          <component id="a1c01" class="javax.swing.JLabel" binding="typeMappingLabel">
             <constraints>
               <grid row="3" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
             </constraints>
@@ -179,7 +179,7 @@
         <properties/>
         <border type="none"/>
         <children>
-          <component id="cfb3f" class="javax.swing.JLabel">
+          <component id="cfb3f" class="javax.swing.JLabel" binding="templateLabel">
             <constraints>
               <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="9" fill="0" indent="0" use-parent-layout="false"/>
             </constraints>

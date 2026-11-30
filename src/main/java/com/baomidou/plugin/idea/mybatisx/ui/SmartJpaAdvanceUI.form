@@ -16,7 +16,7 @@
         <properties/>
         <border type="none"/>
         <children>
-          <component id="56046" class="javax.swing.JLabel">
+          <component id="56046" class="javax.swing.JLabel" binding="nameLabel">
             <constraints>
               <grid row="1" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
             </constraints>
@@ -24,7 +24,7 @@
               <text value="Name"/>
             </properties>
           </component>
-          <component id="3d1fb" class="javax.swing.JLabel">
+          <component id="3d1fb" class="javax.swing.JLabel" binding="scriptTypeLabel">
             <constraints>
               <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false">
                 <preferred-size width="61" height="32"/>
@@ -74,7 +74,7 @@
           </component>
         </children>
       </grid>
-      <component id="45bdf" class="javax.swing.JLabel">
+      <component id="45bdf" class="javax.swing.JLabel" binding="resultMapLabel">
         <constraints>
           <grid row="0" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
         </constraints>
@@ -138,7 +138,7 @@
               </component>
             </children>
           </scrollpane>
-          <component id="3a69f" class="javax.swing.JLabel">
+          <component id="3a69f" class="javax.swing.JLabel" binding="splitNumberLabel">
             <constraints>
               <grid row="1" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
             </constraints>
@@ -156,7 +156,7 @@
           </component>
         </children>
       </grid>
-      <component id="44f06" class="javax.swing.JLabel">
+      <component id="44f06" class="javax.swing.JLabel" binding="resultFieldsLabel">
         <constraints>
           <grid row="1" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
         </constraints>
@@ -184,7 +184,7 @@
         <border type="none" title="Generate for if test"/>
         <children/>
       </grid>
-      <component id="33c8f" class="javax.swing.JLabel">
+      <component id="33c8f" class="javax.swing.JLabel" binding="replaceDefaultDateLabel">
         <constraints>
           <grid row="2" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
         </constraints>
