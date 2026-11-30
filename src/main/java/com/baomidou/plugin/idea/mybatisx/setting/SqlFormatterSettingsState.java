@@ -3,6 +3,7 @@ package com.baomidou.plugin.idea.mybatisx.setting;
 import com.baomidou.plugin.idea.mybatisx.format.config.CaseOption;
 import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
+import com.baomidou.plugin.idea.mybatisx.format.config.InsertWidthMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.OperatorPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode;
@@ -36,6 +37,8 @@ public class SqlFormatterSettingsState implements Serializable {
     private String identifierCase;
     private Boolean majorClauses;
     private String selectColumns;
+    private String insertWidthMode;
+    private Integer insertMaxLineLength;
     private String commaPosition;
     private Boolean joinBreak;
     private Boolean joinOnNewLine;
@@ -138,6 +141,22 @@ public class SqlFormatterSettingsState implements Serializable {
 
     public void setSelectColumns(String selectColumns) {
         this.selectColumns = selectColumns;
+    }
+
+    public String getInsertWidthMode() {
+        return insertWidthMode;
+    }
+
+    public void setInsertWidthMode(String insertWidthMode) {
+        this.insertWidthMode = insertWidthMode;
+    }
+
+    public Integer getInsertMaxLineLength() {
+        return insertMaxLineLength;
+    }
+
+    public void setInsertMaxLineLength(Integer insertMaxLineLength) {
+        this.insertMaxLineLength = insertMaxLineLength;
     }
 
     public String getCommaPosition() {
@@ -257,6 +276,8 @@ public class SqlFormatterSettingsState implements Serializable {
         SqlFormatterConfig.NewlinesConfig newlines = style.getNewlines();
         newlines.setMajorClauses(majorClauses);
         newlines.setSelectColumns(safeEnum(selectColumns, SelectColumnsMode.class));
+        newlines.setInsertWidthMode(safeEnum(insertWidthMode, InsertWidthMode.class));
+        newlines.setInsertMaxLineLength(insertMaxLineLength);
         newlines.setCommaPosition(safeEnum(commaPosition, CommaPosition.class));
         newlines.setJoinBreak(joinBreak);
         newlines.setJoinOnNewLine(joinOnNewLine);
@@ -301,6 +322,8 @@ public class SqlFormatterSettingsState implements Serializable {
         this.identifierCase = diffEnumName(resolved.getIdentifierCase(), baseline.getIdentifierCase());
         this.majorClauses = diff(resolved.isMajorClauses(), baseline.isMajorClauses());
         this.selectColumns = diffEnumName(resolved.getSelectColumns(), baseline.getSelectColumns());
+        this.insertWidthMode = diffEnumName(resolved.getInsertWidthMode(), baseline.getInsertWidthMode());
+        this.insertMaxLineLength = diff(resolved.getInsertMaxLineLength(), baseline.getInsertMaxLineLength());
         this.commaPosition = diffEnumName(resolved.getCommaPosition(), baseline.getCommaPosition());
         this.joinBreak = diff(resolved.isJoinBreak(), baseline.isJoinBreak());
         this.joinOnNewLine = diff(resolved.isJoinOnNewLine(), baseline.isJoinOnNewLine());
@@ -332,6 +355,8 @@ public class SqlFormatterSettingsState implements Serializable {
         copy.identifierCase = this.identifierCase;
         copy.majorClauses = this.majorClauses;
         copy.selectColumns = this.selectColumns;
+        copy.insertWidthMode = this.insertWidthMode;
+        copy.insertMaxLineLength = this.insertMaxLineLength;
         copy.commaPosition = this.commaPosition;
         copy.joinBreak = this.joinBreak;
         copy.joinOnNewLine = this.joinOnNewLine;
@@ -400,6 +425,8 @@ public class SqlFormatterSettingsState implements Serializable {
             && Objects.equals(identifierCase, that.identifierCase)
             && Objects.equals(majorClauses, that.majorClauses)
             && Objects.equals(selectColumns, that.selectColumns)
+            && Objects.equals(insertWidthMode, that.insertWidthMode)
+            && Objects.equals(insertMaxLineLength, that.insertMaxLineLength)
             && Objects.equals(commaPosition, that.commaPosition)
             && Objects.equals(joinBreak, that.joinBreak)
             && Objects.equals(joinOnNewLine, that.joinOnNewLine)
@@ -419,7 +446,7 @@ public class SqlFormatterSettingsState implements Serializable {
         return Objects.hash(
             dialect, preset, indentSize, useTabs, maxLineLength,
             keywordCase, functionCase, dataTypeCase, identifierCase,
-            majorClauses, selectColumns, commaPosition, joinBreak,
+            majorClauses, selectColumns, insertWidthMode, insertMaxLineLength, commaPosition, joinBreak,
             joinOnNewLine, logicalOperator, subqueryNewline,
             keywordAlignment, alignAliases, alignOperators, semicolon,
             preservePlaceholders, formatDynamicTags, customDialects

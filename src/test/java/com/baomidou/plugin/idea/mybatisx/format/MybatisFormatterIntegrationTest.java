@@ -223,4 +223,42 @@ public class MybatisFormatterIntegrationTest {
         );
         assertEquals(0, checkAfter);
     }
+
+    @Test
+    public void testInsertMapperXmlAdaptiveAndFixedWidthWrapping() {
+        String xml = """
+            <mapper namespace="com.example.BlogInsertMapper">
+                <insert id="insertBatch">
+                    INSERT INTO t_blog(id, title, content, money, age, create_time)
+                    VALUES
+                    <foreach collection="blogCollection" item="item" separator=",">
+                        (#{item.id,jdbcType=NUMERIC}, #{item.title,jdbcType=VARCHAR}, #{item.content,jdbcType=VARCHAR}, #{item.money,jdbcType=DECIMAL}, #{item.age,jdbcType=NUMERIC}, #{item.createTime,jdbcType=TIMESTAMP})
+                    </foreach>
+                </insert>
+                <insert id="insertAll">
+                    INSERT INTO t_blog(id, title, content, money, age, create_time)
+                    VALUES (#{id,jdbcType=NUMERIC}, #{title,jdbcType=VARCHAR}, #{content,jdbcType=VARCHAR}, #{money,jdbcType=DECIMAL}, #{age,jdbcType=NUMERIC}, #{createTime,jdbcType=TIMESTAMP})
+                </insert>
+            </mapper>
+            """;
+
+        SqlFormatterFacade facade = SqlFormatterFacade.createDefault();
+
+        // With 100-col adaptive editor width: VALUES and <foreach> tuples wrap within 100 chars
+        FormatResult narrow = facade.formatMapperXml(xml, "mysql", 100);
+        assertFalse(narrow.isDegraded());
+        for (String line : narrow.getFormattedText().split("\n")) {
+            if (line.contains("#{")) {
+                assertTrue("Line exceeded 100 chars: " + line, line.length() <= 100);
+            }
+        }
+        assertEquals(narrow.getFormattedText(), facade.formatMapperXml(narrow.getFormattedText(), "mysql", 100).getFormattedText());
+
+        // With 220-col wide editor width: tuples remain compact single lines
+        FormatResult wide = facade.formatMapperXml(xml, "mysql", 220);
+        assertTrue(wide.getFormattedText().contains(
+            "(#{item.id,jdbcType=NUMERIC}, #{item.title,jdbcType=VARCHAR}, #{item.content,jdbcType=VARCHAR}, #{item.money,jdbcType=DECIMAL}, #{item.age,jdbcType=NUMERIC}, #{item.createTime,jdbcType=TIMESTAMP})"
+        ));
+        assertEquals(wide.getFormattedText(), facade.formatMapperXml(wide.getFormattedText(), "mysql", 220).getFormattedText());
+    }
 }

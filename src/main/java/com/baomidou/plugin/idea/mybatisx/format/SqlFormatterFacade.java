@@ -45,21 +45,29 @@ public final class SqlFormatterFacade {
     }
 
     public FormatResult formatSql(String sql) {
-        return formatSql(sql, config.getDialect());
+        return formatSql(sql, config.getDialect(), null);
     }
 
     public FormatResult formatSql(String sql, String dialectOverride) {
+        return formatSql(sql, dialectOverride, null);
+    }
+
+    public FormatResult formatSql(String sql, String dialectOverride, Integer adaptiveInsertWidth) {
         SqlDialect dialect = resolveDialect(dialectOverride);
-        return mybatisFormatter.formatStandaloneSqlOrDynamic(sql, config, dialect);
+        return mybatisFormatter.formatStandaloneSqlOrDynamic(sql, config, dialect, adaptiveInsertWidth);
     }
 
     public FormatResult formatMapperXml(String xml) {
-        return formatMapperXml(xml, config.getDialect());
+        return formatMapperXml(xml, config.getDialect(), null);
     }
 
     public FormatResult formatMapperXml(String xml, String dialectOverride) {
+        return formatMapperXml(xml, dialectOverride, null);
+    }
+
+    public FormatResult formatMapperXml(String xml, String dialectOverride, Integer adaptiveInsertWidth) {
         SqlDialect dialect = resolveDialect(dialectOverride);
-        return mybatisFormatter.formatMapperXml(xml, config, dialect);
+        return mybatisFormatter.formatMapperXml(xml, config, dialect, adaptiveInsertWidth);
     }
 
     /**
@@ -69,19 +77,27 @@ public final class SqlFormatterFacade {
      * @param leadingIndent whitespace that precedes the open tag on its line
      */
     public FormatResult formatMapperStatement(String elementText, String leadingIndent) {
+        return formatMapperStatement(elementText, leadingIndent, null);
+    }
+
+    public FormatResult formatMapperStatement(String elementText, String leadingIndent, Integer adaptiveInsertWidth) {
         SqlDialect dialect = resolveDialect(null);
-        return mybatisFormatter.formatStatementElement(elementText, leadingIndent, config, dialect);
+        return mybatisFormatter.formatStatementElement(elementText, leadingIndent, config, dialect, adaptiveInsertWidth);
     }
 
     public FormatResult formatContent(String content, String fileName) {
-        return formatContent(content, fileName, config.getDialect());
+        return formatContent(content, fileName, config.getDialect(), null);
     }
 
     public FormatResult formatContent(String content, String fileName, String dialectOverride) {
+        return formatContent(content, fileName, dialectOverride, null);
+    }
+
+    public FormatResult formatContent(String content, String fileName, String dialectOverride, Integer adaptiveInsertWidth) {
         if (fileName != null && fileName.toLowerCase(Locale.ROOT).endsWith(".xml")) {
-            return formatMapperXml(content, dialectOverride);
+            return formatMapperXml(content, dialectOverride, adaptiveInsertWidth);
         }
-        return formatSql(content, dialectOverride);
+        return formatSql(content, dialectOverride, adaptiveInsertWidth);
     }
 
     public boolean verifyIdempotency(String content, String fileName) {

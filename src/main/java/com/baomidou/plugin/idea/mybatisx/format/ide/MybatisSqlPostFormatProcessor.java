@@ -131,9 +131,10 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
             documentManager.commitDocument(document);
 
             SqlFormatterFacade facade = SqlFormatterProjectResolver.resolve(project, file.getVirtualFile()).getFacade();
+            Integer adaptiveInsertWidth = EditorViewportWidthResolver.resolveColumns(project, document);
             List<Replacement> replacements = xmlMapper
-                ? collectXmlReplacements((XmlFile) file, document, range, facade)
-                : collectJavaReplacements((PsiJavaFile) file, document, range, facade, settings);
+                ? collectXmlReplacements((XmlFile) file, document, range, facade, adaptiveInsertWidth)
+                : collectJavaReplacements((PsiJavaFile) file, document, range, facade, settings, adaptiveInsertWidth);
             if (replacements.isEmpty()) {
                 return range;
             }
@@ -157,7 +158,11 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
 
     // ------------------------------------------------------------------ Mapper XML
 
-    private List<Replacement> collectXmlReplacements(XmlFile file, Document document, TextRange range, SqlFormatterFacade facade) {
+    private List<Replacement> collectXmlReplacements(XmlFile file,
+                                                     Document document,
+                                                     TextRange range,
+                                                     SqlFormatterFacade facade,
+                                                     @Nullable Integer adaptiveInsertWidth) {
         List<Replacement> result = new ArrayList<>();
         XmlTag root = file.getRootTag();
         if (root == null) {
@@ -173,7 +178,9 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
                 continue;
             }
             String original = tag.getText();
-            FormatResult formatted = facade.formatMapperStatement(original, lineIndentAt(document, tagRange.getStartOffset()));
+            FormatResult formatted = facade.formatMapperStatement(
+                original, lineIndentAt(document, tagRange.getStartOffset()), adaptiveInsertWidth
+            );
             if (formatted.isSkipped() || formatted.getFormattedText().equals(original)) {
                 continue;
             }
@@ -188,7 +195,8 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
                                                       Document document,
                                                       TextRange range,
                                                       SqlFormatterFacade facade,
-                                                      CodeStyleSettings settings) {
+                                                      CodeStyleSettings settings,
+                                                      @Nullable Integer adaptiveInsertWidth) {
         List<Replacement> result = new ArrayList<>();
         CommonCodeStyleSettings.IndentOptions indentOptions = settings.getIndentOptions(JavaFileType.INSTANCE);
         JavaIndent javaIndent = new JavaIndent(indentOptions);
@@ -203,7 +211,7 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
                 continue;
             }
             String baseIndent = lineIndentAt(document, value.getTextRange().getStartOffset());
-            String replacement = renderAnnotationValue(value, baseIndent, javaIndent, facade, textBlocksSupported);
+            String replacement = renderAnnotationValue(value, baseIndent, javaIndent, facade, textBlocksSupported, adaptiveInsertWidth);
             if (replacement != null && !replacement.equals(value.getText())) {
                 result.add(new Replacement(value.getTextRange(), replacement));
             }
@@ -215,17 +223,19 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
                                                    String baseIndent,
                                                    JavaIndent javaIndent,
                                                    SqlFormatterFacade facade,
-                                                   boolean textBlocksSupported) {
+                                                   boolean textBlocksSupported,
+                                                   @Nullable Integer adaptiveInsertWidth) {
         if (value instanceof PsiLiteralExpression literal) {
             String sql = stringValue(literal);
             if (sql == null) {
                 return null;
             }
             if (literal.isTextBlock()) {
-                List<String> lines = formatSqlLines(sql, facade);
+                Integer effectiveWidth = subtractIndentWidth(adaptiveInsertWidth, baseIndent + javaIndent.indent);
+                List<String> lines = formatSqlLines(sql, facade, effectiveWidth);
                 return lines == null ? null : renderTextBlock(lines, baseIndent + javaIndent.indent);
             }
-            List<String> lines = formatSqlLines(sql, facade);
+            List<String> lines = formatSqlLines(sql, facade, adaptiveInsertWidth);
             return lines == null ? null : renderSingleLine(lines);
         }
         if (value instanceof PsiArrayInitializerMemberValue array) {
@@ -235,7 +245,8 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
             }
             if (initializers.length == 1 && initializers[0] instanceof PsiLiteralExpression only && only.isTextBlock()) {
                 String sql = stringValue(only);
-                List<String> lines = sql == null ? null : formatSqlLines(sql, facade);
+                Integer effectiveWidth = subtractIndentWidth(adaptiveInsertWidth, baseIndent + javaIndent.indent);
+                List<String> lines = sql == null ? null : formatSqlLines(sql, facade, effectiveWidth);
                 return lines == null ? null : "{" + renderTextBlock(lines, baseIndent + javaIndent.indent) + "}";
             }
             StringBuilder sql = new StringBuilder();
@@ -250,7 +261,8 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
                 // MyBatis joins annotation string arrays with a single space
                 sql.append(part).append(' ');
             }
-            List<String> lines = formatSqlLines(sql.toString(), facade);
+            Integer effectiveWidth = subtractIndentWidth(adaptiveInsertWidth, baseIndent + javaIndent.indent);
+            List<String> lines = formatSqlLines(sql.toString(), facade, effectiveWidth);
             return lines == null ? null : renderArray(lines, baseIndent, baseIndent + javaIndent.indent);
         }
         if (value instanceof PsiPolyadicExpression polyadic
@@ -268,16 +280,24 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
                 hasTextBlock |= literal.isTextBlock();
                 sql.append(part);
             }
-            List<String> lines = formatSqlLines(sql.toString(), facade);
-            if (lines == null) {
-                return null;
-            }
             if (hasTextBlock && textBlocksSupported) {
-                return renderTextBlock(lines, baseIndent + javaIndent.indent);
+                Integer effectiveWidth = subtractIndentWidth(adaptiveInsertWidth, baseIndent + javaIndent.indent);
+                List<String> lines = formatSqlLines(sql.toString(), facade, effectiveWidth);
+                return lines == null ? null : renderTextBlock(lines, baseIndent + javaIndent.indent);
             }
-            return renderConcatenation(lines, baseIndent + javaIndent.continuation);
+            Integer effectiveWidth = subtractIndentWidth(adaptiveInsertWidth, baseIndent + javaIndent.continuation);
+            List<String> lines = formatSqlLines(sql.toString(), facade, effectiveWidth);
+            return lines == null ? null : renderConcatenation(lines, baseIndent + javaIndent.continuation);
         }
         return null;
+    }
+
+    private static @Nullable Integer subtractIndentWidth(@Nullable Integer adaptiveWidth, String indentPrefix) {
+        if (adaptiveWidth == null) {
+            return null;
+        }
+        int prefixCols = indentPrefix == null ? 0 : indentPrefix.length();
+        return Math.max(20, adaptiveWidth - prefixCols);
     }
 
     private static @Nullable String stringValue(PsiLiteralExpression literal) {
@@ -288,7 +308,9 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
      * Formats the SQL (optionally wrapped by {@code <script>}) and returns non-trailing-blank lines,
      * or {@code null} when formatting is skipped / not applicable.
      */
-    private static @Nullable List<String> formatSqlLines(String sql, SqlFormatterFacade facade) {
+    private static @Nullable List<String> formatSqlLines(String sql,
+                                                         SqlFormatterFacade facade,
+                                                         @Nullable Integer adaptiveInsertWidth) {
         if (sql == null || sql.isBlank()) {
             return null;
         }
@@ -302,7 +324,7 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
         if (body.isBlank()) {
             return null;
         }
-        FormatResult result = facade.formatSql(body);
+        FormatResult result = facade.formatSql(body, null, adaptiveInsertWidth);
         if (result.isSkipped() || result.getFormattedText().isBlank()) {
             return null;
         }

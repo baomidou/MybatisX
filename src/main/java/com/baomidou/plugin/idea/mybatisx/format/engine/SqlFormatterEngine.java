@@ -61,7 +61,9 @@ public final class SqlFormatterEngine {
     public enum FragmentClauseHint {
         NONE,
         WHERE,
-        SET
+        SET,
+        INSERT,
+        VALUES
     }
 
     private enum ClauseKind {
@@ -116,6 +118,7 @@ public final class SqlFormatterEngine {
         final String leadingKeyword;
         final String leadingComma;
         final List<RenderedToken> bodyTokens = new ArrayList<>();
+        int initialParenDepth;
         boolean forceBreakAfter;
         String postCommentSuffix;
 
@@ -159,6 +162,10 @@ public final class SqlFormatterEngine {
         return formatWithDynamicPlaceholders(sql, config, dialect, 0);
     }
 
+    public FormatResult format(String sql, ResolvedFormatConfig config, SqlDialect dialect, Integer adaptiveInsertWidth) {
+        return formatWithDynamicPlaceholders(sql, config, dialect, 0, FragmentClauseHint.NONE, adaptiveInsertWidth);
+    }
+
     /**
      * Formats an SQL statement or fragment while keeping track of the base indent level
      * (used both standalone and for nested MyBatis dynamic SQL fragments).
@@ -167,7 +174,7 @@ public final class SqlFormatterEngine {
                                                       ResolvedFormatConfig config,
                                                       SqlDialect dialect,
                                                       int initialIndentLevel) {
-        return formatWithDynamicPlaceholders(sql, config, dialect, initialIndentLevel, FragmentClauseHint.NONE);
+        return formatWithDynamicPlaceholders(sql, config, dialect, initialIndentLevel, FragmentClauseHint.NONE, null);
     }
 
     public FormatResult formatWithDynamicPlaceholders(String sql,
@@ -175,6 +182,15 @@ public final class SqlFormatterEngine {
                                                       SqlDialect dialect,
                                                       int initialIndentLevel,
                                                       FragmentClauseHint clauseHint) {
+        return formatWithDynamicPlaceholders(sql, config, dialect, initialIndentLevel, clauseHint, null);
+    }
+
+    public FormatResult formatWithDynamicPlaceholders(String sql,
+                                                      ResolvedFormatConfig config,
+                                                      SqlDialect dialect,
+                                                      int initialIndentLevel,
+                                                      FragmentClauseHint clauseHint,
+                                                      Integer adaptiveInsertWidth) {
         List<String> warnings = new ArrayList<>();
         if (dialect.isFallbackUsed() && dialect.getFallbackWarning() != null) {
             warnings.add(dialect.getFallbackWarning());
@@ -200,7 +216,7 @@ public final class SqlFormatterEngine {
             if (slice.tokens.isEmpty()) {
                 continue;
             }
-            String formattedStmt = formatSingleStatement(slice.tokens, config, dialect, initialIndentLevel, clauseHint);
+            String formattedStmt = formatSingleStatement(slice.tokens, config, dialect, initialIndentLevel, clauseHint, adaptiveInsertWidth);
             if (formattedStmt.isEmpty()) {
                 continue;
             }
@@ -289,13 +305,15 @@ public final class SqlFormatterEngine {
                                          ResolvedFormatConfig config,
                                          SqlDialect dialect,
                                          int initialIndentLevel,
-                                         FragmentClauseHint clauseHint) {
+                                         FragmentClauseHint clauseHint,
+                                         Integer adaptiveInsertWidth) {
         List<LogicalLine> lines = buildLogicalLines(tokens, config, initialIndentLevel, clauseHint);
         if (lines.isEmpty()) {
             return "";
         }
-        if (config.getMaxLineLength() > 0) {
-            lines = wrapLongLines(lines, config);
+        int insertMaxLen = config.resolveEffectiveInsertWidth(adaptiveInsertWidth);
+        if (config.getMaxLineLength() > 0 || insertMaxLen > 0) {
+            lines = wrapLongLines(lines, config, insertMaxLen);
         }
         return renderLines(lines, config);
     }
@@ -312,6 +330,10 @@ public final class SqlFormatterEngine {
             rootScope.currentClause = ClauseKind.WHERE;
         } else if (clauseHint == FragmentClauseHint.SET) {
             rootScope.currentClause = ClauseKind.SET;
+        } else if (clauseHint == FragmentClauseHint.INSERT) {
+            rootScope.currentClause = ClauseKind.INSERT;
+        } else if (clauseHint == FragmentClauseHint.VALUES) {
+            rootScope.currentClause = ClauseKind.VALUES;
         }
         scopes.push(rootScope);
 
@@ -727,7 +749,7 @@ public final class SqlFormatterEngine {
             case "QUALIFY" -> ClauseKind.QUALIFY;
             case "ORDER BY" -> ClauseKind.ORDER_BY;
             case "LIMIT", "OFFSET", "FETCH FIRST", "FETCH NEXT" -> ClauseKind.LIMIT;
-            case "INSERT", "INSERT INTO", "INSERT IGNORE", "REPLACE INTO", "INSERT ALL" -> ClauseKind.INSERT;
+            case "INSERT", "INSERT INTO", "INSERT IGNORE", "REPLACE INTO", "INSERT ALL", "INTO" -> ClauseKind.INSERT;
             case "VALUES" -> ClauseKind.VALUES;
             case "UPDATE" -> ClauseKind.UPDATE;
             case "SET" -> ClauseKind.SET;
@@ -737,62 +759,164 @@ public final class SqlFormatterEngine {
         };
     }
 
-    private List<LogicalLine> wrapLongLines(List<LogicalLine> lines, ResolvedFormatConfig config) {
-        int maxLen = config.getMaxLineLength();
+    private List<LogicalLine> wrapLongLines(List<LogicalLine> lines, ResolvedFormatConfig config, int insertMaxLen) {
+        java.util.Map<Integer, Integer> scopeRiverWidth = computeScopeRiverWidths(lines, config);
+        return wrapLongLinesInternal(lines, config, insertMaxLen, scopeRiverWidth);
+    }
+
+    private List<LogicalLine> wrapLongLinesInternal(List<LogicalLine> lines,
+                                                    ResolvedFormatConfig config,
+                                                    int insertMaxLen,
+                                                    java.util.Map<Integer, Integer> scopeRiverWidth) {
         List<LogicalLine> result = new ArrayList<>(lines.size());
         for (LogicalLine line : lines) {
             if (line.kind == LineKind.BLOCK_MARKER || line.bodyTokens.size() <= 3) {
                 result.add(line);
                 continue;
             }
+            boolean isInsertLine = line.clause == ClauseKind.INSERT || line.clause == ClauseKind.VALUES;
+            int maxLen = isInsertLine ? insertMaxLen : config.getMaxLineLength();
+            if (maxLen <= 0) {
+                result.add(line);
+                continue;
+            }
             String preview = joinBodyTokens(line.bodyTokens);
-            int prefixLen = line.baseIndentLevel * config.indentDisplayWidth()
-                + (line.leadingKeyword != null ? line.leadingKeyword.length() + 1 : 0)
-                + (line.leadingComma != null ? 2 : 0);
+            int prefixLen = computeRenderedPrefixLength(line, config, scopeRiverWidth);
             if (prefixLen + preview.length() <= maxLen) {
                 result.add(line);
                 continue;
             }
-            // Split deterministically at top-level commas or logical operators inside bodyTokens
-            int splitIdx = findSplitIndex(line.bodyTokens, prefixLen, maxLen);
+            // Split deterministically at top-level commas, logical operators, or (for INSERT/VALUES) outer paren commas
+            int splitIdx = findSplitIndex(line.bodyTokens, prefixLen, maxLen, line.initialParenDepth, isInsertLine);
             if (splitIdx <= 0 || splitIdx >= line.bodyTokens.size()) {
                 result.add(line);
                 continue;
             }
             LogicalLine head = new LogicalLine(line.scopeId, line.baseIndentLevel, line.kind, line.clause, line.leadingKeyword, line.leadingComma);
+            head.initialParenDepth = line.initialParenDepth;
             head.bodyTokens.addAll(line.bodyTokens.subList(0, splitIdx));
             result.add(head);
 
             LogicalLine tail = new LogicalLine(line.scopeId, line.baseIndentLevel, LineKind.CONTINUATION, line.clause, null, null);
+            tail.initialParenDepth = computeParenDepthAt(line.bodyTokens, line.initialParenDepth, splitIdx);
             tail.bodyTokens.addAll(line.bodyTokens.subList(splitIdx, line.bodyTokens.size()));
             // Recursively wrap tail if still too long
-            result.addAll(wrapLongLines(List.of(tail), config));
+            result.addAll(wrapLongLinesInternal(List.of(tail), config, insertMaxLen, scopeRiverWidth));
         }
         return result;
     }
 
-    private static int findSplitIndex(List<RenderedToken> tokens, int prefixLen, int maxLen) {
-        int depth = 0;
-        int len = prefixLen;
-        int lastCommaAfter = -1;
-        int lastLogical = -1;
-        for (int i = 0; i < tokens.size(); i++) {
-            RenderedToken t = tokens.get(i);
-            if (t.type == SqlTokenType.LPAREN) depth++;
-            else if (t.type == SqlTokenType.RPAREN && depth > 0) depth--;
-
-            len += t.text.length() + (t.attachNoSpaceBefore ? 0 : 1);
-            if (depth == 0 && i > 0 && i + 1 < tokens.size()) {
-                if (t.type == SqlTokenType.COMMA) {
-                    lastCommaAfter = i + 1;
-                } else if (t.type == SqlTokenType.KEYWORD
-                    && ("AND".equalsIgnoreCase(t.text) || "OR".equalsIgnoreCase(t.text))) {
-                    lastLogical = i;
+    private static java.util.Map<Integer, Integer> computeScopeRiverWidths(List<LogicalLine> lines, ResolvedFormatConfig config) {
+        java.util.Map<Integer, Integer> scopeRiverWidth = new java.util.HashMap<>();
+        if (config.getKeywordAlignment() != KeywordAlignment.NONE) {
+            for (LogicalLine line : lines) {
+                if (line.leadingKeyword != null && !line.leadingKeyword.isEmpty()) {
+                    scopeRiverWidth.merge(line.scopeId, line.leadingKeyword.length(), Math::max);
                 }
             }
+        }
+        return scopeRiverWidth;
+    }
+
+    private static int computeRenderedPrefixLength(LogicalLine line,
+                                                   ResolvedFormatConfig config,
+                                                   java.util.Map<Integer, Integer> scopeRiverWidth) {
+        int baseLen = line.baseIndentLevel * config.indentDisplayWidth();
+        int indentWidth = config.indentDisplayWidth();
+        KeywordAlignment align = config.getKeywordAlignment();
+        if (align != KeywordAlignment.NONE) {
+            int riverWidth = scopeRiverWidth.getOrDefault(line.scopeId, 0);
+            if (riverWidth > 0) {
+                if ((line.leadingKeyword != null && !line.leadingKeyword.isEmpty())
+                    || (line.leadingComma != null && !line.leadingComma.isEmpty())) {
+                    return baseLen + riverWidth + 1;
+                }
+                return baseLen + riverWidth + 1;
+            }
+        }
+        if (line.leadingKeyword != null && !line.leadingKeyword.isEmpty()) {
+            int extra = line.kind == LineKind.LEADING_LOGICAL ? indentWidth : 0;
+            return baseLen + extra + line.leadingKeyword.length() + 1;
+        }
+        if (line.leadingComma != null && !line.leadingComma.isEmpty()) {
+            return baseLen + indentWidth + 2;
+        }
+        if (line.kind == LineKind.CONTINUATION && line.clause != ClauseKind.NONE) {
+            return baseLen + indentWidth;
+        }
+        return baseLen;
+    }
+
+    private static int computeParenDepthAt(List<RenderedToken> tokens, int initialDepth, int endExclusive) {
+        int depth = initialDepth;
+        for (int i = 0; i < endExclusive && i < tokens.size(); i++) {
+            RenderedToken t = tokens.get(i);
+            if (t.type == SqlTokenType.LPAREN) {
+                depth++;
+            } else if (t.type == SqlTokenType.RPAREN && depth > 0) {
+                depth--;
+            }
+        }
+        return depth;
+    }
+
+    private static int findSplitIndex(List<RenderedToken> tokens,
+                                      int prefixLen,
+                                      int maxLen,
+                                      int initialDepth,
+                                      boolean allowInnerParenComma) {
+        int depth = initialDepth;
+        int len = prefixLen;
+        int lastDepth0CommaAfter = -1;
+        int lastDepth0Logical = -1;
+        int lastDepth1CommaAfter = -1;
+        boolean exceeded = false;
+        for (int i = 0; i < tokens.size(); i++) {
+            RenderedToken t = tokens.get(i);
+            if (t.type == SqlTokenType.LPAREN) {
+                depth++;
+            } else if (t.type == SqlTokenType.RPAREN && depth > 0) {
+                depth--;
+            }
+
+            if (i > 0 && !t.attachNoSpaceBefore && !tokens.get(i - 1).attachNoSpaceAfter) {
+                len++;
+            }
+            len += t.text.length();
+
             if (len > maxLen) {
-                if (lastLogical > 0) return lastLogical;
-                if (lastCommaAfter > 0 && lastCommaAfter < tokens.size()) return lastCommaAfter;
+                exceeded = true;
+                if (lastDepth0Logical > 0) {
+                    return lastDepth0Logical;
+                }
+                if (lastDepth0CommaAfter > 0 && lastDepth0CommaAfter < tokens.size()) {
+                    return lastDepth0CommaAfter;
+                }
+                if (allowInnerParenComma && lastDepth1CommaAfter > 0 && lastDepth1CommaAfter < tokens.size()) {
+                    return lastDepth1CommaAfter;
+                }
+            }
+
+            if (i > 0 && i + 1 < tokens.size()) {
+                if (depth == 0) {
+                    if (t.type == SqlTokenType.COMMA) {
+                        if (exceeded) {
+                            return i + 1;
+                        }
+                        lastDepth0CommaAfter = i + 1;
+                    } else if (t.type == SqlTokenType.KEYWORD
+                        && ("AND".equalsIgnoreCase(t.text) || "OR".equalsIgnoreCase(t.text))) {
+                        if (exceeded) {
+                            return i;
+                        }
+                        lastDepth0Logical = i;
+                    }
+                } else if (allowInnerParenComma && depth == 1 && t.type == SqlTokenType.COMMA) {
+                    if (exceeded) {
+                        return i + 1;
+                    }
+                    lastDepth1CommaAfter = i + 1;
+                }
             }
         }
         return -1;

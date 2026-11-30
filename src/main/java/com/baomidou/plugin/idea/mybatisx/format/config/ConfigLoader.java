@@ -218,6 +218,12 @@ public final class ConfigLoader {
         if (map.containsKey("selectColumns")) {
             n.setSelectColumns(SelectColumnsMode.fromString(asString(map.get("selectColumns"), "style.newlines.selectColumns"), null));
         }
+        if (map.containsKey("insertWidthMode")) {
+            n.setInsertWidthMode(InsertWidthMode.fromString(asString(map.get("insertWidthMode"), "style.newlines.insertWidthMode"), null));
+        }
+        if (map.containsKey("insertMaxLineLength")) {
+            n.setInsertMaxLineLength(asInteger(map.get("insertMaxLineLength"), "style.newlines.insertMaxLineLength"));
+        }
         if (map.containsKey("commaPosition")) {
             n.setCommaPosition(CommaPosition.fromString(asString(map.get("commaPosition"), "style.newlines.commaPosition"), null));
         }

@@ -36,6 +36,13 @@ public final class MybatisSqlFormatter {
     private final SqlFormatterEngine sqlEngine = new SqlFormatterEngine();
 
     public FormatResult formatMapperXml(String xml, ResolvedFormatConfig config, SqlDialect dialect) {
+        return formatMapperXml(xml, config, dialect, null);
+    }
+
+    public FormatResult formatMapperXml(String xml,
+                                        ResolvedFormatConfig config,
+                                        SqlDialect dialect,
+                                        Integer adaptiveInsertWidth) {
         List<String> warnings = new ArrayList<>();
         if (dialect.isFallbackUsed() && dialect.getFallbackWarning() != null) {
             warnings.add(dialect.getFallbackWarning());
@@ -74,13 +81,16 @@ public final class MybatisSqlFormatter {
                     continue;
                 }
 
+                boolean inInsertContext = "insert".equalsIgnoreCase(node.getTagName());
                 FragmentContext ctx = formatChildren(
                     node.getChildren(),
                     stmtIndentLevel + 1,
                     config,
                     dialect,
                     warnings,
-                    FragmentClauseHint.NONE
+                    FragmentClauseHint.NONE,
+                    inInsertContext,
+                    adaptiveInsertWidth
                 );
                 if (ctx.degraded) {
                     degraded = true;
@@ -115,10 +125,18 @@ public final class MybatisSqlFormatter {
                                                String leadingIndent,
                                                ResolvedFormatConfig config,
                                                SqlDialect dialect) {
+        return formatStatementElement(elementText, leadingIndent, config, dialect, null);
+    }
+
+    public FormatResult formatStatementElement(String elementText,
+                                               String leadingIndent,
+                                               ResolvedFormatConfig config,
+                                               SqlDialect dialect,
+                                               Integer adaptiveInsertWidth) {
         String indent = leadingIndent == null ? "" : leadingIndent;
         String prefix = "<mapper>\n" + indent;
         String suffix = "\n</mapper>";
-        FormatResult wrapped = formatMapperXml(prefix + elementText + suffix, config, dialect);
+        FormatResult wrapped = formatMapperXml(prefix + elementText + suffix, config, dialect, adaptiveInsertWidth);
         String text = wrapped.getFormattedText();
         if (wrapped.isSkipped() || !text.startsWith(prefix) || !text.endsWith(suffix)) {
             return new FormatResult(elementText, dialect.getName(), dialect.isFallbackUsed(),
@@ -130,6 +148,13 @@ public final class MybatisSqlFormatter {
     }
 
     public FormatResult formatStandaloneSqlOrDynamic(String sql, ResolvedFormatConfig config, SqlDialect dialect) {
+        return formatStandaloneSqlOrDynamic(sql, config, dialect, null);
+    }
+
+    public FormatResult formatStandaloneSqlOrDynamic(String sql,
+                                                     ResolvedFormatConfig config,
+                                                     SqlDialect dialect,
+                                                     Integer adaptiveInsertWidth) {
         List<String> warnings = new ArrayList<>();
         if (dialect.isFallbackUsed() && dialect.getFallbackWarning() != null) {
             warnings.add(dialect.getFallbackWarning());
@@ -142,7 +167,7 @@ public final class MybatisSqlFormatter {
         if (!scan.isValid()) {
             // Fall back cleanly to direct SQL formatting if XML dynamic tags are incomplete
             warnings.add("Dynamic tag scan degraded (" + scan.getError() + "), formatting as plain SQL");
-            FormatResult plain = sqlEngine.format(sql, config, dialect);
+            FormatResult plain = sqlEngine.format(sql, config, dialect, adaptiveInsertWidth);
             warnings.addAll(plain.getWarnings());
             return new FormatResult(
                 plain.getFormattedText().replace("\n", lineSep),
@@ -156,7 +181,7 @@ public final class MybatisSqlFormatter {
         boolean hasDynamicNodes = scan.getNodes().stream()
             .anyMatch(n -> n.getKind() == MybatisXmlNode.Kind.DYNAMIC_ELEMENT || n.getKind() == MybatisXmlNode.Kind.CDATA_SECTION);
         if (!hasDynamicNodes) {
-            FormatResult plain = sqlEngine.format(sql, config, dialect);
+            FormatResult plain = sqlEngine.format(sql, config, dialect, adaptiveInsertWidth);
             warnings.addAll(plain.getWarnings());
             return new FormatResult(
                 plain.getFormattedText().replace("\n", lineSep),
@@ -167,7 +192,10 @@ public final class MybatisSqlFormatter {
                 warnings
             );
         }
-        FragmentContext ctx = formatChildren(scan.getNodes(), 0, config, dialect, warnings, FragmentClauseHint.NONE);
+        boolean inInsertContext = containsKeywordIgnoreCase(sql, "INSERT");
+        FragmentContext ctx = formatChildren(
+            scan.getNodes(), 0, config, dialect, warnings, FragmentClauseHint.NONE, inInsertContext, adaptiveInsertWidth
+        );
         return new FormatResult(
             ctx.formattedBody.replace("\n", lineSep),
             dialect.getName(),
@@ -193,7 +221,9 @@ public final class MybatisSqlFormatter {
                                            ResolvedFormatConfig config,
                                            SqlDialect dialect,
                                            List<String> warnings,
-                                           FragmentClauseHint clauseHint) {
+                                           FragmentClauseHint clauseHint,
+                                           boolean inInsertContext,
+                                           Integer adaptiveInsertWidth) {
         if (children.isEmpty()) {
             return new FragmentContext("", false);
         }
@@ -228,7 +258,9 @@ public final class MybatisSqlFormatter {
                         markerReplacements.put(marker, child.getRawText().trim());
                         ensureSurroundingNewlines(syntheticSql, marker);
                     } else {
-                        FormatResult cdataRes = sqlEngine.formatWithDynamicPlaceholders(inner, config, dialect, baseIndentLevel + 1);
+                        FormatResult cdataRes = sqlEngine.formatWithDynamicPlaceholders(
+                            inner, config, dialect, baseIndentLevel + 1, FragmentClauseHint.NONE, adaptiveInsertWidth
+                        );
                         warnings.addAll(cdataRes.getWarnings());
                         if (cdataRes.isDegraded()) {
                             degraded = true;
@@ -276,7 +308,10 @@ public final class MybatisSqlFormatter {
                         continue;
                     }
 
-                    RenderedElement elem = renderDynamicElement(child, baseIndentLevel, config, dialect, warnings);
+                    boolean precedingValues = inInsertContext && containsKeywordIgnoreCase(syntheticSql.toString(), "VALUES");
+                    RenderedElement elem = renderDynamicElement(
+                        child, baseIndentLevel, config, dialect, warnings, inInsertContext, precedingValues, adaptiveInsertWidth
+                    );
                     if (elem.degraded) {
                         degraded = true;
                     }
@@ -290,7 +325,7 @@ public final class MybatisSqlFormatter {
         }
 
         FormatResult sqlRes = sqlEngine.formatWithDynamicPlaceholders(
-            syntheticSql.toString(), config, dialect, baseIndentLevel, clauseHint
+            syntheticSql.toString(), config, dialect, baseIndentLevel, clauseHint, adaptiveInsertWidth
         );
         warnings.addAll(sqlRes.getWarnings());
         if (sqlRes.isDegraded()) {
@@ -316,7 +351,10 @@ public final class MybatisSqlFormatter {
                                                  int indentLevel,
                                                  ResolvedFormatConfig config,
                                                  SqlDialect dialect,
-                                                 List<String> warnings) {
+                                                 List<String> warnings,
+                                                 boolean inInsertContext,
+                                                 boolean precedingValues,
+                                                 Integer adaptiveInsertWidth) {
         String indentUnit = config.indentUnit();
         String currentIndent = indentUnit.repeat(Math.max(0, indentLevel));
         String openTag = normalizeTagWhitespace(elem.getOpenTag());
@@ -337,7 +375,9 @@ public final class MybatisSqlFormatter {
                     continue;
                 }
                 if (child.getKind() == MybatisXmlNode.Kind.DYNAMIC_ELEMENT) {
-                    RenderedElement sub = renderDynamicElement(child, indentLevel + 1, config, dialect, warnings);
+                    RenderedElement sub = renderDynamicElement(
+                        child, indentLevel + 1, config, dialect, warnings, inInsertContext, precedingValues, adaptiveInsertWidth
+                    );
                     if (sub.degraded) degraded = true;
                     sb.append('\n').append(childIndent).append(sub.renderedWithoutLeadingIndent);
                 } else if (child.getKind() == MybatisXmlNode.Kind.XML_COMMENT) {
@@ -350,8 +390,14 @@ public final class MybatisSqlFormatter {
 
         FragmentClauseHint innerHint = "where".equals(tagLower)
             ? FragmentClauseHint.WHERE
-            : ("set".equals(tagLower) ? FragmentClauseHint.SET : FragmentClauseHint.NONE);
-        FragmentContext inner = formatChildren(elem.getChildren(), indentLevel + 1, config, dialect, warnings, innerHint);
+            : ("set".equals(tagLower)
+                ? FragmentClauseHint.SET
+                : (inInsertContext && "foreach".equals(tagLower)
+                    ? (precedingValues ? FragmentClauseHint.VALUES : FragmentClauseHint.INSERT)
+                    : FragmentClauseHint.NONE));
+        FragmentContext inner = formatChildren(
+            elem.getChildren(), indentLevel + 1, config, dialect, warnings, innerHint, inInsertContext, adaptiveInsertWidth
+        );
         if (inner.formattedBody.isEmpty()) {
             return new RenderedElement(openTag + closeTag, inner.degraded);
         }
@@ -462,6 +508,25 @@ public final class MybatisSqlFormatter {
             return 0;
         }
         return Math.max(1, Math.round((float) spaces / Math.max(1, config.indentDisplayWidth())));
+    }
+
+    private static boolean containsKeywordIgnoreCase(String text, String keyword) {
+        if (text == null || text.isEmpty() || keyword == null || keyword.isEmpty()) {
+            return false;
+        }
+        String upperText = text.toUpperCase(Locale.ROOT);
+        String upperKw = keyword.toUpperCase(Locale.ROOT);
+        int idx = 0;
+        while ((idx = upperText.indexOf(upperKw, idx)) >= 0) {
+            boolean leftBoundary = idx == 0 || !Character.isLetterOrDigit(upperText.charAt(idx - 1)) && upperText.charAt(idx - 1) != '_';
+            int after = idx + upperKw.length();
+            boolean rightBoundary = after >= upperText.length() || !Character.isLetterOrDigit(upperText.charAt(after)) && upperText.charAt(after) != '_';
+            if (leftBoundary && rightBoundary) {
+                return true;
+            }
+            idx = after;
+        }
+        return false;
     }
 
     private static String detectLineSeparator(String text) {

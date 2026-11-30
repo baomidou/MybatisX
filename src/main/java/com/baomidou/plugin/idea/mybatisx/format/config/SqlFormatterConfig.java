@@ -165,6 +165,11 @@ public class SqlFormatterConfig {
         NewlinesConfig n = effectiveStyle.getNewlines();
         boolean majorClauses = pick(n == null ? null : n.getMajorClauses(), baseline.majorClauses);
         SelectColumnsMode selectColumns = pick(n == null ? null : n.getSelectColumns(), baseline.selectColumns);
+        InsertWidthMode insertWidthMode = pick(n == null ? null : n.getInsertWidthMode(), baseline.insertWidthMode);
+        int insertMaxLineLength = pick(n == null ? null : n.getInsertMaxLineLength(), baseline.insertMaxLineLength);
+        if (insertMaxLineLength < 20) {
+            throw new ConfigValidationException("style.newlines.insertMaxLineLength", "Must be >= 20, got: " + insertMaxLineLength);
+        }
         CommaPosition commaPosition = pick(n == null ? null : n.getCommaPosition(), baseline.commaPosition);
         boolean joinBreak = pick(n == null ? null : n.getJoinBreak(), baseline.joinBreak);
         boolean joinOnNewLine = pick(n == null ? null : n.getJoinOnNewLine(), baseline.joinOnNewLine);
@@ -204,6 +209,8 @@ public class SqlFormatterConfig {
             idCase,
             majorClauses,
             selectColumns,
+            insertWidthMode,
+            insertMaxLineLength,
             commaPosition,
             joinBreak,
             joinOnNewLine,
@@ -269,6 +276,8 @@ public class SqlFormatterConfig {
         sb.append("  newlines:\n");
         sb.append("    majorClauses: ").append(resolved.isMajorClauses()).append('\n');
         sb.append("    selectColumns: ").append(resolved.getSelectColumns().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    insertWidthMode: ").append(resolved.getInsertWidthMode().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    insertMaxLineLength: ").append(resolved.getInsertMaxLineLength()).append('\n');
         sb.append("    commaPosition: ").append(resolved.getCommaPosition().name().toLowerCase(Locale.ROOT)).append('\n');
         sb.append("    joinBreak: ").append(resolved.isJoinBreak()).append('\n');
         sb.append("    joinOnNewLine: ").append(resolved.isJoinOnNewLine()).append('\n');
@@ -320,6 +329,8 @@ public class SqlFormatterConfig {
         final CaseOption identifierCase;
         final boolean majorClauses;
         final SelectColumnsMode selectColumns;
+        final InsertWidthMode insertWidthMode;
+        final int insertMaxLineLength;
         final CommaPosition commaPosition;
         final boolean joinBreak;
         final boolean joinOnNewLine;
@@ -334,6 +345,7 @@ public class SqlFormatterConfig {
                          CaseOption keywordCase, CaseOption functionCase,
                          CaseOption dataTypeCase, CaseOption identifierCase,
                          boolean majorClauses, SelectColumnsMode selectColumns,
+                         InsertWidthMode insertWidthMode, int insertMaxLineLength,
                          CommaPosition commaPosition, boolean joinBreak,
                          boolean joinOnNewLine, OperatorPosition logicalOperator,
                          boolean subqueryNewline, KeywordAlignment keywordAlignment,
@@ -348,6 +360,8 @@ public class SqlFormatterConfig {
             this.identifierCase = identifierCase;
             this.majorClauses = majorClauses;
             this.selectColumns = selectColumns;
+            this.insertWidthMode = insertWidthMode;
+            this.insertMaxLineLength = insertMaxLineLength;
             this.commaPosition = commaPosition;
             this.joinBreak = joinBreak;
             this.joinOnNewLine = joinOnNewLine;
@@ -364,21 +378,21 @@ public class SqlFormatterConfig {
                 case COMPACT -> new Baseline(
                     2, false, 120,
                     CaseOption.UPPER, CaseOption.UPPER, CaseOption.UPPER, CaseOption.PRESERVE,
-                    true, SelectColumnsMode.AUTO, CommaPosition.AFTER,
+                    true, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 120, CommaPosition.AFTER,
                     true, false, OperatorPosition.AFTER, false,
                     KeywordAlignment.NONE, false, false, SemicolonMode.PRESERVE
                 );
                 case ALIGNED -> new Baseline(
                     4, false, 100,
                     CaseOption.UPPER, CaseOption.UPPER, CaseOption.UPPER, CaseOption.PRESERVE,
-                    true, SelectColumnsMode.ALWAYS, CommaPosition.BEFORE,
+                    true, SelectColumnsMode.ALWAYS, InsertWidthMode.ADAPTIVE, 100, CommaPosition.BEFORE,
                     true, true, OperatorPosition.BEFORE, true,
                     KeywordAlignment.RIGHT, true, true, SemicolonMode.PRESERVE
                 );
                 case STANDARD -> new Baseline(
                     4, false, 100,
                     CaseOption.UPPER, CaseOption.UPPER, CaseOption.UPPER, CaseOption.PRESERVE,
-                    true, SelectColumnsMode.ALWAYS, CommaPosition.AFTER,
+                    true, SelectColumnsMode.ALWAYS, InsertWidthMode.ADAPTIVE, 100, CommaPosition.AFTER,
                     true, false, OperatorPosition.BEFORE, true,
                     KeywordAlignment.NONE, false, false, SemicolonMode.PRESERVE
                 );
@@ -591,6 +605,8 @@ public class SqlFormatterConfig {
     public static class NewlinesConfig {
         private Boolean majorClauses;
         private SelectColumnsMode selectColumns;
+        private InsertWidthMode insertWidthMode;
+        private Integer insertMaxLineLength;
         private CommaPosition commaPosition;
         private Boolean joinBreak;
         private Boolean joinOnNewLine;
@@ -612,6 +628,24 @@ public class SqlFormatterConfig {
 
         public NewlinesConfig setSelectColumns(SelectColumnsMode selectColumns) {
             this.selectColumns = selectColumns;
+            return this;
+        }
+
+        public InsertWidthMode getInsertWidthMode() {
+            return insertWidthMode;
+        }
+
+        public NewlinesConfig setInsertWidthMode(InsertWidthMode insertWidthMode) {
+            this.insertWidthMode = insertWidthMode;
+            return this;
+        }
+
+        public Integer getInsertMaxLineLength() {
+            return insertMaxLineLength;
+        }
+
+        public NewlinesConfig setInsertMaxLineLength(Integer insertMaxLineLength) {
+            this.insertMaxLineLength = insertMaxLineLength;
             return this;
         }
 
@@ -664,6 +698,8 @@ public class SqlFormatterConfig {
             if (override == null) return;
             if (override.majorClauses != null) this.majorClauses = override.majorClauses;
             if (override.selectColumns != null) this.selectColumns = override.selectColumns;
+            if (override.insertWidthMode != null) this.insertWidthMode = override.insertWidthMode;
+            if (override.insertMaxLineLength != null) this.insertMaxLineLength = override.insertMaxLineLength;
             if (override.commaPosition != null) this.commaPosition = override.commaPosition;
             if (override.joinBreak != null) this.joinBreak = override.joinBreak;
             if (override.joinOnNewLine != null) this.joinOnNewLine = override.joinOnNewLine;
@@ -675,6 +711,8 @@ public class SqlFormatterConfig {
             NewlinesConfig copy = new NewlinesConfig();
             copy.majorClauses = this.majorClauses;
             copy.selectColumns = this.selectColumns;
+            copy.insertWidthMode = this.insertWidthMode;
+            copy.insertMaxLineLength = this.insertMaxLineLength;
             copy.commaPosition = this.commaPosition;
             copy.joinBreak = this.joinBreak;
             copy.joinOnNewLine = this.joinOnNewLine;
@@ -784,6 +822,8 @@ public class SqlFormatterConfig {
         private final CaseOption identifierCase;
         private final boolean majorClauses;
         private final SelectColumnsMode selectColumns;
+        private final InsertWidthMode insertWidthMode;
+        private final int insertMaxLineLength;
         private final CommaPosition commaPosition;
         private final boolean joinBreak;
         private final boolean joinOnNewLine;
@@ -808,6 +848,8 @@ public class SqlFormatterConfig {
                                     CaseOption identifierCase,
                                     boolean majorClauses,
                                     SelectColumnsMode selectColumns,
+                                    InsertWidthMode insertWidthMode,
+                                    int insertMaxLineLength,
                                     CommaPosition commaPosition,
                                     boolean joinBreak,
                                     boolean joinOnNewLine,
@@ -831,6 +873,8 @@ public class SqlFormatterConfig {
             this.identifierCase = identifierCase;
             this.majorClauses = majorClauses;
             this.selectColumns = selectColumns;
+            this.insertWidthMode = insertWidthMode;
+            this.insertMaxLineLength = insertMaxLineLength;
             this.commaPosition = commaPosition;
             this.joinBreak = joinBreak;
             this.joinOnNewLine = joinOnNewLine;
@@ -890,6 +934,28 @@ public class SqlFormatterConfig {
 
         public SelectColumnsMode getSelectColumns() {
             return selectColumns;
+        }
+
+        public InsertWidthMode getInsertWidthMode() {
+            return insertWidthMode;
+        }
+
+        public int getInsertMaxLineLength() {
+            return insertMaxLineLength;
+        }
+
+        /**
+         * Resolves the effective max line length for INSERT statements/tuples given an optional
+         * runtime editor viewport width in columns.
+         */
+        public int resolveEffectiveInsertWidth(Integer adaptiveWidthColumns) {
+            if (insertWidthMode == InsertWidthMode.FIXED) {
+                return insertMaxLineLength;
+            }
+            if (adaptiveWidthColumns != null && adaptiveWidthColumns >= 20) {
+                return adaptiveWidthColumns;
+            }
+            return insertMaxLineLength;
         }
 
         public CommaPosition getCommaPosition() {

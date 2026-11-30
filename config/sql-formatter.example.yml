@@ -50,6 +50,8 @@ style:
   newlines:
     majorClauses: true
     selectColumns: always   # always | never | auto
+    insertWidthMode: adaptive # adaptive | fixed
+    insertMaxLineLength: 100  # fixed width (also fallback when no editor window is active)
     commaPosition: after    # after | before
     joinBreak: true
     joinOnNewLine: false

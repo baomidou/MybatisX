@@ -4,6 +4,8 @@ import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterFacade;
 import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterProjectResolver;
 import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterProjectResolver.ResolveResult;
 import com.baomidou.plugin.idea.mybatisx.format.engine.FormatResult;
+import com.baomidou.plugin.idea.mybatisx.format.ide.EditorViewportWidthResolver;
+import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.intellij.notification.NotificationGroup;
 import com.intellij.notification.NotificationGroupManager;
@@ -38,8 +40,11 @@ public class FormatSqlAction extends AnAction {
 
     @Override
     public void update(@NotNull AnActionEvent e) {
+        e.getPresentation().setText(MybatisXBundle.message("action.mybatisx.formatSql.text"));
+        e.getPresentation().setDescription(MybatisXBundle.message("action.mybatisx.formatSql.description"));
         Project project = e.getProject();
-        if (project == null || !MybatisXSettings.getInstance().isShowFormatSqlAction()) {
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        if (project == null || !settings.isSqlFormatterEnabled() || !settings.isShowFormatSqlAction()) {
             e.getPresentation().setEnabledAndVisible(false);
             return;
         }
@@ -64,7 +69,8 @@ public class FormatSqlAction extends AnAction {
     @Override
     public void actionPerformed(@NotNull AnActionEvent e) {
         Project project = e.getProject();
-        if (project == null || !MybatisXSettings.getInstance().isShowFormatSqlAction()) {
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        if (project == null || !settings.isSqlFormatterEnabled() || !settings.isShowFormatSqlAction()) {
             return;
         }
         Editor editor = e.getData(CommonDataKeys.EDITOR);
@@ -101,7 +107,8 @@ public class FormatSqlAction extends AnAction {
         }
         ResolveResult resolved = SqlFormatterProjectResolver.resolve(project, file);
         SqlFormatterFacade facade = resolved.getFacade();
-        FormatResult result = facade.formatSql(selectedText);
+        Integer adaptiveInsertWidth = EditorViewportWidthResolver.resolveColumns(editor);
+        FormatResult result = facade.formatSql(selectedText, null, adaptiveInsertWidth);
 
         List<String> allWarnings = new ArrayList<>(resolved.getWarnings());
         allWarnings.addAll(result.getWarnings());
@@ -112,8 +119,11 @@ public class FormatSqlAction extends AnAction {
         if (!result.isSkipped() && !selectedText.equals(result.getFormattedText())) {
             int start = selection.getSelectionStart();
             int end = selection.getSelectionEnd();
-            WriteCommandAction.runWriteCommandAction(project, "Format SQL Selection", null, () ->
-                editor.getDocument().replaceString(start, end, result.getFormattedText())
+            WriteCommandAction.runWriteCommandAction(
+                project,
+                MybatisXBundle.message("action.mybatisx.formatSql.command.selection"),
+                null,
+                () -> editor.getDocument().replaceString(start, end, result.getFormattedText())
             );
         }
     }
@@ -121,7 +131,8 @@ public class FormatSqlAction extends AnAction {
     private void formatDocument(Project project, Document document, VirtualFile file) {
         String original = document.getText();
         ResolveResult resolved = SqlFormatterProjectResolver.resolve(project, file);
-        FormatResult result = resolved.getFacade().formatContent(original, file.getName());
+        Integer adaptiveInsertWidth = EditorViewportWidthResolver.resolveColumns(project, document);
+        FormatResult result = resolved.getFacade().formatContent(original, file.getName(), null, adaptiveInsertWidth);
 
         List<String> allWarnings = new ArrayList<>(resolved.getWarnings());
         allWarnings.addAll(result.getWarnings());
@@ -130,8 +141,11 @@ public class FormatSqlAction extends AnAction {
         }
 
         if (!result.isSkipped() && !original.equals(result.getFormattedText())) {
-            WriteCommandAction.runWriteCommandAction(project, "Format SQL", null, () ->
-                document.setText(result.getFormattedText())
+            WriteCommandAction.runWriteCommandAction(
+                project,
+                MybatisXBundle.message("action.mybatisx.formatSql.command.document"),
+                null,
+                () -> document.setText(result.getFormattedText())
             );
         }
     }
@@ -148,7 +162,7 @@ public class FormatSqlAction extends AnAction {
         NotificationGroup group = NotificationGroupManager.getInstance().getNotificationGroup("MybatisX Notification");
         if (group != null && !warnings.isEmpty()) {
             group.createNotification(
-                "MyBatisX SQL Formatter",
+                MybatisXBundle.message("action.mybatisx.formatSql.notificationTitle"),
                 String.join("\n", warnings),
                 NotificationType.WARNING
             ).notify(project);

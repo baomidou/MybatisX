@@ -3,6 +3,7 @@ package com.baomidou.plugin.idea.mybatisx.format;
 import com.baomidou.plugin.idea.mybatisx.format.config.CaseOption;
 import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.ConfigLoader;
+import com.baomidou.plugin.idea.mybatisx.format.config.InsertWidthMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.OperatorPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode;
@@ -10,6 +11,7 @@ import com.baomidou.plugin.idea.mybatisx.format.config.SemicolonMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.StylePreset;
 import com.baomidou.plugin.idea.mybatisx.format.engine.FormatResult;
+import com.baomidou.plugin.idea.mybatisx.format.ide.EditorViewportWidthResolver;
 import org.junit.Test;
 
 import static org.junit.Assert.assertEquals;
@@ -162,5 +164,47 @@ public class SqlFormatterEngineTest {
 
         // Empty input
         assertEquals("", facade.formatSql("   \n\t ").getFormattedText());
+    }
+
+    @Test
+    public void testInsertAdaptiveAndFixedWidthWrapping() {
+        String insertSql = "insert into t_blog(id, title, content, money, age, create_time) "
+            + "values (#{id,jdbcType=NUMERIC}, coalesce(#{title,jdbcType=VARCHAR}, 'untitled'), #{content,jdbcType=VARCHAR}, #{money,jdbcType=DECIMAL}, #{age,jdbcType=NUMERIC}, #{createTime,jdbcType=TIMESTAMP})";
+
+        // Default mode is ADAPTIVE
+        SqlFormatterFacade adaptiveFacade = SqlFormatterFacade.createDefault();
+        assertEquals(InsertWidthMode.ADAPTIVE, adaptiveFacade.getConfig().getInsertWidthMode());
+
+        // Narrow adaptive viewport width (60 cols): wraps both INSERT column list and VALUES list, never splitting inside COALESCE(...)
+        String narrow = adaptiveFacade.formatSql(insertSql, null, 60).getFormattedText();
+        assertTrue(narrow.contains("INSERT INTO t_blog("));
+        assertTrue(narrow.contains("\n    "));
+        assertTrue(narrow.contains("COALESCE(#{title,jdbcType=VARCHAR}, 'untitled'),"));
+        for (String line : narrow.split("\n")) {
+            assertTrue("Line exceeded 60 chars: " + line, line.length() <= 60);
+        }
+        assertEquals(narrow, adaptiveFacade.formatSql(narrow, null, 60).getFormattedText());
+
+        // Wide adaptive viewport width (220 cols): keeps INSERT and VALUES on compact single lines
+        String wide = adaptiveFacade.formatSql(insertSql, null, 220).getFormattedText();
+        assertEquals(2, wide.split("\n").length);
+
+        // FIXED mode ignores runtime adaptive width and uses insertMaxLineLength
+        SqlFormatterConfig fixedCfg = SqlFormatterConfig.defaults();
+        fixedCfg.getStyle().getNewlines()
+            .setInsertWidthMode(InsertWidthMode.FIXED)
+            .setInsertMaxLineLength(75);
+        SqlFormatterFacade fixedFacade = new SqlFormatterFacade(fixedCfg);
+        String fixedOut = fixedFacade.formatSql(insertSql, null, 220).getFormattedText();
+        assertTrue("FIXED(75) should ignore adaptive=220 and wrap VALUES", fixedOut.split("\n").length > 2);
+        for (String line : fixedOut.split("\n")) {
+            assertTrue("Fixed line exceeded 75 chars: " + line, line.length() <= 75);
+        }
+        assertEquals(fixedOut, fixedFacade.formatSql(fixedOut, null, 220).getFormattedText());
+
+        // EditorViewportWidthResolver column calculation
+        assertEquals(Integer.valueOf(110), EditorViewportWidthResolver.computeColumnsFromPixelWidth(900, 8));
+        assertEquals(Integer.valueOf(20), EditorViewportWidthResolver.computeColumnsFromPixelWidth(100, 8));
+        assertEquals(null, EditorViewportWidthResolver.computeColumnsFromPixelWidth(0, 8));
     }
 }

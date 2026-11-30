@@ -4,6 +4,7 @@ import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterFacade;
 import com.baomidou.plugin.idea.mybatisx.format.config.CaseOption;
 import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
+import com.baomidou.plugin.idea.mybatisx.format.config.InsertWidthMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.OperatorPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode;
@@ -12,11 +13,14 @@ import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig.ResolvedFormatConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.StylePreset;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
+import com.baomidou.plugin.idea.mybatisx.format.ide.EditorViewportWidthResolver;
+import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.intellij.openapi.ide.CopyPasteManager;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.ui.JBIntSpinner;
+import com.intellij.ui.SimpleListCellRenderer;
 import com.intellij.ui.ToolbarDecorator;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
@@ -36,12 +40,14 @@ import javax.swing.JPanel;
 import javax.swing.ListSelectionModel;
 import javax.swing.table.AbstractTableModel;
 import java.awt.BorderLayout;
-import java.awt.CardLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.GridLayout;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.ActionListener;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -57,20 +63,34 @@ public class SqlFormatterSettingsPanel {
             <select id="findUsers" resultType="com.example.User">
                 select u.id, coalesce(u.nick_name, u.user_name) as display_name, u.age from t_user u left join t_dept d on u.dept_id = d.id where u.status = 1 and u.age >= 18 <if test="keyword != null">and u.user_name like concat('%', #{keyword}, '%')</if> order by u.id desc;
             </select>
+            <insert id="insertUser">
+                insert into t_user(id, user_name, nick_name, age, dept_id, create_time) values (#{id,jdbcType=NUMERIC}, #{userName,jdbcType=VARCHAR}, #{nickName,jdbcType=VARCHAR}, #{age,jdbcType=NUMERIC}, #{deptId,jdbcType=NUMERIC}, #{createTime,jdbcType=TIMESTAMP})
+            </insert>
         </mapper>""";
 
-    private static final String CARD_ENABLED = "enabled";
-    private static final String CARD_DISABLED = "disabled";
+    private final JPanel rootPanel = new JPanel(new BorderLayout(0, 6));
 
-    private final CardLayout cardLayout = new CardLayout();
-    private final JPanel rootPanel = new JPanel(cardLayout);
-    private final JPanel contentPanel = new JPanel(new BorderLayout(0, 6));
+    private final JBCheckBox enableSqlFormatCheckBox = new JBCheckBox("", true);
+    private final JBCheckBox showFormatSqlActionCheckBox = new JBCheckBox("", true);
+    private final JBLabel hintLabel = new JBLabel();
+    private final JButton resetPresetButton = new JButton();
+    private final JButton copyYamlButton = new JButton();
+    private final JBTabbedPane tabbedPane = new JBTabbedPane();
 
-    private final JBCheckBox enableSqlFormatCheckBox = new JBCheckBox("Enable SQL Formatting on Reformat Code (Ctrl+Alt+L)", true);
+    private final JBLabel dialectLabel = new JBLabel();
+    private final JBLabel presetLabel = new JBLabel();
+    private final JBLabel indentSizeLabel = new JBLabel();
+    private final JBLabel maxLineLengthLabel = new JBLabel();
+    private final JBLabel semicolonLabel = new JBLabel();
+    private final JBLabel keywordCaseLabel = new JBLabel();
+    private final JBLabel functionCaseLabel = new JBLabel();
+    private final JBLabel dataTypeCaseLabel = new JBLabel();
+    private final JBLabel identifierCaseLabel = new JBLabel();
+
     private final ComboBox<String> dialectCombo = new ComboBox<>();
     private final ComboBox<StylePreset> presetCombo = new ComboBox<>(StylePreset.values());
     private final JBIntSpinner indentSizeSpinner = new JBIntSpinner(4, 1, 16);
-    private final JBCheckBox useTabsCheckBox = new JBCheckBox("Use tabs instead of spaces");
+    private final JBCheckBox useTabsCheckBox = new JBCheckBox();
     private final JBIntSpinner maxLineLengthSpinner = new JBIntSpinner(100, 20, 500);
     private final ComboBox<SemicolonMode> semicolonCombo = new ComboBox<>(SemicolonMode.values());
 
@@ -79,83 +99,182 @@ public class SqlFormatterSettingsPanel {
     private final ComboBox<CaseOption> dataTypeCaseCombo = new ComboBox<>(CaseOption.values());
     private final ComboBox<CaseOption> identifierCaseCombo = new ComboBox<>(CaseOption.values());
 
-    private final JBCheckBox majorClausesCheckBox = new JBCheckBox("Break before major clauses (SELECT/FROM/WHERE/...)");
+    private final JBCheckBox majorClausesCheckBox = new JBCheckBox();
+    private final JBLabel selectColumnsLabel = new JBLabel();
     private final ComboBox<SelectColumnsMode> selectColumnsCombo = new ComboBox<>(SelectColumnsMode.values());
+    private final JBLabel insertWidthModeLabel = new JBLabel();
+    private final ComboBox<InsertWidthMode> insertWidthModeCombo = new ComboBox<>(InsertWidthMode.values());
+    private final JBLabel insertMaxLineLengthLabel = new JBLabel();
+    private final JBIntSpinner insertMaxLineLengthSpinner = new JBIntSpinner(100, 20, 500);
+    private final JBLabel commaPositionLabel = new JBLabel();
     private final ComboBox<CommaPosition> commaPositionCombo = new ComboBox<>(CommaPosition.values());
-    private final JBCheckBox joinBreakCheckBox = new JBCheckBox("Break before JOIN clauses");
-    private final JBCheckBox joinOnNewLineCheckBox = new JBCheckBox("Break before JOIN ON condition");
+    private final JBCheckBox joinBreakCheckBox = new JBCheckBox();
+    private final JBCheckBox joinOnNewLineCheckBox = new JBCheckBox();
+    private final JBLabel logicalOperatorLabel = new JBLabel();
     private final ComboBox<OperatorPosition> logicalOperatorCombo = new ComboBox<>(OperatorPosition.values());
-    private final JBCheckBox subqueryNewlineCheckBox = new JBCheckBox("Format subqueries across multiple lines");
+    private final JBCheckBox subqueryNewlineCheckBox = new JBCheckBox();
 
+    private final JBLabel keywordAlignmentLabel = new JBLabel();
     private final ComboBox<KeywordAlignment> keywordAlignmentCombo = new ComboBox<>(KeywordAlignment.values());
-    private final JBCheckBox alignAliasesCheckBox = new JBCheckBox("Align AS column aliases");
-    private final JBCheckBox alignOperatorsCheckBox = new JBCheckBox("Align comparison operators (=, <>, ...)");
+    private final JBCheckBox alignAliasesCheckBox = new JBCheckBox();
+    private final JBCheckBox alignOperatorsCheckBox = new JBCheckBox();
 
-    private final JBCheckBox preservePlaceholdersCheckBox = new JBCheckBox("Preserve #{...} / ${...} placeholders verbatim");
-    private final JBCheckBox formatDynamicTagsCheckBox = new JBCheckBox("Format SQL inside MyBatis dynamic tags (<if>, <where>, ...)");
+    private final JBCheckBox preservePlaceholdersCheckBox = new JBCheckBox();
+    private final JBCheckBox formatDynamicTagsCheckBox = new JBCheckBox();
 
+    private final JBLabel customDialectsDescLabel = new JBLabel();
     private final Map<String, CustomDialectConfig> customDialects = new LinkedHashMap<>();
     private final CustomDialectTableModel customDialectTableModel = new CustomDialectTableModel();
     private final JBTable customDialectTable = new JBTable(customDialectTableModel);
 
+    private final JBLabel livePreviewLabel = new JBLabel();
     private final JBTextArea previewArea = new JBTextArea();
+    private final JBScrollPane previewScroll;
     private boolean updatingUi;
 
     public SqlFormatterSettingsPanel() {
         dialectCombo.setEditable(true);
+        installEnumRenderers();
 
         JPanel topBanner = new JPanel(new BorderLayout(8, 4));
         topBanner.setBorder(JBUI.Borders.emptyBottom(6));
-        JBLabel hintLabel = new JBLabel(
-            "Global defaults ($APP_CONFIG$/mybatisx.xml). Project .sqlformat (YAML/JSON) merges with higher priority."
-        );
         JPanel bannerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
-        JButton resetPresetButton = new JButton("Reset Style to Preset");
         resetPresetButton.addActionListener(e -> applyPresetBaseline((StylePreset) presetCombo.getSelectedItem()));
-        JButton copyYamlButton = new JButton("Copy as .sqlformat");
         copyYamlButton.addActionListener(e -> copyAsYaml());
         bannerActions.add(resetPresetButton);
         bannerActions.add(copyYamlButton);
-        topBanner.add(enableSqlFormatCheckBox, BorderLayout.NORTH);
+        JPanel togglesPanel = new JPanel(new GridLayout(2, 1, 0, 2));
+        togglesPanel.add(enableSqlFormatCheckBox);
+        togglesPanel.add(showFormatSqlActionCheckBox);
+
+        topBanner.add(togglesPanel, BorderLayout.NORTH);
         topBanner.add(hintLabel, BorderLayout.CENTER);
         topBanner.add(bannerActions, BorderLayout.EAST);
 
-        JBTabbedPane tabbedPane = new JBTabbedPane();
-        tabbedPane.addTab("General & Case", buildGeneralAndCasePanel());
-        tabbedPane.addTab("Layout & MyBatis", buildLayoutAndMybatisPanel());
-        tabbedPane.addTab("Custom Dialects", buildCustomDialectsPanel());
+        tabbedPane.addTab("", buildGeneralAndCasePanel());
+        tabbedPane.addTab("", buildLayoutAndMybatisPanel());
+        tabbedPane.addTab("", buildCustomDialectsPanel());
 
         previewArea.setEditable(false);
         previewArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
-        previewArea.setRows(9);
-        JBScrollPane previewScroll = new JBScrollPane(previewArea);
-        previewScroll.setPreferredSize(new Dimension(-1, 175));
+        previewArea.setRows(11);
+        previewScroll = new JBScrollPane(previewArea);
+        previewScroll.setPreferredSize(new Dimension(-1, 200));
+        previewScroll.addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                if (!updatingUi && insertWidthModeCombo.getSelectedItem() == InsertWidthMode.ADAPTIVE) {
+                    updatePreview();
+                }
+            }
+        });
         JPanel previewPanel = FormBuilder.createFormBuilder()
-            .addLabeledComponent("Live Preview:", previewScroll, true)
+            .addLabeledComponent(livePreviewLabel, previewScroll, true)
             .getPanel();
         previewPanel.setBorder(JBUI.Borders.emptyTop(6));
 
-        contentPanel.add(topBanner, BorderLayout.NORTH);
-        contentPanel.add(tabbedPane, BorderLayout.CENTER);
-        contentPanel.add(previewPanel, BorderLayout.SOUTH);
-
-        JPanel disabledPanel = new JPanel(new BorderLayout());
-        disabledPanel.setBorder(JBUI.Borders.empty(16));
-        disabledPanel.add(
-            new JBLabel("SQL Formatter options are hidden by default. Enable \"Show SQL Formatter options (Debug)\" in MybatisX settings to view or customize them."),
-            BorderLayout.NORTH
-        );
-        rootPanel.add(contentPanel, CARD_ENABLED);
-        rootPanel.add(disabledPanel, CARD_DISABLED);
-        cardLayout.show(rootPanel, CARD_DISABLED);
+        rootPanel.add(topBanner, BorderLayout.NORTH);
+        rootPanel.add(tabbedPane, BorderLayout.CENTER);
+        rootPanel.add(previewPanel, BorderLayout.SOUTH);
 
         installListeners();
+        applyTexts();
         refreshDialectCombo("ansi");
+        updateInsertWidthControls();
         updatePreview();
     }
 
-    public void setOptionsVisible(boolean visible) {
-        cardLayout.show(rootPanel, visible ? CARD_ENABLED : CARD_DISABLED);
+    private void installEnumRenderers() {
+        presetCombo.setRenderer(SimpleListCellRenderer.create("", preset ->
+            preset == null ? "" : MybatisXBundle.message("sqlFormatter.enum.preset." + preset.name())
+        ));
+        semicolonCombo.setRenderer(SimpleListCellRenderer.create("", mode ->
+            mode == null ? "" : MybatisXBundle.message("sqlFormatter.enum.semicolon." + mode.name())
+        ));
+        SimpleListCellRenderer<CaseOption> caseRenderer = SimpleListCellRenderer.create("", opt ->
+            opt == null ? "" : MybatisXBundle.message("sqlFormatter.enum.case." + opt.name())
+        );
+        keywordCaseCombo.setRenderer(caseRenderer);
+        functionCaseCombo.setRenderer(caseRenderer);
+        dataTypeCaseCombo.setRenderer(caseRenderer);
+        identifierCaseCombo.setRenderer(caseRenderer);
+
+        selectColumnsCombo.setRenderer(SimpleListCellRenderer.create("", mode ->
+            mode == null ? "" : MybatisXBundle.message("sqlFormatter.enum.selectColumns." + mode.name())
+        ));
+        insertWidthModeCombo.setRenderer(SimpleListCellRenderer.create("", mode ->
+            mode == null ? "" : MybatisXBundle.message("sqlFormatter.enum.insertWidthMode." + mode.name())
+        ));
+        commaPositionCombo.setRenderer(SimpleListCellRenderer.create("", pos ->
+            pos == null ? "" : MybatisXBundle.message("sqlFormatter.enum.commaPosition." + pos.name())
+        ));
+        logicalOperatorCombo.setRenderer(SimpleListCellRenderer.create("", pos ->
+            pos == null ? "" : MybatisXBundle.message("sqlFormatter.enum.operatorPosition." + pos.name())
+        ));
+        keywordAlignmentCombo.setRenderer(SimpleListCellRenderer.create("", alignment ->
+            alignment == null ? "" : MybatisXBundle.message("sqlFormatter.enum.keywordAlignment." + alignment.name())
+        ));
+    }
+
+    /**
+     * Applies localized text to every label, tab, checkbox, button, table header, and combo renderer.
+     */
+    public void applyTexts() {
+        enableSqlFormatCheckBox.setText(MybatisXBundle.message("sqlFormatter.enable"));
+        showFormatSqlActionCheckBox.setText(MybatisXBundle.message("sqlFormatter.showAction"));
+        hintLabel.setText(MybatisXBundle.message("sqlFormatter.hint"));
+        resetPresetButton.setText(MybatisXBundle.message("sqlFormatter.button.resetPreset"));
+        copyYamlButton.setText(MybatisXBundle.message("sqlFormatter.button.copyYaml"));
+
+        tabbedPane.setTitleAt(0, MybatisXBundle.message("sqlFormatter.tab.general"));
+        tabbedPane.setTitleAt(1, MybatisXBundle.message("sqlFormatter.tab.layout"));
+        tabbedPane.setTitleAt(2, MybatisXBundle.message("sqlFormatter.tab.customDialects"));
+
+        dialectLabel.setText(MybatisXBundle.message("sqlFormatter.label.dialect"));
+        presetLabel.setText(MybatisXBundle.message("sqlFormatter.label.preset"));
+        indentSizeLabel.setText(MybatisXBundle.message("sqlFormatter.label.indentSize"));
+        useTabsCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.useTabs"));
+        maxLineLengthLabel.setText(MybatisXBundle.message("sqlFormatter.label.maxLineLength"));
+        semicolonLabel.setText(MybatisXBundle.message("sqlFormatter.label.semicolon"));
+        keywordCaseLabel.setText(MybatisXBundle.message("sqlFormatter.label.keywordCase"));
+        functionCaseLabel.setText(MybatisXBundle.message("sqlFormatter.label.functionCase"));
+        dataTypeCaseLabel.setText(MybatisXBundle.message("sqlFormatter.label.dataTypeCase"));
+        identifierCaseLabel.setText(MybatisXBundle.message("sqlFormatter.label.identifierCase"));
+
+        majorClausesCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.majorClauses"));
+        selectColumnsLabel.setText(MybatisXBundle.message("sqlFormatter.label.selectColumns"));
+        insertWidthModeLabel.setText(MybatisXBundle.message("sqlFormatter.label.insertWidthMode"));
+        insertMaxLineLengthLabel.setText(MybatisXBundle.message("sqlFormatter.label.insertMaxLineLength"));
+        insertMaxLineLengthSpinner.setToolTipText(MybatisXBundle.message("sqlFormatter.tooltip.insertMaxLineLength"));
+        commaPositionLabel.setText(MybatisXBundle.message("sqlFormatter.label.commaPosition"));
+        joinBreakCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.joinBreak"));
+        joinOnNewLineCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.joinOnNewLine"));
+        logicalOperatorLabel.setText(MybatisXBundle.message("sqlFormatter.label.logicalOperator"));
+        subqueryNewlineCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.subqueryNewline"));
+        keywordAlignmentLabel.setText(MybatisXBundle.message("sqlFormatter.label.keywordAlignment"));
+        alignAliasesCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.alignAliases"));
+        alignOperatorsCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.alignOperators"));
+        preservePlaceholdersCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.preservePlaceholders"));
+        formatDynamicTagsCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.formatDynamicTags"));
+
+        customDialectsDescLabel.setText(MybatisXBundle.message("sqlFormatter.customDialects.description"));
+        customDialectTableModel.fireTableStructureChanged();
+        livePreviewLabel.setText(MybatisXBundle.message("sqlFormatter.label.livePreview"));
+
+        presetCombo.repaint();
+        semicolonCombo.repaint();
+        keywordCaseCombo.repaint();
+        functionCaseCombo.repaint();
+        dataTypeCaseCombo.repaint();
+        identifierCaseCombo.repaint();
+        selectColumnsCombo.repaint();
+        insertWidthModeCombo.repaint();
+        commaPositionCombo.repaint();
+        logicalOperatorCombo.repaint();
+        keywordAlignmentCombo.repaint();
+
+        rootPanel.revalidate();
+        rootPanel.repaint();
     }
 
     public boolean isSqlFormattingEnabled() {
@@ -166,19 +285,27 @@ public class SqlFormatterSettingsPanel {
         enableSqlFormatCheckBox.setSelected(enabled);
     }
 
+    public boolean isShowFormatSqlAction() {
+        return showFormatSqlActionCheckBox.isSelected();
+    }
+
+    public void setShowFormatSqlAction(boolean show) {
+        showFormatSqlActionCheckBox.setSelected(show);
+    }
+
     private JPanel buildGeneralAndCasePanel() {
         return FormBuilder.createFormBuilder()
-            .addLabeledComponent("Dialect:", dialectCombo)
-            .addLabeledComponent("Style preset:", presetCombo)
-            .addLabeledComponent("Indent size (1-16):", indentSizeSpinner)
+            .addLabeledComponent(dialectLabel, dialectCombo)
+            .addLabeledComponent(presetLabel, presetCombo)
+            .addLabeledComponent(indentSizeLabel, indentSizeSpinner)
             .addComponent(useTabsCheckBox)
-            .addLabeledComponent("Max line length (>= 20):", maxLineLengthSpinner)
-            .addLabeledComponent("Trailing semicolon:", semicolonCombo)
+            .addLabeledComponent(maxLineLengthLabel, maxLineLengthSpinner)
+            .addLabeledComponent(semicolonLabel, semicolonCombo)
             .addSeparator()
-            .addLabeledComponent("Keywords case:", keywordCaseCombo)
-            .addLabeledComponent("Functions case:", functionCaseCombo)
-            .addLabeledComponent("Data types case:", dataTypeCaseCombo)
-            .addLabeledComponent("Identifiers case:", identifierCaseCombo)
+            .addLabeledComponent(keywordCaseLabel, keywordCaseCombo)
+            .addLabeledComponent(functionCaseLabel, functionCaseCombo)
+            .addLabeledComponent(dataTypeCaseLabel, dataTypeCaseCombo)
+            .addLabeledComponent(identifierCaseLabel, identifierCaseCombo)
             .addComponentFillVertically(new JPanel(), 0)
             .getPanel();
     }
@@ -186,14 +313,16 @@ public class SqlFormatterSettingsPanel {
     private JPanel buildLayoutAndMybatisPanel() {
         return FormBuilder.createFormBuilder()
             .addComponent(majorClausesCheckBox)
-            .addLabeledComponent("SELECT columns:", selectColumnsCombo)
-            .addLabeledComponent("Comma position:", commaPositionCombo)
+            .addLabeledComponent(selectColumnsLabel, selectColumnsCombo)
+            .addLabeledComponent(insertWidthModeLabel, insertWidthModeCombo)
+            .addLabeledComponent(insertMaxLineLengthLabel, insertMaxLineLengthSpinner)
+            .addLabeledComponent(commaPositionLabel, commaPositionCombo)
             .addComponent(joinBreakCheckBox)
             .addComponent(joinOnNewLineCheckBox)
-            .addLabeledComponent("Logical operator (AND/OR):", logicalOperatorCombo)
+            .addLabeledComponent(logicalOperatorLabel, logicalOperatorCombo)
             .addComponent(subqueryNewlineCheckBox)
             .addSeparator()
-            .addLabeledComponent("Keyword river alignment:", keywordAlignmentCombo)
+            .addLabeledComponent(keywordAlignmentLabel, keywordAlignmentCombo)
             .addComponent(alignAliasesCheckBox)
             .addComponent(alignOperatorsCheckBox)
             .addSeparator()
@@ -215,7 +344,7 @@ public class SqlFormatterSettingsPanel {
 
         JPanel panel = new JPanel(new BorderLayout(0, 6));
         panel.setBorder(JBUI.Borders.emptyTop(6));
-        panel.add(new JBLabel("Define custom SQL dialects extending built-in or other custom dialects:"), BorderLayout.NORTH);
+        panel.add(customDialectsDescLabel, BorderLayout.NORTH);
         panel.add(decoratorPanel, BorderLayout.CENTER);
         return panel;
     }
@@ -253,6 +382,17 @@ public class SqlFormatterSettingsPanel {
 
         majorClausesCheckBox.addActionListener(previewTrigger);
         selectColumnsCombo.addActionListener(previewTrigger);
+        insertWidthModeCombo.addActionListener(e -> {
+            updateInsertWidthControls();
+            if (!updatingUi) {
+                updatePreview();
+            }
+        });
+        insertMaxLineLengthSpinner.addChangeListener(e -> {
+            if (!updatingUi) {
+                updatePreview();
+            }
+        });
         commaPositionCombo.addActionListener(previewTrigger);
         joinBreakCheckBox.addActionListener(previewTrigger);
         joinOnNewLineCheckBox.addActionListener(previewTrigger);
@@ -285,6 +425,8 @@ public class SqlFormatterSettingsPanel {
 
             majorClausesCheckBox.setSelected(baseline.isMajorClauses());
             selectColumnsCombo.setSelectedItem(baseline.getSelectColumns());
+            insertWidthModeCombo.setSelectedItem(baseline.getInsertWidthMode());
+            insertMaxLineLengthSpinner.setNumber(baseline.getInsertMaxLineLength());
             commaPositionCombo.setSelectedItem(baseline.getCommaPosition());
             joinBreakCheckBox.setSelected(baseline.isJoinBreak());
             joinOnNewLineCheckBox.setSelected(baseline.isJoinOnNewLine());
@@ -297,7 +439,13 @@ public class SqlFormatterSettingsPanel {
         } finally {
             updatingUi = false;
         }
+        updateInsertWidthControls();
         updatePreview();
+    }
+
+    private void updateInsertWidthControls() {
+        boolean fixed = insertWidthModeCombo.getSelectedItem() == InsertWidthMode.FIXED;
+        insertMaxLineLengthSpinner.setEnabled(fixed);
     }
 
     private void addCustomDialect() {
@@ -387,12 +535,25 @@ public class SqlFormatterSettingsPanel {
         try {
             SqlFormatterConfig cfg = toSqlFormatterConfig();
             SqlFormatterFacade facade = new SqlFormatterFacade(cfg);
-            String formatted = facade.formatMapperXml(PREVIEW_SAMPLE).getFormattedText();
+            Integer previewAdaptiveWidth = computePreviewAdaptiveColumns();
+            String formatted = facade.formatMapperXml(PREVIEW_SAMPLE, null, previewAdaptiveWidth).getFormattedText();
             previewArea.setText(formatted);
             previewArea.setCaretPosition(0);
         } catch (RuntimeException ex) {
-            previewArea.setText("Invalid configuration: " + ex.getMessage());
+            previewArea.setText(MybatisXBundle.message("sqlFormatter.preview.invalidConfig", ex.getMessage()));
         }
+    }
+
+    private Integer computePreviewAdaptiveColumns() {
+        if (previewScroll == null) {
+            return null;
+        }
+        int viewportWidth = previewScroll.getViewport().getExtentSize().width;
+        if (viewportWidth <= 0) {
+            viewportWidth = previewArea.getWidth();
+        }
+        int charWidth = previewArea.getFontMetrics(previewArea.getFont()).charWidth(' ');
+        return EditorViewportWidthResolver.computeColumnsFromPixelWidth(viewportWidth, charWidth);
     }
 
     public JPanel getRootPanel() {
@@ -426,6 +587,8 @@ public class SqlFormatterSettingsPanel {
 
             majorClausesCheckBox.setSelected(resolved.isMajorClauses());
             selectColumnsCombo.setSelectedItem(resolved.getSelectColumns());
+            insertWidthModeCombo.setSelectedItem(resolved.getInsertWidthMode());
+            insertMaxLineLengthSpinner.setNumber(resolved.getInsertMaxLineLength());
             commaPositionCombo.setSelectedItem(resolved.getCommaPosition());
             joinBreakCheckBox.setSelected(resolved.isJoinBreak());
             joinOnNewLineCheckBox.setSelected(resolved.isJoinOnNewLine());
@@ -441,6 +604,7 @@ public class SqlFormatterSettingsPanel {
         } finally {
             updatingUi = false;
         }
+        updateInsertWidthControls();
         updatePreview();
     }
 
@@ -467,6 +631,8 @@ public class SqlFormatterSettingsPanel {
         SqlFormatterConfig.NewlinesConfig nl = style.getNewlines();
         nl.setMajorClauses(majorClausesCheckBox.isSelected());
         nl.setSelectColumns((SelectColumnsMode) selectColumnsCombo.getSelectedItem());
+        nl.setInsertWidthMode((InsertWidthMode) insertWidthModeCombo.getSelectedItem());
+        nl.setInsertMaxLineLength(insertMaxLineLengthSpinner.getNumber());
         nl.setCommaPosition((CommaPosition) commaPositionCombo.getSelectedItem());
         nl.setJoinBreak(joinBreakCheckBox.isSelected());
         nl.setJoinOnNewLine(joinOnNewLineCheckBox.isSelected());
@@ -492,7 +658,14 @@ public class SqlFormatterSettingsPanel {
     }
 
     private final class CustomDialectTableModel extends AbstractTableModel {
-        private final String[] columns = {"Name", "Extends", "Id Quote", "Str Quote", "Extra Keywords", "Extra Functions"};
+        private final String[] columnKeys = {
+            "sqlFormatter.customDialects.column.name",
+            "sqlFormatter.customDialects.column.extends",
+            "sqlFormatter.customDialects.column.idQuote",
+            "sqlFormatter.customDialects.column.strQuote",
+            "sqlFormatter.customDialects.column.extraKeywords",
+            "sqlFormatter.customDialects.column.extraFunctions"
+        };
 
         @Override
         public int getRowCount() {
@@ -501,12 +674,12 @@ public class SqlFormatterSettingsPanel {
 
         @Override
         public int getColumnCount() {
-            return columns.length;
+            return columnKeys.length;
         }
 
         @Override
         public String getColumnName(int column) {
-            return columns[column];
+            return MybatisXBundle.message(columnKeys[column]);
         }
 
         String getKeyAt(int row) {
@@ -546,7 +719,11 @@ public class SqlFormatterSettingsPanel {
 
         CustomDialectEditorDialog(JComponent parent, @Nullable String name, @Nullable CustomDialectConfig existing) {
             super(parent, true);
-            setTitle(name == null ? "Add Custom Dialect" : "Edit Custom Dialect");
+            setTitle(MybatisXBundle.message(name == null
+                ? "sqlFormatter.customDialect.dialog.addTitle"
+                : "sqlFormatter.customDialect.dialog.editTitle"));
+            setOKButtonText(MybatisXBundle.message("common.button.ok"));
+            setCancelButtonText(MybatisXBundle.message("common.button.cancel"));
             if (name != null) {
                 nameField.setText(name);
             }
@@ -565,12 +742,12 @@ public class SqlFormatterSettingsPanel {
         @Override
         protected @Nullable JComponent createCenterPanel() {
             JPanel panel = FormBuilder.createFormBuilder()
-                .addLabeledComponent("Dialect name:", nameField)
-                .addLabeledComponent("Extends dialect:", extendsField)
-                .addLabeledComponent("Identifier quote (e.g. `, \", []):", idQuoteField)
-                .addLabeledComponent("String quote (e.g. '):", strQuoteField)
-                .addLabeledComponent("Extra keywords (comma-separated):", extraKeywordsField)
-                .addLabeledComponent("Extra functions (comma-separated):", extraFunctionsField)
+                .addLabeledComponent(MybatisXBundle.message("sqlFormatter.customDialect.dialog.name"), nameField)
+                .addLabeledComponent(MybatisXBundle.message("sqlFormatter.customDialect.dialog.extends"), extendsField)
+                .addLabeledComponent(MybatisXBundle.message("sqlFormatter.customDialect.dialog.idQuote"), idQuoteField)
+                .addLabeledComponent(MybatisXBundle.message("sqlFormatter.customDialect.dialog.strQuote"), strQuoteField)
+                .addLabeledComponent(MybatisXBundle.message("sqlFormatter.customDialect.dialog.extraKeywords"), extraKeywordsField)
+                .addLabeledComponent(MybatisXBundle.message("sqlFormatter.customDialect.dialog.extraFunctions"), extraFunctionsField)
                 .getPanel();
             panel.setPreferredSize(new Dimension(440, 210));
             return panel;
@@ -579,7 +756,7 @@ public class SqlFormatterSettingsPanel {
         @Override
         protected @Nullable ValidationInfo doValidate() {
             if (nameField.getText() == null || nameField.getText().isBlank()) {
-                return new ValidationInfo("Dialect name must not be empty", nameField);
+                return new ValidationInfo(MybatisXBundle.message("sqlFormatter.customDialect.dialog.nameEmpty"), nameField);
             }
             return null;
         }

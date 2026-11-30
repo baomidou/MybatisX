@@ -4,7 +4,9 @@ import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterProjectResolver.Reso
 import com.baomidou.plugin.idea.mybatisx.format.config.CaseOption;
 import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.ConfigLoader;
+import com.baomidou.plugin.idea.mybatisx.format.config.ConfigValidationException;
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
+import com.baomidou.plugin.idea.mybatisx.format.config.InsertWidthMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.OperatorPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode;
@@ -226,5 +228,48 @@ public class SqlFormatterConfigMergeAndSettingsTest {
         assertEquals(origResolved.getIndentSize(), reparsed.getIndentSize());
         assertEquals(origResolved.getKeywordAlignment(), reparsed.getKeywordAlignment());
         assertEquals(origResolved.getCustomDialects(), reparsed.getCustomDialects());
+        assertEquals(origResolved.getInsertWidthMode(), reparsed.getInsertWidthMode());
+        assertEquals(origResolved.getInsertMaxLineLength(), reparsed.getInsertMaxLineLength());
+    }
+
+    @Test
+    public void testInsertWidthSettingsInheritanceAndYamlOverride() {
+        SqlFormatterConfig defaults = SqlFormatterConfig.defaults();
+        assertEquals(InsertWidthMode.ADAPTIVE, defaults.resolve().getInsertWidthMode());
+        assertEquals(100, defaults.resolve().getInsertMaxLineLength());
+
+        SqlFormatterSettingsState state = new SqlFormatterSettingsState();
+        state.applyFrom(defaults);
+        assertNull(state.getInsertWidthMode());
+        assertNull(state.getInsertMaxLineLength());
+
+        SqlFormatterConfig fixed = SqlFormatterConfig.defaults();
+        fixed.getStyle().getNewlines()
+            .setInsertWidthMode(InsertWidthMode.FIXED)
+            .setInsertMaxLineLength(88);
+        state.applyFrom(fixed);
+        assertEquals("FIXED", state.getInsertWidthMode());
+        assertEquals(Integer.valueOf(88), state.getInsertMaxLineLength());
+
+        ResolvedFormatConfig restored = state.toSqlFormatterConfig().resolve();
+        assertEquals(InsertWidthMode.FIXED, restored.getInsertWidthMode());
+        assertEquals(88, restored.getInsertMaxLineLength());
+        assertEquals(88, restored.resolveEffectiveInsertWidth(160));
+
+        SqlFormatterConfig yamlCfg = ConfigLoader.loadFromYaml("""
+            style:
+              newlines:
+                insertWidthMode: fixed
+                insertMaxLineLength: 72
+            """);
+        assertEquals(InsertWidthMode.FIXED, yamlCfg.resolve().getInsertWidthMode());
+        assertEquals(72, yamlCfg.resolve().getInsertMaxLineLength());
+
+        try {
+            ConfigLoader.loadFromYaml("style:\n  newlines:\n    insertMaxLineLength: 10\n");
+            org.junit.Assert.fail("Expected ConfigValidationException for insertMaxLineLength < 20");
+        } catch (ConfigValidationException expected) {
+            assertTrue(expected.getMessage().contains("20"));
+        }
     }
 }

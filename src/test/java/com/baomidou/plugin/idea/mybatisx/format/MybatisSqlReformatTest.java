@@ -14,7 +14,6 @@ import org.jetbrains.annotations.NotNull;
 public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase {
 
     private Boolean previousEnabled;
-    private Boolean previousShowOptions;
     private Boolean previousShowFormatSqlAction;
 
     @Override
@@ -22,7 +21,6 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         super.setUp();
         MybatisXSettings settings = MybatisXSettings.getInstance();
         previousEnabled = settings.getEnableSqlFormatter();
-        previousShowOptions = settings.getShowSqlFormatterOptions();
         previousShowFormatSqlAction = settings.getShowFormatSqlAction();
     }
 
@@ -31,7 +29,6 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         try {
             MybatisXSettings settings = MybatisXSettings.getInstance();
             settings.setEnableSqlFormatter(previousEnabled);
-            settings.setShowSqlFormatterOptions(previousShowOptions);
             settings.setShowFormatSqlAction(previousShowFormatSqlAction);
         } finally {
             super.tearDown();
@@ -139,10 +136,9 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         assertEquals(sql, myFixture.getEditor().getDocument().getText());
     }
 
-    public void testDefaultsEnableFormattingAndHideOptions() {
+    public void testDefaultsEnableFormattingAndAction() {
         MybatisXSettings settings = MybatisXSettings.getInstance();
         assertTrue("SQL formatting should be enabled by default", settings.isSqlFormatterEnabled());
-        assertFalse("SQL Formatter options UI should be hidden by default", settings.isShowSqlFormatterOptions());
         assertTrue("Format SQL menu action should be visible by default", settings.isShowFormatSqlAction());
     }
 
@@ -153,6 +149,7 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
             </mapper>
             """);
         var action = new com.baomidou.plugin.idea.mybatisx.format.action.FormatSqlAction();
+        MybatisXSettings.getInstance().setEnableSqlFormatter(Boolean.TRUE);
         MybatisXSettings.getInstance().setShowFormatSqlAction(Boolean.TRUE);
         var enabledPresentation = myFixture.testAction(action);
         assertTrue("FormatSqlAction should be visible when switch is on", enabledPresentation.isEnabledAndVisible());
@@ -160,6 +157,11 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         MybatisXSettings.getInstance().setShowFormatSqlAction(Boolean.FALSE);
         var disabledPresentation = myFixture.testAction(action);
         assertFalse("FormatSqlAction should be hidden when switch is off", disabledPresentation.isEnabledAndVisible());
+
+        MybatisXSettings.getInstance().setShowFormatSqlAction(Boolean.TRUE);
+        MybatisXSettings.getInstance().setEnableSqlFormatter(Boolean.FALSE);
+        var formatterDisabledPresentation = myFixture.testAction(action);
+        assertFalse("FormatSqlAction should be disabled when SQL Formatter is disabled", formatterDisabledPresentation.isEnabledAndVisible());
     }
 
     public void testDisabledInSqlFormatterSettingsDoesNotFormatSql() {
@@ -191,5 +193,59 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         String text = myFixture.getEditor().getDocument().getText();
         assertTrue("Chained Optimize Imports + Reformat should still format SQL: " + text,
             text.contains("@Delete(\"DELETE FROM t_blog WHERE id = #{id}\")"));
+    }
+
+    public void testMapperXmlInsertReformattedWithFallbackAndFixedWidth() {
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        String previousMode = settings.getSqlFormatter().getInsertWidthMode();
+        Integer previousFixedWidth = settings.getSqlFormatter().getInsertMaxLineLength();
+        try {
+            settings.getSqlFormatter().setInsertWidthMode("ADAPTIVE");
+            settings.getSqlFormatter().setInsertMaxLineLength(null);
+
+            String mapper = """
+                <?xml version="1.0" encoding="UTF-8" ?>
+                <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+                <mapper namespace="com.example.BlogInsertMapper">
+                    <insert id="insertBatch">
+                        insert into t_blog(id, title, content, money, age, create_time)
+                        values
+                        <foreach collection="blogCollection" item="item" separator=",">
+                            (#{item.id,jdbcType=NUMERIC}, #{item.title,jdbcType=VARCHAR}, #{item.content,jdbcType=VARCHAR}, #{item.money,jdbcType=DECIMAL}, #{item.age,jdbcType=NUMERIC}, #{item.createTime,jdbcType=TIMESTAMP})
+                        </foreach>
+                    </insert>
+                    <insert id="insertAll">
+                        insert into t_blog(id, title, content, money, age, create_time)
+                        values (#{id,jdbcType=NUMERIC}, #{title,jdbcType=VARCHAR}, #{content,jdbcType=VARCHAR}, #{money,jdbcType=DECIMAL}, #{age,jdbcType=NUMERIC}, #{createTime,jdbcType=TIMESTAMP})
+                    </insert>
+                </mapper>
+                """;
+            myFixture.configureByText("BlogInsertMapper.xml", mapper);
+            reformat();
+            String adaptiveOut = myFixture.getEditor().getDocument().getText();
+            for (String line : adaptiveOut.split("\n")) {
+                if (line.contains("#{")) {
+                    assertTrue("Adaptive fallback (100 cols) exceeded: " + line, line.length() <= 100);
+                }
+            }
+            reformat();
+            assertEquals("Adaptive reformat must be idempotent", adaptiveOut, myFixture.getEditor().getDocument().getText());
+
+            settings.getSqlFormatter().setInsertWidthMode("FIXED");
+            settings.getSqlFormatter().setInsertMaxLineLength(70);
+            reformat();
+            String fixedOut = myFixture.getEditor().getDocument().getText();
+            assertTrue("FIXED(70) should wrap INSERT columns or VALUES", !fixedOut.equals(adaptiveOut));
+            for (String line : fixedOut.split("\n")) {
+                if (line.contains("#{") || line.contains("t_blog(")) {
+                    assertTrue("Fixed(70) line exceeded: " + line, line.length() <= 70);
+                }
+            }
+            reformat();
+            assertEquals("Fixed reformat must be idempotent", fixedOut, myFixture.getEditor().getDocument().getText());
+        } finally {
+            settings.getSqlFormatter().setInsertWidthMode(previousMode);
+            settings.getSqlFormatter().setInsertMaxLineLength(previousFixedWidth);
+        }
     }
 }
