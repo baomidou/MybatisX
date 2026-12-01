@@ -108,7 +108,7 @@ public abstract class AbstractMybatisPlusMappingResolver extends JpaMappingResol
             return null;
         }
         PsiAnnotationMemberValue attributeValue = fieldAnnotation.findAttributeValue(value);
-        if (attributeValue == null || org.apache.commons.lang3.StringUtils.isBlank(attributeValue.getText())) {
+        if (attributeValue == null || StringUtils.isBlank(attributeValue.getText())) {
             return null;
         }
         if (attributeValue instanceof PsiLiteralExpression psiLiteralExpression) {

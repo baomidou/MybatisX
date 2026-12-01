@@ -7,7 +7,7 @@ import com.baomidou.plugin.idea.mybatisx.smartjpa.common.appender.CustomAreaAppe
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.TypeDescriptor;
 import lombok.Getter;
 import lombok.Setter;
-import org.apache.commons.lang3.StringUtils;
+import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
 
 import java.util.Comparator;
 import java.util.LinkedList;

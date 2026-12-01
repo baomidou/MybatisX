@@ -41,8 +41,6 @@ dependencies {
     implementation("org.mybatis.generator:mybatis-generator-core:1.4.0")
     implementation("org.freemarker:freemarker:2.3.35")
     implementation("com.itranswarp:compiler:1.0")
-// https://mvnrepository.com/artifact/commons-lang/commons-lang
-    implementation("org.apache.commons:commons-lang3:3.20.0")
 
     testImplementation("junit:junit:4.13.1")
     testImplementation("commons-io:commons-io:2.22.0")

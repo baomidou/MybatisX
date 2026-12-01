@@ -1,7 +1,5 @@
 package com.baomidou.plugin.idea.mybatisx.util;
 
-import org.apache.commons.lang3.ArrayUtils;
-
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
@@ -79,6 +77,146 @@ public class StringUtils {
     }
 
     /**
+     * commons-lang3.StringUtils#isEmpty(CharSequence) 的本地等价实现。
+     */
+    public static boolean isEmpty(final CharSequence cs) {
+        final int strLen = cs == null ? 0 : cs.length();
+        return strLen == 0;
+    }
+
+    /**
+     * commons-lang3.StringUtils#isBlank(CharSequence) 的本地等价实现。
+     */
+    public static boolean isBlank(final CharSequence cs) {
+        final int strLen;
+        if (cs == null || (strLen = cs.length()) == 0) {
+            return true;
+        }
+        for (int i = 0; i < strLen; i++) {
+            if (!Character.isWhitespace(cs.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * commons-lang3.StringUtils#isNotEmpty(CharSequence) 的本地等价实现。
+     */
+    public static boolean isNotEmpty(final CharSequence cs) {
+        return !isEmpty(cs);
+    }
+
+    /**
+     * commons-lang3.StringUtils#isNotBlank(CharSequence) 的本地等价实现。
+     */
+    public static boolean isNotBlank(final CharSequence cs) {
+        return !isBlank(cs);
+    }
+
+    /**
+     * commons-lang3.StringUtils#isNoneBlank(CharSequence...) 的本地等价实现。
+     */
+    public static boolean isNoneBlank(final CharSequence... css) {
+        if (ArrayUtils.isEmpty(css)) {
+            return false;
+        }
+        for (final CharSequence cs : css) {
+            if (isBlank(cs)) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    /**
+     * commons-lang3.StringUtils#split(String, char) 的本地等价实现。
+     */
+    public static String[] split(final String str, final char separatorChar) {
+        return split(str, String.valueOf(separatorChar));
+    }
+
+    /**
+     * commons-lang3.StringUtils#split(String, String) 的本地等价实现，按字符集合拆分。
+     */
+    public static String[] split(final String str, final String separatorChars) {
+        return split(str, separatorChars, null, -1);
+    }
+
+    /**
+     * commons-lang3.StringUtils#split(String, String, String, int) 的本地等价实现。
+     */
+    public static String[] split(final String str, final String separatorChars, final String remove, final int size) {
+        if (str == null) {
+            return null;
+        }
+        final int len = str.length();
+        if (len == 0) {
+            return ArrayUtils.EMPTY_STRING_ARRAY;
+        }
+        final List<String> list = new ArrayList<>();
+        int i = 0;
+        int start = 0;
+        while (i < len) {
+            if (separatorChars != null && separatorChars.indexOf(str.charAt(i)) >= 0) {
+                if (i - start > 0) {
+                    list.add(str.substring(start, i));
+                } else if (remove != null && i == len - 1) {
+                    list.add("");
+                }
+                start = i + 1;
+            }
+            i++;
+            if (size > 0 && list.size() >= size - 1 && i < len) {
+                list.add(str.substring(start));
+                return list.toArray(ArrayUtils.EMPTY_STRING_ARRAY);
+            }
+        }
+        if (start < len) {
+            list.add(str.substring(start, len));
+        }
+        return list.toArray(ArrayUtils.EMPTY_STRING_ARRAY);
+    }
+
+    /**
+     * commons-lang3.StringUtils#split(String, char, String, int) 的本地等价实现，统一委托到 String 重载。
+     */
+    public static String[] split(final String str, final char separatorChar, final String remove, final int size) {
+        return split(str, String.valueOf(separatorChar), remove, size);
+    }
+
+    /**
+     * commons-lang3.StringUtils#substringAfterLast(String, String) 的本地等价实现。
+     */
+    public static String substringAfterLast(final String str, final String separator) {
+        if (isEmpty(str)) {
+            return str;
+        }
+        if (isEmpty(separator)) {
+            return "";
+        }
+        final int pos = str.lastIndexOf(separator);
+        if (pos == -1 || pos == (str.length() - separator.length())) {
+            return "";
+        }
+        return str.substring(pos + separator.length());
+    }
+
+    /**
+     * commons-lang3.StringUtils#substringBeforeLast(String, String) 的本地等价实现。
+     */
+    public static String substringBeforeLast(final String str, final String separator) {
+        if (isEmpty(str) || isEmpty(separator)) {
+            return str;
+        }
+        final int pos = str.lastIndexOf(separator);
+        if (pos == -1) {
+            return str;
+        }
+        return str.substring(0, pos);
+    }
+
+    /**
      * 驼峰转下划线
      *
      * @param camelStr
@@ -119,8 +257,15 @@ public class StringUtils {
             }
 
             list.add(new String(c, tokenStart, c.length - tokenStart));
-            return list.toArray(new String[0]);
+            return list.toArray(ArrayUtils.EMPTY_STRING_ARRAY);
         }
+    }
+
+    /**
+     * commons-lang3.StringUtils#splitByCharacterTypeCamelCase(String) 的本地等价实现。
+     */
+    public static String[] splitByCharacterTypeCamelCase(String str) {
+        return splitByCharacterType(str, true);
     }
 
     public static String firstToLowerCase(String shortClassName) {

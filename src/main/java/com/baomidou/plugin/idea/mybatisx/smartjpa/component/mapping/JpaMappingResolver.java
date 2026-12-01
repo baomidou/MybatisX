@@ -158,7 +158,7 @@ public abstract class JpaMappingResolver {
 
     @NotNull
     private String getUnderLineName(String camelName) {
-        String[] strings = org.apache.commons.lang3.StringUtils.splitByCharacterTypeCamelCase(camelName);
+        String[] strings = StringUtils.splitByCharacterTypeCamelCase(camelName);
         return Arrays.stream(strings)
             .map(StringUtils::lowerCaseFirstChar)
             .collect(Collectors.joining("_"));

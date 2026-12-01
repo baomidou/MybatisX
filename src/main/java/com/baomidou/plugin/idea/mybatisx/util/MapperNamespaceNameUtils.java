@@ -1,7 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.util;
 
 import com.intellij.psi.PsiClass;
-import org.apache.commons.lang3.StringUtils;
+import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
