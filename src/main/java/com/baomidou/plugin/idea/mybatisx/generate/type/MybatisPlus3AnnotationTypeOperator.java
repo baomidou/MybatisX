@@ -18,23 +18,21 @@ public class MybatisPlus3AnnotationTypeOperator implements AnnotationTypeOperato
 
     @Override
     public void addFieldComment(Field field, IntrospectedTable introspectedTable, IntrospectedColumn introspectedColumn) {
-        for (IntrospectedColumn column : introspectedTable.getPrimaryKeyColumns()) {
-            if (introspectedColumn == column) {
-                if (introspectedColumn.isAutoIncrement()) {
-                    if (useActualColumnAnnotationInject(introspectedColumn)) {
-                        field.addAnnotation("@TableId(value = \"" + introspectedColumn.getActualColumnName() + "\", type = IdType.AUTO)");
-                    } else {
-                        field.addAnnotation("@TableId(type = IdType.AUTO)");
-                    }
-
+        if (introspectedTable.getPrimaryKeyColumns().contains(introspectedColumn)
+                && introspectedTable.getPrimaryKeyColumns().get(0) == introspectedColumn) {
+            if (introspectedColumn.isAutoIncrement()) {
+                if (useActualColumnAnnotationInject(introspectedColumn)) {
+                    field.addAnnotation("@TableId(value = \"" + introspectedColumn.getActualColumnName() + "\", type = IdType.AUTO)");
                 } else {
-                    if (useActualColumnAnnotationInject(introspectedColumn)) {
-                        field.addAnnotation("@TableId(value = \"" + introspectedColumn.getActualColumnName() + "\")");
-                    } else {
-                        field.addAnnotation("@TableId");
-                    }
+                    field.addAnnotation("@TableId(type = IdType.AUTO)");
                 }
-                break;
+
+            } else {
+                if (useActualColumnAnnotationInject(introspectedColumn)) {
+                    field.addAnnotation("@TableId(value = \"" + introspectedColumn.getActualColumnName() + "\")");
+                } else {
+                    field.addAnnotation("@TableId");
+                }
             }
         }
 

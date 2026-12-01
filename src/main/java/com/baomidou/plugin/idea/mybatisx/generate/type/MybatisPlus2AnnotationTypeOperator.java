@@ -17,11 +17,9 @@ public class MybatisPlus2AnnotationTypeOperator implements AnnotationTypeOperato
 
     @Override
     public void addFieldComment(Field field, IntrospectedTable introspectedTable, IntrospectedColumn introspectedColumn) {
-        for (IntrospectedColumn column : introspectedTable.getPrimaryKeyColumns()) {
-            if (introspectedColumn == column) {
-                field.addAnnotation("@TableId");
-                break;
-            }
+        if (introspectedTable.getPrimaryKeyColumns().contains(introspectedColumn)
+                && introspectedTable.getPrimaryKeyColumns().get(0) == introspectedColumn) {
+            field.addAnnotation("@TableId");
         }
     }
 
