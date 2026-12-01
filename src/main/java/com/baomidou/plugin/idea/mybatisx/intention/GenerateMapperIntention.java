@@ -12,6 +12,8 @@ import com.baomidou.plugin.idea.mybatisx.util.MapperUtils;
 import com.google.common.collect.Lists;
 import com.google.common.collect.Maps;
 import com.intellij.codeInsight.hint.HintManager;
+import com.intellij.openapi.application.Application;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.module.ModuleUtil;
@@ -108,10 +110,18 @@ public class GenerateMapperIntention extends GenericIntention {
     private void handleChooseNewFolder(Project project, Editor editor, PsiClass clazz) {
         UiComponentFacade uiComponentFacade = UiComponentFacade.getInstance(project);
         VirtualFile baseDir = ProjectUtil.guessProjectDir(project);
-        VirtualFile vf = uiComponentFacade.showSingleFolderSelectionDialog("Select target folder", baseDir, baseDir);
-        if (null != vf) {
-            processGenerate(project, editor, clazz, PsiManager.getInstance(project).findDirectory(vf));
-        }
+        uiComponentFacade.showSingleFolderSelectionDialog("Select target folder", baseDir, new VirtualFile[]{baseDir}, vf -> {
+            if (null == vf) {
+                return;
+            }
+            final PsiDirectory directory = PsiManager.getInstance(project).findDirectory(vf);
+            final Application application = ApplicationManager.getApplication();
+            if (application.isWriteAccessAllowed()) {
+                processGenerate(project, editor, clazz, directory);
+            } else {
+                application.runWriteAction(() -> processGenerate(project, editor, clazz, directory));
+            }
+        });
     }
 
     private String[] getPathTextForShown(Project project, List<String> paths, final Map<String, PsiDirectory> pathMap) {

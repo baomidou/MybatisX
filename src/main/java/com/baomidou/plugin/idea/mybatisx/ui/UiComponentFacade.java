@@ -16,6 +16,8 @@ import com.intellij.ui.components.JBList;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.function.Consumer;
+
 /**
  * The type Ui component facade.
  *
@@ -43,22 +45,32 @@ public final class UiComponentFacade {
     }
 
     /**
-     * Show single folder selection dialog virtual file.
+     * Show single folder selection dialog, with result delivered via callback.
+     * <p>
+     * The native file chooser is a UI operation that must not run inside a read/write action
+     * (IDEA 2026.1+ throws "WriteIntentReadAction can not be called from ReadAction" otherwise),
+     * so the dialog is deferred to the event queue via invokeLater when called from an action context.
      *
      * @param title    the title
      * @param toSelect the to select
      * @param roots    the roots
-     * @return the virtual file
+     * @param callback receives the selected file (null when cancelled)
      */
-    public VirtualFile showSingleFolderSelectionDialog(@NotNull String title,
+    public void showSingleFolderSelectionDialog(@NotNull String title,
                                                        @Nullable VirtualFile toSelect,
-                                                       @Nullable VirtualFile... roots) {
+                                                       @Nullable VirtualFile[] roots,
+                                                       @NotNull Consumer<VirtualFile> callback) {
         final FileChooserDescriptor descriptor = FileChooserDescriptorFactory.createSingleFolderDescriptor();
         descriptor.setTitle(title);
         if (null != roots) {
             descriptor.setRoots(roots);
         }
-        return FileChooser.chooseFile(descriptor, project, toSelect);
+        final Application application = ApplicationManager.getApplication();
+        if (application.isDispatchThread() && (application.isReadAccessAllowed() || application.isWriteAccessAllowed())) {
+            application.invokeLater(() -> callback.accept(FileChooser.chooseFile(descriptor, project, toSelect)));
+        } else {
+            callback.accept(FileChooser.chooseFile(descriptor, project, toSelect));
+        }
     }
 
     /**
