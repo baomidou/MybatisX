@@ -278,6 +278,17 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
             return new Object[0];
         }
 
+        private void addBindVariants(List<Object> variants, Set<String> addedNames) {
+            for (XmlTag bindTag : OgnlUtils.findVisibleBindTags(myElement)) {
+                String name = bindTag.getAttributeValue("name");
+                if (name != null && !name.isEmpty() && addedNames.add(name)) {
+                    variants.add(LookupElementBuilder.create(name)
+                        .withTypeText("bind")
+                        .withIcon(PlatformIcons.VARIABLE_ICON));
+                }
+            }
+        }
+
         private void addForeachVariants(List<Object> variants) {
             PsiElement current = myElement;
             while (current != null) {
@@ -328,6 +339,7 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
                     }
                 }
             }
+            addBindVariants(variants, addedNames);
             addForeachVariants(variants);
             // Add keywords
             addKeywords(variants);
