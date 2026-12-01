@@ -6,6 +6,7 @@ import com.baomidou.plugin.idea.mybatisx.annotation.Annotation;
 import com.baomidou.plugin.idea.mybatisx.dom.model.IdDomElement;
 import com.baomidou.plugin.idea.mybatisx.service.KotlinClassResolver;
 import com.google.common.collect.Lists;
+import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.JavaPsiFacade;
 import com.intellij.psi.PsiAnnotation;
@@ -113,7 +114,12 @@ public final class JavaUtils {
             classNameNeedFind = classNameNeedFind.replace("$", ".");
         }
         final JavaPsiFacade instance = JavaPsiFacade.getInstance(project);
-        PsiClass found = instance.findClass(classNameNeedFind, GlobalSearchScope.allScope(project));
+        PsiClass found;
+        try {
+            found = instance.findClass(classNameNeedFind, GlobalSearchScope.allScope(project));
+        } catch (IndexNotReadyException e) {
+            return Optional.empty();
+        }
         if (found != null) {
             return Optional.of(found);
         }
@@ -136,7 +142,12 @@ public final class JavaUtils {
         if (classNameNeedFind.contains("$")) {
             classNameNeedFind = classNameNeedFind.replace("$", ".");
         }
-        PsiClass[] classes = JavaPsiFacade.getInstance(project).findClasses(classNameNeedFind, GlobalSearchScope.allScope(project));
+        PsiClass[] classes;
+        try {
+            classes = JavaPsiFacade.getInstance(project).findClasses(classNameNeedFind, GlobalSearchScope.allScope(project));
+        } catch (IndexNotReadyException e) {
+            return Optional.empty();
+        }
         if (classes.length > 0) {
             return Optional.of(classes);
         }

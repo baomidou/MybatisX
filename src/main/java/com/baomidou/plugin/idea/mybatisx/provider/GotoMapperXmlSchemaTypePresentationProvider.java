@@ -2,6 +2,7 @@ package com.baomidou.plugin.idea.mybatisx.provider;
 
 import com.baomidou.plugin.idea.mybatisx.util.MapperUtils;
 import com.intellij.codeInsight.navigation.GotoTargetPresentationProvider;
+import com.intellij.openapi.module.ModuleUtilCore;
 import com.intellij.platform.backend.presentation.TargetPresentation;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
@@ -10,6 +11,8 @@ import com.intellij.psi.xml.XmlAttribute;
 import com.intellij.xml.util.XmlUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+
+import com.intellij.openapi.module.Module;
 
 public class GotoMapperXmlSchemaTypePresentationProvider implements GotoTargetPresentationProvider {
     private static String getPresentableTest(XmlTagImpl element) {
@@ -21,7 +24,16 @@ public class GotoMapperXmlSchemaTypePresentationProvider implements GotoTargetPr
     private static String getContainerText(XmlTagImpl element) {
         final PsiFile file = element.getContainingFile();
         String databaseId = getDatabaseId(element);
-        return databaseId + file.getVirtualFile().getName();
+        String moduleName = getModuleName(element);
+        String location = databaseId.isEmpty()
+            ? moduleName
+            : moduleName.isEmpty() ? databaseId : moduleName + "#" + databaseId;
+        return location + (location.isEmpty() ? "" : ",") + file.getVirtualFile().getName();
+    }
+
+    private static String getModuleName(XmlTagImpl element) {
+        Module module = ModuleUtilCore.findModuleForPsiElement(element);
+        return module == null ? "" : module.getName();
     }
 
     @NotNull
@@ -29,12 +41,9 @@ public class GotoMapperXmlSchemaTypePresentationProvider implements GotoTargetPr
         final XmlAttribute databaseIdAttr = element.getAttribute("databaseId");
         String databaseId = null;
         if (databaseIdAttr != null) {
-            databaseId = databaseIdAttr.getValue() + ",";
+            databaseId = databaseIdAttr.getValue();
         }
-        if (databaseId == null) {
-            databaseId = "";
-        }
-        return databaseId;
+        return databaseId == null ? "" : databaseId;
     }
 
     @Override
