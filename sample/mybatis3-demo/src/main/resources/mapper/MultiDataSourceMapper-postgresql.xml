@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.baomidou.mybatis3.mapper.MultiDataSourceMapper">
+
+    <resultMap id="BaseResultMap" type="com.baomidou.mybatis3.domain.Blog">
+        <id column="id" property="id"/>
+        <result column="age" property="age"/>
+        <result column="content" property="content"/>
+        <result column="title" property="title"/>
+        <result column="money" property="money"/>
+        <result column="create_time" property="createTime"/>
+    </resultMap>
+
+    <sql id="Base_Column_List">
+        id, age, content, title, money, create_time
+    </sql>
+
+    <select id="selectByAge" databaseId="postgresql" resultMap="BaseResultMap">
+        SELECT
+        <include refid="Base_Column_List"/>
+        FROM t_blog
+        WHERE age = #{age,jdbcType=INTEGER}
+    </select>
+
+    <select id="selectByTitle" databaseId="postgresql" resultMap="BaseResultMap">
+        SELECT
+        <include refid="Base_Column_List"/>
+        FROM t_blog
+        WHERE title = #{title,jdbcType=VARCHAR}
+        LIMIT 100
+    </select>
+
+    <select id="selectCountByAge" databaseId="postgresql" resultType="java.lang.Long">
+        SELECT COUNT(*)
+        FROM t_blog
+        WHERE age = #{age,jdbcType=INTEGER}
+    </select>
+
+</mapper>

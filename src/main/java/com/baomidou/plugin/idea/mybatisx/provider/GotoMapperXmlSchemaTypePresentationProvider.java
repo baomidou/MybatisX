@@ -21,7 +21,7 @@ public class GotoMapperXmlSchemaTypePresentationProvider implements GotoTargetPr
         return (attr == null || attr.getValue() == null ? element.getName() : attr.getValue());
     }
 
-    private static String getContainerText(XmlTagImpl element) {
+    public static String getContainerText(XmlTagImpl element) {
         final PsiFile file = element.getContainingFile();
         String databaseId = getDatabaseId(element);
         String moduleName = getModuleName(element);
