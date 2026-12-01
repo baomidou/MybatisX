@@ -44,8 +44,6 @@ dependencies {
 // https://mvnrepository.com/artifact/commons-lang/commons-lang
     implementation("org.apache.commons:commons-lang3:3.20.0")
 
-    implementation("org.jetbrains:annotations:26.1.0")
-
     testImplementation("junit:junit:4.13.1")
     testImplementation("commons-io:commons-io:2.22.0")
     compileOnly("org.projectlombok:lombok:1.18.48")
