@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.util;
 
+import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.search.GlobalSearchScope;
@@ -13,6 +14,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.stream.Collectors;
 
@@ -20,6 +22,8 @@ import java.util.stream.Collectors;
  * The type Dom utils.
  */
 public final class DomUtils {
+
+    private static final Logger LOG = Logger.getInstance(DomUtils.class);
 
     private DomUtils() {
         throw new UnsupportedOperationException();
@@ -37,8 +41,14 @@ public final class DomUtils {
     @NonNls
     public static <T extends DomElement> Collection<T> findDomElements(@NotNull Project project, Class<T> clazz) {
         GlobalSearchScope scope = GlobalSearchScope.allScope(project);
-        List<DomFileElement<T>> elements = DomService.getInstance().getFileElements(clazz, project, scope);
-        return elements.stream().map(DomFileElement::getRootElement).collect(Collectors.toList());
+        try {
+            List<DomFileElement<T>> elements = DomService.getInstance().getFileElements(clazz, project, scope);
+            return elements.stream().map(DomFileElement::getRootElement).collect(Collectors.toList());
+        } catch (IndexOutOfBoundsException e) {
+            // IDEA 非正常关闭后 VFS 索引记录损坏时抛出，降级为空集，避免污染所有上层调用
+            LOG.warn("dom elements query failed, likely corrupted VFS index, degrade to empty", e);
+            return Collections.emptyList();
+        }
     }
 
     /**
