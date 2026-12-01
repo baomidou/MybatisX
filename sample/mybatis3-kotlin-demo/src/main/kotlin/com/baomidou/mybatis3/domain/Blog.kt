@@ -47,36 +47,4 @@ data class Blog(
      * List的Id
      */
     var ids: List<Int>? = null
-) {
-    override fun equals(other: Any?): Boolean {
-        if (this === other) return true
-        if (javaClass != other?.javaClass) return false
-
-        other as Blog
-
-        if (id != other.id) return false
-        if (title != other.title) return false
-        if (content != other.content) return false
-        if (money != other.money) return false
-        if (age != other.age) return false
-        if (createTime != other.createTime) return false
-        if (!blobText.contentEquals(other.blobText)) return false
-        if (!objects.contentEquals(other.objects)) return false
-        if (ids != other.ids) return false
-
-        return true
-    }
-
-    override fun hashCode(): Int {
-        var result = id?.hashCode() ?: 0
-        result = 31 * result + (title?.hashCode() ?: 0)
-        result = 31 * result + (content?.hashCode() ?: 0)
-        result = 31 * result + (money?.hashCode() ?: 0)
-        result = 31 * result + (age ?: 0)
-        result = 31 * result + (createTime?.hashCode() ?: 0)
-        result = 31 * result + (blobText?.contentHashCode() ?: 0)
-        result = 31 * result + (objects?.contentHashCode() ?: 0)
-        result = 31 * result + (ids?.hashCode() ?: 0)
-        return result
-    }
-}
+)

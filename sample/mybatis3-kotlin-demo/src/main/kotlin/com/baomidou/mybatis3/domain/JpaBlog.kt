@@ -7,7 +7,7 @@ import javax.persistence.Id
 import javax.persistence.Table
 
 @Table(name = "t_blog")
-class JpaBlog(
+open class JpaBlog(
     /**
      * id
      */

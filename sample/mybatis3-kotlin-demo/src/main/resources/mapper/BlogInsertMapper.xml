@@ -11,102 +11,84 @@
         <result column="create_time" property="createTime"/>
     </resultMap>
     <sql id="Base_Column_List">
-		id,age,content,title,money,create_time
-	</sql>
+        id, age, content, title, money, create_time
+    </sql>
     <insert id="insertSelective">
-        insert into t_blog
+        INSERT INTO t_blog
         <trim prefix="(" suffix=")" suffixOverrides=",">
-            <if test="id!= null">id,</if>
-            <if test="title!= null">title,</if>
-            <if test="content!= null">content,</if>
-            <if test="money!= null">money,</if>
-            <if test="age!= null">age,</if>
-            <if test="createTime!= null">create_time,</if>
+            <if test="id!= null">
+                id,
+            </if>
+            <if test="title!= null">
+                title,
+            </if>
+            <if test="content!= null">
+                content,
+            </if>
+            <if test="money!= null">
+                money,
+            </if>
+            <if test="age!= null">
+                age,
+            </if>
+            <if test="createTime!= null">
+                create_time,
+            </if>
         </trim>
-        values
+        VALUES
         <trim prefix="(" suffix=")" suffixOverrides=",">
-            <if test="id!= null">#{id,jdbcType=NUMERIC},</if>
-            <if test="title!= null">#{title,jdbcType=VARCHAR},</if>
-            <if test="content!= null">#{content,jdbcType=VARCHAR},</if>
-            <if test="money!= null">#{money,jdbcType=DECIMAL},</if>
-            <if test="age!= null">#{age,jdbcType=NUMERIC},</if>
-            <if test="createTime!= null">#{createTime,jdbcType=TIMESTAMP},</if>
+            <if test="id!= null">
+                #{id,jdbcType=NUMERIC},
+            </if>
+            <if test="title!= null">
+                #{title,jdbcType=VARCHAR},
+            </if>
+            <if test="content!= null">
+                #{content,jdbcType=VARCHAR},
+            </if>
+            <if test="money!= null">
+                #{money,jdbcType=DECIMAL},
+            </if>
+            <if test="age!= null">
+                #{age,jdbcType=NUMERIC},
+            </if>
+            <if test="createTime!= null">
+                #{createTime,jdbcType=TIMESTAMP},
+            </if>
         </trim>
     </insert>
     <insert id="insertBatch">
-        insert into t_blog(id,
-        title,
-        content,
-        money,
-        age,
-        create_time)
-        values
+        INSERT INTO t_blog(id, title, content, money, age, create_time)
+        VALUES
         <foreach collection="blogCollection" item="item" separator=",">
-            (#{item.id,jdbcType=NUMERIC},
-            #{item.title,jdbcType=VARCHAR},
-            #{item.content,jdbcType=VARCHAR},
-            #{item.money,jdbcType=DECIMAL},
-            #{item.age,jdbcType=NUMERIC},
-            #{item.createTime,jdbcType=TIMESTAMP})
+            (#{item.id,jdbcType=NUMERIC}, #{item.title,jdbcType=VARCHAR}, #{item.content,jdbcType=VARCHAR}, #{item.money,jdbcType=DECIMAL}, #{item.age,jdbcType=NUMERIC}, #{item.createTime,jdbcType=TIMESTAMP})
         </foreach>
     </insert>
     <insert id="insertAll">
-        insert into t_blog
-        (id,
-         title,
-         content,
-         money,
-         age,
-         create_time)
-        values (#{id,jdbcType=NUMERIC},
-                #{title,jdbcType=VARCHAR},
-                #{content,jdbcType=VARCHAR},
-                #{money,jdbcType=DECIMAL},
-                #{age,jdbcType=NUMERIC},
-                #{createTime,jdbcType=TIMESTAMP})
-
+        INSERT INTO t_blog(id, title, content, money, age, create_time)
+        VALUES (#{id,jdbcType=NUMERIC}, #{title,jdbcType=VARCHAR}, #{content,jdbcType=VARCHAR}, #{money,jdbcType=DECIMAL}, #{age,jdbcType=NUMERIC}, #{createTime,jdbcType=TIMESTAMP})
     </insert>
     <insert id="insertBatchWithUnion">
-        insert into t_blog(id,
-        title,
-        content,
-        money,
-        age,
-        create_time)
-        (
+        INSERT INTO t_blog(id, title, content, money, age, create_time) (
         <foreach collection="blogCollection" item="item" separator="union all">
-            select
-            #{item.id,jdbcType=NUMERIC},
-            #{item.title,jdbcType=VARCHAR},
-            #{item.content,jdbcType=VARCHAR},
-            #{item.money,jdbcType=DECIMAL},
-            #{item.age,jdbcType=NUMERIC},
-            SYSDATE
-            from dual
+            SELECT #{item.id,jdbcType=NUMERIC},
+                #{item.title,jdbcType=VARCHAR},
+                #{item.content,jdbcType=VARCHAR},
+                #{item.money,jdbcType=DECIMAL},
+                #{item.age,jdbcType=NUMERIC},
+                SYSDATE
+            FROM dual
         </foreach>
         )
     </insert>
     <insert id="insertBatchWithAll">
-        insert all
+        INSERT ALL
         <foreach collection="blogCollection" item="item">
-            INTO t_blog
-            (id,
-            title,
-            content,
-            money,
-            age,
-            create_time)
-            VALUES
-            (
-            #{item.id,jdbcType=NUMERIC},
-            #{item.title,jdbcType=VARCHAR},
-            #{item.content,jdbcType=VARCHAR},
-            #{item.money,jdbcType=DECIMAL},
-            #{item.age,jdbcType=NUMERIC},
-            SYSDATE
-            )
+            INTO t_blog(id, title, content, money, age, create_time)
+            VALUES (#{item.id,jdbcType=NUMERIC}, #{item.title,jdbcType=VARCHAR}, #{item.content,jdbcType=VARCHAR}, #{item.money,jdbcType=DECIMAL}, #{item.age,jdbcType=NUMERIC}, SYSDATE)
         </foreach>
-        select 1 from dual
+        SELECT 1
+        FROM dual
     </insert>
 
 

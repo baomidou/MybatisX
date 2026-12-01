@@ -17,7 +17,8 @@ repositories {
 
 dependencies {
     implementation(platform("org.springframework.boot:spring-boot-dependencies:2.7.18"))
-    implementation("org.springframework.boot:spring-boot-starter:2.7.18")
+    implementation("org.springframework.boot:spring-boot-starter-web:2.7.18")
+    implementation("com.fasterxml.jackson.module:jackson-module-kotlin")
     implementation("com.baomidou:mybatis-plus-boot-starter:3.5.7")
     implementation("javax.persistence:javax.persistence-api:2.2")
     implementation("org.jetbrains.kotlin:kotlin-reflect")

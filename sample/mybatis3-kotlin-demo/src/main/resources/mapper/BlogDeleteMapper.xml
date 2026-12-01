@@ -10,106 +10,91 @@
         <result column="money" property="money"/>
     </resultMap>
     <sql id="Base_Column_List">
-        id,age,content,title,money
+        id, age, content, title, money
     </sql>
 
     <delete id="delByIdBetween">
-        delete
-        from t_blog
-        where id between #{beginId,jdbcType=NUMERIC} and #{endId,jdbcType=NUMERIC}
-
+        DELETE
+        FROM t_blog
+        WHERE id BETWEEN #{beginId,jdbcType=NUMERIC} AND #{endId,jdbcType=NUMERIC}
     </delete>
 
     <delete id="delByIdAndAgeAfter">
-        delete
-        from t_blog
-        where id = #{id,jdbcType=NUMERIC}
-          AND age > #{age,jdbcType=NUMERIC}
+        DELETE
+        FROM t_blog
+        WHERE id = #{id,jdbcType=NUMERIC}
+            AND age > #{age,jdbcType=NUMERIC}
     </delete>
     <delete id="delByIdIn">
-        delete from t_blog
-        where id in
+        DELETE FROM t_blog
+        WHERE id IN
         <foreach collection="idList" item="item" open="(" close=")" separator=",">
             #{item,jdbcType=NUMERIC}
         </foreach>
     </delete>
     <delete id="delByIdNotIn">
-        delete from t_blog
-        where id not in
+        DELETE FROM t_blog
+        WHERE id NOT IN
         <foreach collection="idList" item="item" open="(" close=")" separator=",">
             #{item,jdbcType=NUMERIC}
         </foreach>
     </delete>
     <delete id="delById">
-        delete
-        from t_blog
-        where id = #{id,jdbcType=NUMERIC}
+        DELETE FROM t_blog
+        WHERE id = #{id,jdbcType=NUMERIC}
     </delete>
     <delete id="delByTitleLike">
-        delete
-        from t_blog
-        where title like #{title,jdbcType=VARCHAR}
+        DELETE FROM t_blog
+        WHERE title LIKE #{title,jdbcType=VARCHAR}
     </delete>
     <delete id="delByTitleNotLike">
-        delete
-        from t_blog
-        where title not like #{title,jdbcType=VARCHAR}
+        DELETE FROM t_blog
+        WHERE title NOT LIKE #{title,jdbcType=VARCHAR}
     </delete>
     <delete id="delByTitleStartWith">
-        delete
-        from t_blog
-        where title like CONCAT('%', #{title,jdbcType=VARCHAR})
+        DELETE FROM t_blog
+        WHERE title LIKE CONCAT('%', #{title,jdbcType=VARCHAR})
     </delete>
     <delete id="delByTitleEndWith">
-        delete
-        from t_blog
-        where title like CONCAT(#{title,jdbcType=VARCHAR}, '%')
+        DELETE FROM t_blog
+        WHERE title LIKE CONCAT(#{title,jdbcType=VARCHAR}, '%')
     </delete>
     <delete id="delByTitleContaining">
-        delete
-        from t_blog
-        where title like CONCAT('%', #{title,jdbcType=VARCHAR}, '%')
+        DELETE FROM t_blog
+        WHERE title LIKE CONCAT('%', #{title,jdbcType=VARCHAR}, '%')
     </delete>
 
     <delete id="delByTitleIgnoreCase">
-        delete
-        from t_blog
-        where UPPER(title) = UPPER(#{title,jdbcType=VARCHAR})
+        DELETE FROM t_blog
+        WHERE UPPER(title) = UPPER(#{title,jdbcType=VARCHAR})
     </delete>
     <delete id="delByTitleIs">
-        delete
-        from t_blog
-        where title = #{title,jdbcType=VARCHAR}
+        DELETE FROM t_blog
+        WHERE title = #{title,jdbcType=VARCHAR}
     </delete>
     <delete id="delByIdGreaterThan">
-        delete
-        from t_blog
-        where id > #{id,jdbcType=NUMERIC}
+        DELETE FROM t_blog
+        WHERE id > #{id,jdbcType=NUMERIC}
     </delete>
     <delete id="delByIdGreaterThanEqual">
-        delete
-        from t_blog
-        where id >= #{id,jdbcType=NUMERIC}
+        DELETE FROM t_blog
+        WHERE id >= #{id,jdbcType=NUMERIC}
     </delete>
 
     <delete id="deleteAll">
-        DELETE
-        FROM T_BLOG
+        DELETE FROM T_BLOG
     </delete>
     <delete id="delByAgeTrue">
-        delete
-        from t_blog
-        where age = true
+        DELETE FROM t_blog
+        WHERE age = TRUE
     </delete>
     <delete id="delByAgeFalse">
-        delete
-        from t_blog
-        where age = false
+        DELETE FROM t_blog
+        WHERE age = FALSE
     </delete>
     <delete id="delByIdLessThan">
-        delete
-        from t_blog
-        where id <![CDATA[  < ]]> #{id,jdbcType=NUMERIC}
+        DELETE FROM t_blog
+        WHERE id <![CDATA[ < ]]> #{id,jdbcType=NUMERIC}
     </delete>
 
 
