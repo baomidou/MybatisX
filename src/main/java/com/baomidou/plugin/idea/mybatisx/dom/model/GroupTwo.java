@@ -20,14 +20,6 @@ import java.util.List;
 public interface GroupTwo extends GroupOne {
 
     /**
-     * Gets binds.
-     *
-     * @return the binds
-     */
-    @SubTagList("bind")
-    List<Bind> getBinds();
-
-    /**
      * Gets parameter map.
      *
      * @return the parameter map

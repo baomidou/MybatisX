@@ -76,4 +76,13 @@ public interface GroupOne extends DomElement {
     @SubTagList("if")
     List<If> getIfs();
 
+    /**
+     * Gets binds.
+     *
+     * @return the binds
+     */
+    @NotNull
+    @SubTagList("bind")
+    List<Bind> getBinds();
+
 }
