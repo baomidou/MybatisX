@@ -1,3 +1,17 @@
+# 1.8.0
+1. 支持 MyBatisX 配置与按钮中英文多语言及语言切换
+2. 支持 Kotlin Mapper 接口方法级 SmartJPA 增删改查代码补全
+3. 支持 Kotlin Generate Mybatis Sql、Advance、@Param 与 new statement 四个 Intention 功能
+4. SQL 格式化支持多 dialect 可配置，提供全局配置页与项目级 .sqlformat 合并覆盖
+5. 以 Reformat Code 钩子替代独立 Format SQL 动作，默认开启 SQL 格式化
+6. 保护 Mapper XML 语句标签区域使 Ctrl+Alt+L 严格遵循 MybatisX SQL 规则
+7. 支持 INSERT 语句按编辑器自适应宽度或固定宽度折行
+8. SmartJPA 支持 JDK 17+ text block 注解 SQL
+9. 修复 Kotlin Mapper XML 类与变量属性解析及跳转图标识别
+10. <bind> 标签支持上移到 GroupOne，可用于 <where>、<set>、<choose> 等所有动态 SQL 节点；为 <bind> 变量名添加代码补全
+11. 修复删除时主键不加 <if> 包裹导致全表删除
+12. mybatis3-kotlin-demo 示例补充启动入口支持直接运行
+
 # 1.5.4
 1. 生成代码时, 选择gradle子模块无效的BUG
 2. 修复dtd的支持, 对于www.mybatis.org的DTD进行支持,小鸟可以跳转
