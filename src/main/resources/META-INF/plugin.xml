@@ -93,12 +93,20 @@
                                         implementationClass="com.baomidou.plugin.idea.mybatisx.provider.InjectionLineMarkerProvider"/>
 
         <!--         设置中的配置 -->
-        <applicationConfigurable id="mybatisx.settings" displayName="MybatisX"
+        <applicationConfigurable id="mybatisx.settings" groupId="tools" displayName="MybatisX"
                                  instance="com.baomidou.plugin.idea.mybatisx.setting.MybatisConfigurable"/>
-        <applicationConfigurable id="mybatisx.sqlFormatter" parentId="mybatisx.settings"
+        <applicationConfigurable id="mybatisx.sqlFormatter" groupId="tools" parentId="mybatisx.settings"
                                  bundle="messages.MybatisXBundle"
                                  key="settings.sqlFormatter.displayName"
                                  instance="com.baomidou.plugin.idea.mybatisx.setting.SqlFormatterConfigurable"/>
+        <applicationConfigurable id="mybatisx.templateSettings" groupId="tools" parentId="mybatisx.settings"
+                                 bundle="messages.MybatisXBundle"
+                                 key="settings.templateSettings.displayName"
+                                 instance="com.baomidou.plugin.idea.mybatisx.generate.setting.TemplateSettingsConfigurable"/>
+        <applicationConfigurable id="mybatisx.typeMappingSettings" groupId="tools" parentId="mybatisx.settings"
+                                 bundle="messages.MybatisXBundle"
+                                 key="settings.typeMappingSettings.displayName"
+                                 instance="com.baomidou.plugin.idea.mybatisx.generate.typemapping.TypeMappingSettingsConfigurable"/>
 
         <!-- xml 标签提示 -->
         <!-- 在mapper.xml内部, 进行智能提示, 例如: #{提示位置} -->
@@ -218,24 +226,6 @@
     </extensions>
 
     <actions>
-
-        <group id="MybatisXMenu" popup="true" text="MybatisX">
-            <add-to-group group-id="ToolsMenu" anchor="last"/>
-        </group>
-
-        <action id="mybatisx.templateSettings"
-                class="com.baomidou.plugin.idea.mybatisx.generate.action.TemplateSettingsAction"
-                text="Templates Settings..."
-                description="Manage code generation templates">
-            <add-to-group group-id="MybatisXMenu" anchor="first"/>
-        </action>
-        <action id="mybatisx.typeMappingSettings"
-                class="com.baomidou.plugin.idea.mybatisx.generate.action.TypeMappingSettingsAction"
-                text="Type Mapping Settings..."
-                description="Manage database-to-Java type mappings">
-            <add-to-group group-id="MybatisXMenu" anchor="last"/>
-        </action>
-
         <action id="mybatisx.formatSql"
                 class="com.baomidou.plugin.idea.mybatisx.format.action.FormatSqlAction"
                 text="Format SQL (MyBatisX)"
