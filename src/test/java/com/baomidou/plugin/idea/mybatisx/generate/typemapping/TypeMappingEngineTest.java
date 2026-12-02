@@ -27,6 +27,19 @@ public class TypeMappingEngineTest {
     }
 
     @Test
+    public void disabledRuleIsSkippedAndEnabledRuleMatches() {
+        TypeMapping custom = load("mysql.json");
+        for (TypeMapping.Rule rule : custom.rules) {
+            if ("tinyint".equals(rule.type) && rule.when != null && Integer.valueOf(1).equals(rule.when.length)) {
+                rule.enabled = true;
+                break;
+            }
+        }
+        Assert.assertEquals("java.lang.Boolean", javaType(custom, "tinyint(1)", false));
+        Assert.assertEquals("java.lang.Integer", javaType(custom, "tinyint(4)", false));
+    }
+
+    @Test
     public void mysqlDecimalUsesScaleAndPrecision() {
         Assert.assertEquals("java.lang.Long", javaType(mysql, "decimal(10,0)", false));
         Assert.assertEquals("java.math.BigDecimal", javaType(mysql, "decimal(10,2)", false));

@@ -68,7 +68,7 @@ public final class TypeMappingEngine {
             return Optional.empty();
         }
         for (TypeMapping.Rule rule : mapping.rules) {
-            if (rule == null || !matches(mapping, rule, normalized)) {
+            if (rule == null || Boolean.FALSE.equals(rule.enabled) || !matches(rule, normalized)) {
                 continue;
             }
             String javaType = resolveJavaType(rule.javaType, nullable, jsr310);
@@ -80,14 +80,11 @@ public final class TypeMappingEngine {
         return Optional.empty();
     }
 
-    private boolean matches(TypeMapping mapping, TypeMapping.Rule rule, Normalized normalized) {
+    private boolean matches(TypeMapping.Rule rule, Normalized normalized) {
         if (rule.type == null || !rule.type.equalsIgnoreCase(normalized.type)) {
             return false;
         }
         if (rule.unsigned != null && rule.unsigned != normalized.unsigned) {
-            return false;
-        }
-        if (rule.enabledBy != null && !Boolean.TRUE.equals(option(mapping, rule.enabledBy))) {
             return false;
         }
         TypeMapping.When when = rule.when;
@@ -107,18 +104,6 @@ public final class TypeMappingEngine {
             return false;
         }
         return true;
-    }
-
-    private Boolean option(TypeMapping mapping, String name) {
-        if (mapping.options == null) {
-            return null;
-        }
-        for (Map.Entry<String, Boolean> entry : mapping.options.entrySet()) {
-            if (entry.getKey() != null && entry.getKey().equalsIgnoreCase(name)) {
-                return entry.getValue();
-            }
-        }
-        return null;
     }
 
     private Normalized normalize(TypeMapping mapping, String rawTypeName, Integer columnLength, Integer columnScale) {

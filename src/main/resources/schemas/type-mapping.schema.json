@@ -9,19 +9,6 @@
       "type": "string",
       "description": "Display name of this type mapping (e.g. MySQL, PostgreSQL, Oracle)"
     },
-    "options": {
-      "type": "object",
-      "description": "Feature toggles referenced by rule 'enabledBy' fields",
-      "additionalProperties": {
-        "type": "boolean"
-      },
-      "properties": {
-        "tinyint1AsBoolean": {
-          "type": "boolean",
-          "description": "Map tinyint(1) columns to Boolean"
-        }
-      }
-    },
     "rewrites": {
       "type": "array",
       "description": "Pre-normalization rewrites applied before alias resolution",
@@ -68,9 +55,10 @@
             },
             "additionalProperties": false
           },
-          "enabledBy": {
-            "type": "string",
-            "description": "Option key in 'options' that must be true for this rule to apply"
+          "enabled": {
+            "type": "boolean",
+            "default": true,
+            "description": "Whether this rule is enabled (defaults to true)"
           },
           "java": {
             "description": "Target Java type name (short name or FQCN), or {jsr310, legacy} object",

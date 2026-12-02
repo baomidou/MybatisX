@@ -17,9 +17,6 @@ import javax.swing.JTextField;
 import java.awt.BorderLayout;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
-import java.util.ArrayList;
-import java.util.Collection;
-import java.util.List;
 
 /**
  * 映射规则新增/编辑弹窗：用表单和下拉框替代手写 DSL。
@@ -45,38 +42,32 @@ final class RuleEditDialog extends DialogWrapper {
     private final ComboBox<String> legacyJavaTypeCombo = createEditableCombo(JAVA_TYPE_SUGGESTIONS, true);
     private final ComboBox<String> jdbcTypeCombo = createEditableCombo(JDBC_TYPE_SUGGESTIONS, true);
 
+    private final JCheckBox enabledCheck = new JCheckBox();
     private final JCheckBox unsignedCheck = new JCheckBox();
     private final JTextField lengthField = new JTextField(8);
     private final JTextField scaleField = new JTextField(8);
     private final JTextField scaleMinField = new JTextField(8);
     private final JTextField precisionMaxField = new JTextField(8);
-    private final ComboBox<String> enabledByCombo;
 
     RuleEditDialog(JComponent parent,
                    boolean isNew,
-                   @Nullable RuleValues initial,
-                   Collection<String> optionKeys) {
+                   @Nullable RuleValues initial) {
         super(parent, true);
         setTitle(MybatisXBundle.message(isNew ? "typeMapping.ruleDialog.addTitle" : "typeMapping.ruleDialog.editTitle"));
-
-        List<String> optItems = new ArrayList<>();
-        optItems.add("");
-        if (optionKeys != null) {
-            optItems.addAll(optionKeys);
-        }
-        enabledByCombo = createEditableCombo(optItems.toArray(new String[0]), false);
 
         if (initial != null) {
             dbTypeField.setText(nullToEmpty(initial.type));
             setComboText(javaTypeCombo, nullToEmpty(initial.java));
             setComboText(legacyJavaTypeCombo, nullToEmpty(initial.javaLegacy));
             setComboText(jdbcTypeCombo, nullToEmpty(initial.jdbcType));
+            enabledCheck.setSelected(initial.enabled);
             unsignedCheck.setSelected(Boolean.TRUE.equals(initial.unsigned));
             lengthField.setText(initial.length == null ? "" : String.valueOf(initial.length));
             scaleField.setText(initial.scale == null ? "" : String.valueOf(initial.scale));
             scaleMinField.setText(initial.scaleMin == null ? "" : String.valueOf(initial.scaleMin));
             precisionMaxField.setText(initial.precisionMax == null ? "" : String.valueOf(initial.precisionMax));
-            setComboText(enabledByCombo, nullToEmpty(initial.enabledBy));
+        } else {
+            enabledCheck.setSelected(true);
         }
         init();
     }
@@ -92,6 +83,14 @@ final class RuleEditDialog extends DialogWrapper {
         addRow(mainForm, gbc, 1, MybatisXBundle.message("typeMapping.ruleDialog.javaType"), javaTypeCombo);
         addRow(mainForm, gbc, 2, MybatisXBundle.message("typeMapping.ruleDialog.jdbcType"), jdbcTypeCombo);
         addRow(mainForm, gbc, 3, MybatisXBundle.message("typeMapping.ruleDialog.legacyJavaType"), legacyJavaTypeCombo);
+
+        enabledCheck.setText(MybatisXBundle.message("typeMapping.ruleDialog.enabled"));
+        gbc.gridx = 0;
+        gbc.gridy = 4;
+        gbc.gridwidth = 2;
+        gbc.weightx = 1;
+        mainForm.add(enabledCheck, gbc);
+        gbc.gridwidth = 1;
 
         JPanel condPanel = new JPanel(new GridBagLayout());
         condPanel.setBorder(BorderFactory.createTitledBorder(MybatisXBundle.message("typeMapping.ruleDialog.conditions")));
@@ -109,7 +108,6 @@ final class RuleEditDialog extends DialogWrapper {
         addRow(condPanel, cgbc, 2, MybatisXBundle.message("typeMapping.ruleDialog.scale"), scaleField);
         addRow(condPanel, cgbc, 3, MybatisXBundle.message("typeMapping.ruleDialog.scaleMin"), scaleMinField);
         addRow(condPanel, cgbc, 4, MybatisXBundle.message("typeMapping.ruleDialog.precisionMax"), precisionMaxField);
-        addRow(condPanel, cgbc, 5, MybatisXBundle.message("typeMapping.ruleDialog.enabledBy"), enabledByCombo);
 
         root.add(mainForm, BorderLayout.NORTH);
         root.add(condPanel, BorderLayout.CENTER);
@@ -150,7 +148,7 @@ final class RuleEditDialog extends DialogWrapper {
             getComboText(javaTypeCombo),
             emptyToNull(getComboText(legacyJavaTypeCombo)),
             getComboText(jdbcTypeCombo),
-            emptyToNull(getComboText(enabledByCombo))
+            enabledCheck.isSelected()
         );
     }
 
@@ -222,7 +220,7 @@ final class RuleEditDialog extends DialogWrapper {
         String java,
         @Nullable String javaLegacy,
         String jdbcType,
-        @Nullable String enabledBy
+        boolean enabled
     ) {
     }
 }

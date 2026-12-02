@@ -1,8 +1,5 @@
 {
   "name": "MySQL",
-  "options": {
-    "tinyint1AsBoolean": false
-  },
   "rewrites": [
     { "from": "serial", "type": "bigint", "unsigned": true }
   ],
@@ -20,7 +17,7 @@
   },
   "rules": [
     { "type": "boolean", "java": "Boolean", "jdbcType": "TINYINT" },
-    { "type": "tinyint", "when": { "length": 1 }, "enabledBy": "tinyint1AsBoolean", "java": "Boolean", "jdbcType": "TINYINT" },
+    { "type": "tinyint", "when": { "length": 1 }, "enabled": false, "java": "Boolean", "jdbcType": "TINYINT" },
     { "type": "tinyint", "java": "Integer", "jdbcType": "TINYINT" },
     { "type": "smallint", "java": "Integer", "jdbcType": "SMALLINT" },
     { "type": "mediumint", "java": "Integer", "jdbcType": "INTEGER" },

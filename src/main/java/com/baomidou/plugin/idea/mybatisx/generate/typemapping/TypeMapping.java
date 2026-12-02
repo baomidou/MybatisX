@@ -11,7 +11,6 @@ import java.util.Map;
  */
 public class TypeMapping {
     public String name;
-    public Map<String, Boolean> options;
     public List<Rewrite> rewrites;
     public Map<String, String> aliases;
     public List<Rule> rules;
@@ -40,7 +39,7 @@ public class TypeMapping {
         public String type;
         public Boolean unsigned;
         public When when;
-        public String enabledBy;
+        public Boolean enabled;
         @SerializedName("java")
         public JsonElement javaType;
         public String jdbcType;
