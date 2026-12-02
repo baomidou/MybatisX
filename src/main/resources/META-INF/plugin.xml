@@ -219,6 +219,23 @@
     </extensions>
 
     <actions>
+        <action id="mybatisx.templateSettings"
+                class="com.baomidou.plugin.idea.mybatisx.generate.action.TemplateSettingsAction"
+                text="Templates Settings..."
+                description="Manage code generation templates">
+            <add-to-group group-id="MybatisXMenu" anchor="first"/>
+        </action>
+        <action id="mybatisx.typeMappingSettings"
+                class="com.baomidou.plugin.idea.mybatisx.generate.action.TypeMappingSettingsAction"
+                text="Type Mapping Settings..."
+                description="Manage database-to-Java type mappings">
+            <add-to-group group-id="MybatisXMenu" anchor="last"/>
+        </action>
+
+        <group id="MybatisXMenu" popup="true" text="MybatisX">
+            <add-to-group group-id="ToolsMenu" anchor="last"/>
+        </group>
+
         <action id="mybatisx.formatSql"
                 class="com.baomidou.plugin.idea.mybatisx.format.action.FormatSqlAction"
                 text="Format SQL (MyBatisX)"
