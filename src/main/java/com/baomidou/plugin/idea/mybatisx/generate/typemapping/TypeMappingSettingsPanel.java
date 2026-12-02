@@ -20,19 +20,24 @@ import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.ui.ColoredTableCellRenderer;
+import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.ToolbarDecorator;
 import com.intellij.ui.table.JBTable;
 import com.intellij.util.ui.JBUI;
 import lombok.extern.slf4j.Slf4j;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.BorderFactory;
+import javax.swing.DefaultCellEditor;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JTable;
 import javax.swing.ListSelectionModel;
 import javax.swing.border.TitledBorder;
 import javax.swing.table.AbstractTableModel;
@@ -40,6 +45,8 @@ import javax.swing.table.TableCellEditor;
 import javax.swing.table.TableColumnModel;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
 import java.io.File;
 import java.nio.file.Files;
 import java.util.ArrayList;
@@ -110,16 +117,24 @@ public class TypeMappingSettingsPanel {
 
         rulesTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         rulesTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+        rulesTable.setRowHeight(JBUI.scale(24));
+        rulesTable.addMouseListener(new MouseAdapter() {
+            @Override
+            public void mouseClicked(MouseEvent e) {
+                if (e.getClickCount() == 2) {
+                    int row = rulesTable.rowAtPoint(e.getPoint());
+                    int col = rulesTable.columnAtPoint(e.getPoint());
+                    if (row >= 0 && col == 0) {
+                        editSelectedRule();
+                    }
+                }
+            }
+        });
         rulesPanel.setBorder(rulesBorder);
         rulesPanel.add(
             ToolbarDecorator.createDecorator(rulesTable)
-                .setAddAction(e -> {
-                    MappingState state = currentWorkingState();
-                    if (state == null) return;
-                    stopTableEditing();
-                    state.ruleRows.add(new RuleRow("", null, "", "", "", null));
-                    refreshRulesTable(state);
-                })
+                .setAddAction(e -> addNewRule())
+                .setEditAction(e -> editSelectedRule())
                 .setRemoveAction(e -> {
                     MappingState state = currentWorkingState();
                     if (state == null) return;
@@ -170,6 +185,11 @@ public class TypeMappingSettingsPanel {
         rulesBorder.setTitle(MybatisXBundle.message("typeMapping.label.rules"));
         optionsBorder.setTitle(MybatisXBundle.message("typeMapping.label.options"));
         refreshTableHeaders();
+        MappingState state = currentFileName != null ? workingStates.get(currentFileName) : null;
+        if (state != null) {
+            rebuildOptionsPanel(state);
+        }
+        rulesTable.repaint();
         rulesPanel.repaint();
         optionsWrapper.repaint();
     }
@@ -307,17 +327,81 @@ public class TypeMappingSettingsPanel {
 
     private void refreshRulesTable(MappingState state) {
         rulesTable.setModel(new RuleTableModel(state.ruleRows));
+        configureTableColumns();
+    }
+
+    private void configureTableColumns() {
+        TableColumnModel cm = rulesTable.getColumnModel();
+        if (cm.getColumnCount() < 3) {
+            return;
+        }
+        cm.getColumn(0).setCellRenderer(new DbTypeCellRenderer());
+        cm.getColumn(1).setCellEditor(new DefaultCellEditor(
+            RuleEditDialog.createEditableCombo(RuleEditDialog.JAVA_TYPE_SUGGESTIONS, false)));
+        cm.getColumn(2).setCellEditor(new DefaultCellEditor(
+            RuleEditDialog.createEditableCombo(RuleEditDialog.JDBC_TYPE_SUGGESTIONS, true)));
+    }
+
+    private void addNewRule() {
+        MappingState state = currentWorkingState();
+        if (state == null) {
+            return;
+        }
+        stopTableEditing();
+        RuleEditDialog dialog = new RuleEditDialog(rootPanel, true, null, state.optionsMap.keySet());
+        if (dialog.showAndGet()) {
+            RuleRow created = RuleRow.fromValues(dialog.getValues());
+            int insertIdx = rulesTable.getSelectedRow();
+            if (insertIdx >= 0 && insertIdx < state.ruleRows.size()) {
+                state.ruleRows.add(insertIdx + 1, created);
+                refreshRulesTable(state);
+                rulesTable.setRowSelectionInterval(insertIdx + 1, insertIdx + 1);
+            } else {
+                state.ruleRows.add(created);
+                refreshRulesTable(state);
+                int last = state.ruleRows.size() - 1;
+                rulesTable.setRowSelectionInterval(last, last);
+            }
+        }
+    }
+
+    private void editSelectedRule() {
+        MappingState state = currentWorkingState();
+        if (state == null) {
+            return;
+        }
+        stopTableEditing();
+        int idx = rulesTable.getSelectedRow();
+        if (idx < 0 || idx >= state.ruleRows.size()) {
+            return;
+        }
+        RuleRow current = state.ruleRows.get(idx);
+        RuleEditDialog dialog = new RuleEditDialog(rootPanel, false, current.toValues(), state.optionsMap.keySet());
+        if (dialog.showAndGet()) {
+            state.ruleRows.set(idx, RuleRow.fromValues(dialog.getValues()));
+            refreshRulesTable(state);
+            rulesTable.setRowSelectionInterval(idx, idx);
+        }
     }
 
     private void rebuildOptionsPanel(MappingState state) {
         optionsPanel.removeAll();
         for (Map.Entry<String, Boolean> entry : state.optionsMap.entrySet()) {
-            JCheckBox cb = new JCheckBox(entry.getKey(), Boolean.TRUE.equals(entry.getValue()));
-            cb.addActionListener(ev -> state.optionsMap.put(entry.getKey(), cb.isSelected()));
+            String key = entry.getKey();
+            JCheckBox cb = new JCheckBox(formatOptionLabel(key), Boolean.TRUE.equals(entry.getValue()));
+            cb.setToolTipText(key);
+            cb.addActionListener(ev -> state.optionsMap.put(key, cb.isSelected()));
             optionsPanel.add(cb);
         }
         optionsPanel.revalidate();
         optionsPanel.repaint();
+    }
+
+    private static String formatOptionLabel(String key) {
+        if ("tinyint1AsBoolean".equals(key)) {
+            return MybatisXBundle.message("typeMapping.option.tinyint1AsBoolean");
+        }
+        return key;
     }
 
     private void stopTableEditing() {
@@ -430,16 +514,14 @@ public class TypeMappingSettingsPanel {
             if (Boolean.TRUE.equals(row.unsigned)) {
                 rule.addProperty("unsigned", true);
             }
-            if (row.when != null && !row.when.isEmpty()) {
-                JsonObject when = parseWhen(row.when);
-                if (when != null && when.size() > 0) {
-                    rule.add("when", when);
-                }
+            JsonObject when = row.toWhenJson();
+            if (when != null && when.size() > 0) {
+                rule.add("when", when);
             }
             if (row.enabledBy != null && !row.enabledBy.isEmpty()) {
                 rule.addProperty("enabledBy", row.enabledBy);
             }
-            rule.add("java", parseJava(row.java));
+            rule.add("java", row.toJavaJson());
             if (row.jdbcType != null && !row.jdbcType.isEmpty()) {
                 rule.addProperty("jdbcType", row.jdbcType);
             }
@@ -527,68 +609,6 @@ public class TypeMappingSettingsPanel {
         return dir;
     }
 
-    private static String formatWhen(@Nullable TypeMapping.When w) {
-        if (w == null) return "";
-        List<String> parts = new ArrayList<>();
-        if (w.length != null) parts.add("length=" + w.length);
-        if (w.scale != null) parts.add("scale=" + w.scale);
-        if (w.scaleMin != null) parts.add("scaleMin=" + w.scaleMin);
-        if (w.precisionMax != null) parts.add("precisionMax=" + w.precisionMax);
-        return String.join(", ", parts);
-    }
-
-    private static String formatJava(@Nullable JsonElement javaElement) {
-        if (javaElement == null || javaElement.isJsonNull()) return "";
-        if (javaElement.isJsonPrimitive()) return javaElement.getAsString();
-        if (javaElement.isJsonObject()) {
-            StringBuilder sb = new StringBuilder("{");
-            boolean first = true;
-            for (Map.Entry<String, JsonElement> e : javaElement.getAsJsonObject().entrySet()) {
-                if (!first) sb.append(", ");
-                sb.append(e.getKey()).append(": ").append(e.getValue().getAsString());
-                first = false;
-            }
-            return sb.append("}").toString();
-        }
-        return javaElement.toString();
-    }
-
-    private static @Nullable JsonObject parseWhen(@Nullable String whenStr) {
-        if (whenStr == null || whenStr.isBlank()) return null;
-        JsonObject when = new JsonObject();
-        for (String part : whenStr.split(",")) {
-            String[] kv = part.trim().split("=", 2);
-            if (kv.length != 2) continue;
-            try {
-                switch (kv[0].trim()) {
-                    case "length" -> when.addProperty("length", Integer.parseInt(kv[1].trim()));
-                    case "scale" -> when.addProperty("scale", Integer.parseInt(kv[1].trim()));
-                    case "scaleMin" -> when.addProperty("scaleMin", Integer.parseInt(kv[1].trim()));
-                    case "precisionMax" -> when.addProperty("precisionMax", Integer.parseInt(kv[1].trim()));
-                }
-            } catch (NumberFormatException ignored) {
-            }
-        }
-        return when;
-    }
-
-    private static JsonElement parseJava(@Nullable String javaStr) {
-        if (javaStr == null || javaStr.isBlank()) return new JsonPrimitive("");
-        if (javaStr.startsWith("{") && javaStr.endsWith("}")) {
-            String inner = javaStr.substring(1, javaStr.length() - 1).trim();
-            if (inner.isEmpty()) return new JsonPrimitive("");
-            JsonObject obj = new JsonObject();
-            for (String part : inner.split(",")) {
-                String[] kv = part.trim().split(":", 2);
-                if (kv.length == 2) {
-                    obj.addProperty(kv[0].trim(), kv[1].trim());
-                }
-            }
-            return obj;
-        }
-        return new JsonPrimitive(javaStr);
-    }
-
     private static class MappingState {
         final String displayName;
         final List<RuleRow> ruleRows;
@@ -612,10 +632,7 @@ public class TypeMappingSettingsPanel {
             List<RuleRow> rows = new ArrayList<>();
             if (mapping.rules != null) {
                 for (TypeMapping.Rule r : mapping.rules) {
-                    rows.add(new RuleRow(
-                        r.type, r.unsigned, formatWhen(r.when),
-                        formatJava(r.javaType), r.jdbcType, r.enabledBy
-                    ));
+                    rows.add(RuleRow.fromRule(r));
                 }
             }
             Map<String, Boolean> opts = mapping.options != null
@@ -636,7 +653,7 @@ public class TypeMappingSettingsPanel {
         MappingState copy() {
             List<RuleRow> rowCopies = new ArrayList<>(ruleRows.size());
             for (RuleRow r : ruleRows) {
-                rowCopies.add(new RuleRow(r.type, r.unsigned, r.when, r.java, r.jdbcType, r.enabledBy));
+                rowCopies.add(r.copy());
             }
             List<RewriteRow> rwCopies = new ArrayList<>(rewrites.size());
             for (RewriteRow rw : rewrites) {
@@ -667,35 +684,173 @@ public class TypeMappingSettingsPanel {
     private static class RuleRow {
         String type;
         Boolean unsigned;
-        String when;
+        Integer length;
+        Integer scale;
+        Integer scaleMin;
+        Integer precisionMax;
         String java;
+        String javaLegacy;
         String jdbcType;
         String enabledBy;
 
-        RuleRow(String type, Boolean unsigned, String when, String java, String jdbcType, String enabledBy) {
+        RuleRow(String type,
+                Boolean unsigned,
+                Integer length,
+                Integer scale,
+                Integer scaleMin,
+                Integer precisionMax,
+                String java,
+                String javaLegacy,
+                String jdbcType,
+                String enabledBy) {
             this.type = type;
             this.unsigned = unsigned;
-            this.when = when;
+            this.length = length;
+            this.scale = scale;
+            this.scaleMin = scaleMin;
+            this.precisionMax = precisionMax;
             this.java = java;
+            this.javaLegacy = javaLegacy;
             this.jdbcType = jdbcType;
             this.enabledBy = enabledBy;
         }
 
-        String getUnsignedLabel() {
-            return Boolean.TRUE.equals(unsigned) ? "Yes" : "";
+        static RuleRow fromRule(TypeMapping.Rule r) {
+            String javaPrimary = "";
+            String legacy = null;
+            if (r.javaType != null && !r.javaType.isJsonNull()) {
+                if (r.javaType.isJsonPrimitive()) {
+                    javaPrimary = r.javaType.getAsString();
+                } else if (r.javaType.isJsonObject()) {
+                    JsonObject obj = r.javaType.getAsJsonObject();
+                    if (obj.has("jsr310") && obj.get("jsr310").isJsonPrimitive()) {
+                        javaPrimary = obj.get("jsr310").getAsString();
+                    }
+                    if (obj.has("legacy") && obj.get("legacy").isJsonPrimitive()) {
+                        legacy = obj.get("legacy").getAsString();
+                    }
+                }
+            }
+            TypeMapping.When w = r.when;
+            return new RuleRow(
+                r.type,
+                r.unsigned,
+                w != null ? w.length : null,
+                w != null ? w.scale : null,
+                w != null ? w.scaleMin : null,
+                w != null ? w.precisionMax : null,
+                javaPrimary,
+                legacy,
+                r.jdbcType,
+                r.enabledBy
+            );
+        }
+
+        static RuleRow fromValues(RuleEditDialog.RuleValues v) {
+            return new RuleRow(
+                v.type(), v.unsigned(), v.length(), v.scale(), v.scaleMin(), v.precisionMax(),
+                v.java(), v.javaLegacy(), v.jdbcType(), v.enabledBy()
+            );
+        }
+
+        RuleEditDialog.RuleValues toValues() {
+            return new RuleEditDialog.RuleValues(
+                type, unsigned, length, scale, scaleMin, precisionMax,
+                java, javaLegacy, jdbcType, enabledBy
+            );
+        }
+
+        RuleRow copy() {
+            return new RuleRow(type, unsigned, length, scale, scaleMin, precisionMax, java, javaLegacy, jdbcType, enabledBy);
+        }
+
+        @Nullable JsonObject toWhenJson() {
+            JsonObject when = new JsonObject();
+            if (length != null) when.addProperty("length", length);
+            if (scale != null) when.addProperty("scale", scale);
+            if (scaleMin != null) when.addProperty("scaleMin", scaleMin);
+            if (precisionMax != null) when.addProperty("precisionMax", precisionMax);
+            return when.size() > 0 ? when : null;
+        }
+
+        JsonElement toJavaJson() {
+            String primary = java == null ? "" : java.trim();
+            if (javaLegacy != null && !javaLegacy.isBlank() && !javaLegacy.trim().equals(primary)) {
+                JsonObject obj = new JsonObject();
+                obj.addProperty("jsr310", primary);
+                obj.addProperty("legacy", javaLegacy.trim());
+                return obj;
+            }
+            return new JsonPrimitive(primary);
+        }
+
+        String buildConditionSummary() {
+            List<String> parts = new ArrayList<>();
+            if (Boolean.TRUE.equals(unsigned)) {
+                parts.add(MybatisXBundle.message("typeMapping.condition.unsigned"));
+            }
+            if (length != null) {
+                parts.add(MybatisXBundle.message("typeMapping.condition.length", length));
+            }
+            if (scale != null) {
+                parts.add(MybatisXBundle.message("typeMapping.condition.scale", scale));
+            }
+            if (scaleMin != null) {
+                parts.add(MybatisXBundle.message("typeMapping.condition.scaleMin", scaleMin));
+            }
+            if (precisionMax != null) {
+                parts.add(MybatisXBundle.message("typeMapping.condition.precisionMax", precisionMax));
+            }
+            if (enabledBy != null && !enabledBy.isBlank()) {
+                parts.add(MybatisXBundle.message("typeMapping.condition.enabledBy", enabledBy));
+            }
+            return String.join(", ", parts);
+        }
+
+        String getJavaDisplay() {
+            String primary = nullToEmpty(java);
+            if (javaLegacy != null && !javaLegacy.isBlank() && !javaLegacy.equals(primary)) {
+                return primary + " / " + javaLegacy;
+            }
+            return primary;
         }
 
         boolean equalsRow(RuleRow other) {
             return Objects.equals(nullToEmpty(type), nullToEmpty(other.type))
                 && Boolean.TRUE.equals(unsigned) == Boolean.TRUE.equals(other.unsigned)
-                && Objects.equals(nullToEmpty(when), nullToEmpty(other.when))
+                && Objects.equals(length, other.length)
+                && Objects.equals(scale, other.scale)
+                && Objects.equals(scaleMin, other.scaleMin)
+                && Objects.equals(precisionMax, other.precisionMax)
                 && Objects.equals(nullToEmpty(java), nullToEmpty(other.java))
+                && Objects.equals(nullToEmpty(javaLegacy), nullToEmpty(other.javaLegacy))
                 && Objects.equals(nullToEmpty(jdbcType), nullToEmpty(other.jdbcType))
                 && Objects.equals(nullToEmpty(enabledBy), nullToEmpty(other.enabledBy));
         }
 
         private static String nullToEmpty(String s) {
             return s == null ? "" : s;
+        }
+    }
+
+    private static class DbTypeCellRenderer extends ColoredTableCellRenderer {
+        @Override
+        protected void customizeCellRenderer(@NotNull JTable table,
+                                             @Nullable Object value,
+                                             boolean selected,
+                                             boolean hasFocus,
+                                             int row,
+                                             int column) {
+            if (table.getModel() instanceof RuleTableModel model && row >= 0 && row < model.getRowCount()) {
+                RuleRow r = model.getRow(row);
+                append(r.type == null ? "" : r.type, SimpleTextAttributes.REGULAR_ATTRIBUTES);
+                String summary = r.buildConditionSummary();
+                if (!summary.isEmpty()) {
+                    append("  (" + summary + ")", SimpleTextAttributes.GRAYED_ATTRIBUTES);
+                }
+            } else if (value != null) {
+                append(value.toString(), SimpleTextAttributes.REGULAR_ATTRIBUTES);
+            }
         }
     }
 
@@ -714,16 +869,17 @@ public class TypeMappingSettingsPanel {
     private static class RuleTableModel extends AbstractTableModel {
         private static final String[] HEADER_KEYS = {
             "typeMapping.column.type",
-            "typeMapping.column.unsigned",
-            "typeMapping.column.when",
             "typeMapping.column.javaType",
-            "typeMapping.column.jdbcType",
-            "typeMapping.column.enabledBy"
+            "typeMapping.column.jdbcType"
         };
         private final List<RuleRow> rows;
 
         RuleTableModel(List<RuleRow> rows) {
             this.rows = rows;
+        }
+
+        RuleRow getRow(int rowIndex) {
+            return rows.get(rowIndex);
         }
 
         @Override
@@ -743,7 +899,7 @@ public class TypeMappingSettingsPanel {
 
         @Override
         public boolean isCellEditable(int row, int col) {
-            return true;
+            return col == 1 || col == 2;
         }
 
         @Override
@@ -751,11 +907,8 @@ public class TypeMappingSettingsPanel {
             RuleRow r = rows.get(rowIndex);
             return switch (columnIndex) {
                 case 0 -> r.type == null ? "" : r.type;
-                case 1 -> r.getUnsignedLabel();
-                case 2 -> r.when == null ? "" : r.when;
-                case 3 -> r.java == null ? "" : r.java;
-                case 4 -> r.jdbcType == null ? "" : r.jdbcType;
-                case 5 -> r.enabledBy == null ? "" : r.enabledBy;
+                case 1 -> r.getJavaDisplay();
+                case 2 -> r.jdbcType == null ? "" : r.jdbcType;
                 default -> "";
             };
         }
@@ -763,14 +916,20 @@ public class TypeMappingSettingsPanel {
         @Override
         public void setValueAt(Object value, int rowIndex, int columnIndex) {
             RuleRow r = rows.get(rowIndex);
-            String v = value == null ? "" : value.toString();
+            String v = value == null ? "" : value.toString().trim();
             switch (columnIndex) {
-                case 0 -> r.type = v;
-                case 1 -> r.unsigned = "Yes".equalsIgnoreCase(v.trim()) || "true".equalsIgnoreCase(v.trim());
-                case 2 -> r.when = v;
-                case 3 -> r.java = v;
-                case 4 -> r.jdbcType = v;
-                case 5 -> r.enabledBy = v;
+                case 1 -> {
+                    int slash = v.indexOf('/');
+                    if (slash > 0) {
+                        r.java = v.substring(0, slash).trim();
+                        String leg = v.substring(slash + 1).trim();
+                        r.javaLegacy = leg.isEmpty() ? null : leg;
+                    } else {
+                        r.java = v;
+                        r.javaLegacy = null;
+                    }
+                }
+                case 2 -> r.jdbcType = v;
             }
             fireTableCellUpdated(rowIndex, columnIndex);
         }

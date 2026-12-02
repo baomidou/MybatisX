@@ -1,0 +1,110 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "MyBatisX Type Mapping",
+  "description": "MyBatisX database column type to Java/JDBC type mapping configuration",
+  "type": "object",
+  "required": ["rules"],
+  "properties": {
+    "name": {
+      "type": "string",
+      "description": "Display name of this type mapping (e.g. MySQL, PostgreSQL, Oracle)"
+    },
+    "options": {
+      "type": "object",
+      "description": "Feature toggles referenced by rule 'enabledBy' fields",
+      "additionalProperties": {
+        "type": "boolean"
+      },
+      "properties": {
+        "tinyint1AsBoolean": {
+          "type": "boolean",
+          "description": "Map tinyint(1) columns to Boolean"
+        }
+      }
+    },
+    "rewrites": {
+      "type": "array",
+      "description": "Pre-normalization rewrites applied before alias resolution",
+      "items": {
+        "type": "object",
+        "required": ["from", "type"],
+        "properties": {
+          "from": { "type": "string", "description": "Original normalized DB type name" },
+          "type": { "type": "string", "description": "Target DB type name" },
+          "unsigned": { "type": "boolean", "description": "Set unsigned flag after rewrite" }
+        }
+      }
+    },
+    "aliases": {
+      "type": "object",
+      "description": "DB type aliases mapped to canonical type names (e.g. \"int4\": \"int\")",
+      "additionalProperties": {
+        "type": "string"
+      }
+    },
+    "rules": {
+      "type": "array",
+      "description": "Ordered list of mapping rules (first matching rule wins)",
+      "items": {
+        "type": "object",
+        "required": ["type", "java"],
+        "properties": {
+          "type": {
+            "type": "string",
+            "description": "Canonical database column type name (lowercase)"
+          },
+          "unsigned": {
+            "type": "boolean",
+            "description": "Match only unsigned (true) or signed (false) columns"
+          },
+          "when": {
+            "type": "object",
+            "description": "Optional length/precision/scale match conditions",
+            "properties": {
+              "length": { "type": "integer", "description": "Exact column length" },
+              "scale": { "type": "integer", "description": "Exact column scale" },
+              "scaleMin": { "type": "integer", "description": "Minimum column scale" },
+              "precisionMax": { "type": "integer", "description": "Maximum column precision" }
+            },
+            "additionalProperties": false
+          },
+          "enabledBy": {
+            "type": "string",
+            "description": "Option key in 'options' that must be true for this rule to apply"
+          },
+          "java": {
+            "description": "Target Java type name (short name or FQCN), or {jsr310, legacy} object",
+            "oneOf": [
+              {
+                "type": "string",
+                "examples": [
+                  "String", "Integer", "Long", "BigDecimal", "BigInteger", "Boolean",
+                  "LocalDateTime", "LocalDate", "LocalTime", "Date", "Timestamp", "Time",
+                  "Double", "Float", "Short", "Byte", "byte[]", "int", "long", "boolean"
+                ]
+              },
+              {
+                "type": "object",
+                "properties": {
+                  "jsr310": { "type": "string", "description": "Java type when JSR-310 is enabled" },
+                  "legacy": { "type": "string", "description": "Java type when JSR-310 is disabled" }
+                },
+                "required": ["jsr310"]
+              }
+            ]
+          },
+          "jdbcType": {
+            "type": "string",
+            "description": "MyBatis JdbcType name",
+            "examples": [
+              "VARCHAR", "CHAR", "LONGVARCHAR", "INTEGER", "BIGINT", "SMALLINT", "TINYINT",
+              "DECIMAL", "NUMERIC", "DOUBLE", "FLOAT", "REAL", "BIT", "BOOLEAN",
+              "DATE", "TIME", "TIMESTAMP", "BINARY", "VARBINARY", "LONGVARBINARY",
+              "BLOB", "CLOB", "NCHAR", "NVARCHAR", "LONGNVARCHAR", "NCLOB", "OTHER"
+            ]
+          }
+        }
+      }
+    }
+  }
+}
