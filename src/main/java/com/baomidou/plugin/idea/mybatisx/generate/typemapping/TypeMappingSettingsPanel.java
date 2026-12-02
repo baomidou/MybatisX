@@ -7,12 +7,19 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import com.intellij.ide.DataManager;
 import com.intellij.ide.extensionResources.ExtensionsRootType;
 import com.intellij.ide.scratch.ScratchFileService;
+import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.extensions.PluginId;
+import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.options.ConfigurationException;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.ToolbarDecorator;
 import com.intellij.ui.table.JBTable;
 import com.intellij.util.ui.JBUI;
@@ -30,6 +37,7 @@ import javax.swing.ListSelectionModel;
 import javax.swing.border.TitledBorder;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.TableCellEditor;
+import javax.swing.table.TableColumnModel;
 import java.awt.BorderLayout;
 import java.awt.FlowLayout;
 import java.io.File;
@@ -55,6 +63,7 @@ public class TypeMappingSettingsPanel {
     private final ComboBox<String> mappingCombo = new ComboBox<>();
     private final JButton newButton = new JButton();
     private final JButton deleteButton = new JButton();
+    private final JButton openInEditorButton = new JButton();
 
     private final JPanel rulesPanel = new JPanel(new BorderLayout());
     private final TitledBorder rulesBorder = BorderFactory.createTitledBorder("");
@@ -89,8 +98,11 @@ public class TypeMappingSettingsPanel {
         JPanel buttonRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 0));
         newButton.addActionListener(e -> newMapping());
         deleteButton.addActionListener(e -> deleteMapping());
+        openInEditorButton.setEnabled(false);
+        openInEditorButton.addActionListener(e -> openMappingFile());
         buttonRow.add(newButton);
         buttonRow.add(deleteButton);
+        buttonRow.add(openInEditorButton);
 
         topPanel.add(comboRow, BorderLayout.CENTER);
         topPanel.add(buttonRow, BorderLayout.EAST);
@@ -154,10 +166,26 @@ public class TypeMappingSettingsPanel {
         mappingLabel.setText(MybatisXBundle.message("typeMapping.label.mapping"));
         newButton.setText(MybatisXBundle.message("typeMapping.button.new"));
         deleteButton.setText(MybatisXBundle.message("typeMapping.button.delete"));
+        openInEditorButton.setText(MybatisXBundle.message("typeMapping.button.openInEditor"));
         rulesBorder.setTitle(MybatisXBundle.message("typeMapping.label.rules"));
         optionsBorder.setTitle(MybatisXBundle.message("typeMapping.label.options"));
+        refreshTableHeaders();
         rulesPanel.repaint();
         optionsWrapper.repaint();
+    }
+
+    private void refreshTableHeaders() {
+        if (!(rulesTable.getModel() instanceof RuleTableModel model)) {
+            return;
+        }
+        TableColumnModel columnModel = rulesTable.getColumnModel();
+        int count = Math.min(columnModel.getColumnCount(), model.getColumnCount());
+        for (int i = 0; i < count; i++) {
+            columnModel.getColumn(i).setHeaderValue(model.getColumnName(i));
+        }
+        if (rulesTable.getTableHeader() != null) {
+            rulesTable.getTableHeader().repaint();
+        }
     }
 
     public void reset() {
@@ -234,6 +262,7 @@ public class TypeMappingSettingsPanel {
 
     private void loadSelectedMapping() {
         if (currentFileName == null) {
+            openInEditorButton.setEnabled(false);
             rulesTable.setModel(new RuleTableModel(List.of()));
             optionsPanel.removeAll();
             optionsPanel.revalidate();
@@ -242,12 +271,14 @@ public class TypeMappingSettingsPanel {
         }
         MappingState state = ensureLoaded(currentFileName);
         if (state == null) {
+            openInEditorButton.setEnabled(false);
             rulesTable.setModel(new RuleTableModel(List.of()));
             optionsPanel.removeAll();
             optionsPanel.revalidate();
             optionsPanel.repaint();
             return;
         }
+        openInEditorButton.setEnabled(true);
         refreshRulesTable(state);
         rebuildOptionsPanel(state);
     }
@@ -309,7 +340,7 @@ public class TypeMappingSettingsPanel {
             return;
         }
         name = name.trim();
-        if (name.contains("..") || name.contains("/") || name.contains("\\")) {
+        if (!isSafeName(name)) {
             Messages.showErrorDialog(
                 rootPanel,
                 MybatisXBundle.message("typeMapping.dialog.invalidName"),
@@ -442,6 +473,45 @@ public class TypeMappingSettingsPanel {
 
         File file = new File(getMappingDir(), fileName);
         Files.writeString(file.toPath(), GSON.toJson(obj));
+    }
+
+    private void openMappingFile() {
+        if (currentFileName == null || !isSafeName(currentFileName)) {
+            return;
+        }
+        Project project = resolveActiveProject();
+        if (project == null) {
+            return;
+        }
+        try {
+            File file = new File(getMappingDir(), currentFileName);
+            if (!file.isFile()) {
+                TypeMappingCatalog.listOptions();
+            }
+            VirtualFile vf = LocalFileSystem.getInstance().refreshAndFindFileByIoFile(file);
+            if (vf != null) {
+                FileEditorManager.getInstance(project).openFile(vf, true);
+            }
+        } catch (Exception ex) {
+            log.warn("在编辑器中打开类型映射文件失败: {}", currentFileName, ex);
+        }
+    }
+
+    private @Nullable Project resolveActiveProject() {
+        Project project = CommonDataKeys.PROJECT.getData(DataManager.getInstance().getDataContext(rootPanel));
+        if (project != null && !project.isDisposed()) {
+            return project;
+        }
+        for (Project open : ProjectManager.getInstance().getOpenProjects()) {
+            if (!open.isDisposed()) {
+                return open;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isSafeName(String name) {
+        return !name.contains("..") && !name.contains("/") && !name.contains("\\");
     }
 
     private static File getMappingDir() throws Exception {
@@ -642,8 +712,13 @@ public class TypeMappingSettingsPanel {
     }
 
     private static class RuleTableModel extends AbstractTableModel {
-        private static final String[] HEADERS = {
-            "Type", "Unsigned", "When", "Java Type", "JDBC Type", "Enabled By"
+        private static final String[] HEADER_KEYS = {
+            "typeMapping.column.type",
+            "typeMapping.column.unsigned",
+            "typeMapping.column.when",
+            "typeMapping.column.javaType",
+            "typeMapping.column.jdbcType",
+            "typeMapping.column.enabledBy"
         };
         private final List<RuleRow> rows;
 
@@ -658,12 +733,12 @@ public class TypeMappingSettingsPanel {
 
         @Override
         public int getColumnCount() {
-            return HEADERS.length;
+            return HEADER_KEYS.length;
         }
 
         @Override
         public String getColumnName(int col) {
-            return HEADERS[col];
+            return MybatisXBundle.message(HEADER_KEYS[col]);
         }
 
         @Override
