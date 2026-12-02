@@ -1,6 +1,9 @@
 package com.baomidou.plugin.idea.mybatisx.setting;
 
+import com.baomidou.plugin.idea.mybatisx.generate.setting.TemplateSettingsConfigurable;
+import com.baomidou.plugin.idea.mybatisx.generate.typemapping.TypeMappingSettingsConfigurable;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.options.SearchableConfigurable;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
@@ -14,11 +17,12 @@ import java.util.Objects;
  *
  * @author yanglin
  */
-public class MybatisConfigurable implements SearchableConfigurable {
+public class MybatisConfigurable implements SearchableConfigurable, Configurable.Composite {
 
     private final MybatisXSettings mybatisXSettings;
 
     private MybatisSettingForm mybatisSettingForm;
+    private Configurable[] childConfigurables;
 
     /**
      * Instantiates a new Mybatis configurable.
@@ -42,6 +46,18 @@ public class MybatisConfigurable implements SearchableConfigurable {
     @Override
     public String getDisplayName() {
         return MybatisXBundle.message("settings.mybatisx.displayName");
+    }
+
+    @Override
+    public Configurable @NotNull [] getConfigurables() {
+        if (childConfigurables == null) {
+            childConfigurables = new Configurable[]{
+                new SqlFormatterConfigurable(),
+                new TemplateSettingsConfigurable(),
+                new TypeMappingSettingsConfigurable()
+            };
+        }
+        return childConfigurables;
     }
 
     @Nullable

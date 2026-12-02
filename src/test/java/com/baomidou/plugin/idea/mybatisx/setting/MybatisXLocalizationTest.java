@@ -10,6 +10,9 @@ import com.intellij.openapi.actionSystem.ActionUiKind;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.actionSystem.Presentation;
+import com.intellij.openapi.options.Configurable;
+import com.intellij.openapi.options.SearchableConfigurable;
+import com.intellij.openapi.options.ex.ConfigurableExtensionPointUtil;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 
 import javax.swing.JButton;
@@ -200,6 +203,36 @@ public class MybatisXLocalizationTest extends LightJavaCodeInsightFixtureTestCas
         assertNotNull(new TablePreviewUI().getRootPanel());
         assertNotNull(new CodeGenerateUI().getRootPanel());
         assertNotNull(new SmartJpaAdvanceUI().getRootPanel());
+    }
+
+    public void testSubmenuConfigurablesFollowPluginLanguage() {
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        var rootConfigurables = ConfigurableExtensionPointUtil.getConfigurables(getProject(), true);
+
+        settings.setLanguageOption(PluginLanguage.CHINESE);
+        assertEquals("SQL 格式化", findConfigurableDisplayName(rootConfigurables, "mybatisx.sqlFormatter"));
+        assertEquals("模板设置", findConfigurableDisplayName(rootConfigurables, "mybatisx.templateSettings"));
+        assertEquals("类型映射设置", findConfigurableDisplayName(rootConfigurables, "mybatisx.typeMappingSettings"));
+
+        settings.setLanguageOption(PluginLanguage.ENGLISH);
+        assertEquals("SQL Formatter", findConfigurableDisplayName(rootConfigurables, "mybatisx.sqlFormatter"));
+        assertEquals("Templates Settings", findConfigurableDisplayName(rootConfigurables, "mybatisx.templateSettings"));
+        assertEquals("Type Mapping Settings", findConfigurableDisplayName(rootConfigurables, "mybatisx.typeMappingSettings"));
+    }
+
+    private static String findConfigurableDisplayName(java.util.List<Configurable> configurables, String targetId) {
+        for (Configurable configurable : configurables) {
+            if (configurable instanceof SearchableConfigurable searchable && targetId.equals(searchable.getId())) {
+                return configurable.getDisplayName();
+            }
+            if (configurable instanceof Configurable.Composite composite) {
+                String nested = findConfigurableDisplayName(java.util.Arrays.asList(composite.getConfigurables()), targetId);
+                if (nested != null) {
+                    return nested;
+                }
+            }
+        }
+        return null;
     }
 
     private static SqlFormatterSettingsPanel extractFormatterPanelViaConfigurable(SqlFormatterConfigurable configurable) {
