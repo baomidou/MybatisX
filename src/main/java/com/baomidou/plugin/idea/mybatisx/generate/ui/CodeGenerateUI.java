@@ -14,6 +14,7 @@ import com.baomidou.plugin.idea.mybatisx.generate.util.DomainPlaceHolder;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.util.CollectionUtils;
 import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
+import com.intellij.icons.AllIcons;
 import com.intellij.openapi.actionSystem.ActionToolbarPosition;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
@@ -25,11 +26,14 @@ import com.intellij.openapi.roots.ui.configuration.ChooseModulesDialog;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.AnActionButton;
 import com.intellij.ui.ToolbarDecorator;
+import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.table.TableView;
 import com.intellij.uiDesigner.core.GridConstraints;
 import com.intellij.util.PlatformIcons;
 import com.intellij.util.ui.ColumnInfo;
+import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.ListTableModel;
+import com.intellij.util.ui.UIUtil;
 import lombok.Getter;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
@@ -93,8 +97,16 @@ public class CodeGenerateUI {
     private String selectedTemplateName;
     private boolean refresh = false;
     private boolean initRadioTemplates = false;
+    private GenerateConfig currentGenerateConfig;
+    private String currentDefaultsTemplatesName;
+    private Map<String, ConfigSetting> currentTemplateSettingMap;
+    private final JBLabel domainTemplateNoticeLabel = new JBLabel();
 
     public CodeGenerateUI() {
+        domainTemplateNoticeLabel.setIcon(AllIcons.General.Information);
+        domainTemplateNoticeLabel.setForeground(UIUtil.getContextHelpForeground());
+        domainTemplateNoticeLabel.setBorder(JBUI.Borders.empty(2, 0));
+        domainTemplateNoticeLabel.setVisible(false);
         applyTexts();
     }
 
@@ -118,6 +130,7 @@ public class CodeGenerateUI {
 
         typeMappingLabel.setText(MybatisXBundle.message("generator.codeGenerate.typeMapping"));
         templateLabel.setText(MybatisXBundle.message("generator.codeGenerate.template"));
+        domainTemplateNoticeLabel.setText(MybatisXBundle.message("generator.codeGenerate.notice.customDomainTemplate"));
     }
 
     public void fillData(Project project,
@@ -205,37 +218,46 @@ public class CodeGenerateUI {
         if (templateSettingMap.isEmpty()) {
             throw new RuntimeException("模板列表为空, 请加入模板");
         }
+        this.currentGenerateConfig = generateConfig;
+        this.currentDefaultsTemplatesName = defaultsTemplatesName;
+        this.currentTemplateSettingMap = templateSettingMap;
         // 使用上一次生成代码的模板名称
         this.selectedTemplateName = determineTemplateName(templateSettingMap, generateConfig.getTemplatesName());
-        TableView<ModuleInfoGo> tableView = new TableView<>(model);
 
-        GridConstraints gridConstraints = new GridConstraints();
-        gridConstraints.setFill(GridConstraints.FILL_HORIZONTAL);
+        if (templateExtraPanel.getComponentCount() == 0) {
+            TableView<ModuleInfoGo> tableView = new TableView<>(model);
+            GridConstraints gridConstraints = new GridConstraints();
+            gridConstraints.setFill(GridConstraints.FILL_HORIZONTAL);
+            initPanel(tableView, gridConstraints);
+        }
 
-        initPanel(templateSettingMap, tableView, gridConstraints);
-
+        boolean attachListeners = !initRadioTemplates;
         initRaidoLayout(templateSettingMap.keySet());
+        updateTemplateRadioTooltips(templateSettingMap);
 
-        final ItemListener itemListener = initItemListener(generateConfig, defaultsTemplatesName, templateSettingMap);
-
-        final Enumeration<AbstractButton> radios = templateButtonGroup.getElements();
-        while (radios.hasMoreElements()) {
-            final JRadioButton radioButton = (JRadioButton) radios.nextElement();
-            radioButton.addItemListener(itemListener);
+        if (attachListeners) {
+            final ItemListener itemListener = initItemListener();
+            final Enumeration<AbstractButton> radios = templateButtonGroup.getElements();
+            while (radios.hasMoreElements()) {
+                final JRadioButton radioButton = (JRadioButton) radios.nextElement();
+                radioButton.addItemListener(itemListener);
+            }
         }
         if (StringUtils.isEmpty(selectedTemplateName)) {
             log.info("默认选中模板为空");
+            updateDomainTemplateOptionState(null);
             return;
         }
         ConfigSetting configSetting = templateSettingMap.get(selectedTemplateName);
         if (configSetting == null) {
+            updateDomainTemplateOptionState(null);
             return;
         }
         selectDefaultTemplateRadio(configSetting.getTemplateSettingDTOList(), this.selectedTemplateName);
-
+        updateDomainTemplateOptionState(configSetting);
     }
 
-    private ItemListener initItemListener(GenerateConfig generateConfig, String defaultsTemplatesName, Map<String, ConfigSetting> templateSettingMap) {
+    private ItemListener initItemListener() {
         return new ItemListener() {
 
             @Override
@@ -250,13 +272,14 @@ public class CodeGenerateUI {
                 List<ModuleInfoGo> moduleUIInfoList = buildModuleUIInfos(templatesName, configSetting.getTemplateSettingDTOList());
                 initMemoryModuleTable(moduleUIInfoList);
                 selectedTemplateName = jRadioButton.getText();
+                updateDomainTemplateOptionState(configSetting);
             }
 
             private List<ModuleInfoGo> buildModuleUIInfos(String templatesName, List<TemplateSettingDTO> list) {
                 List<ModuleInfoGo> moduleUIInfoList = null;
                 // 1. 优先选择默认的
-                if (!refresh && templatesName.equals(generateConfig.getTemplatesName())) {
-                    moduleUIInfoList = generateConfig.getModuleUIInfoList();
+                if (!refresh && currentGenerateConfig != null && templatesName.equals(currentGenerateConfig.getTemplatesName())) {
+                    moduleUIInfoList = currentGenerateConfig.getModuleUIInfoList();
                     // 如果默认选择的数据是历史版本, 则重置为空. 使用插件的最新默认配置
                     boolean check = checkModuleInfo(moduleUIInfoList);
                     if (!check) {
@@ -271,6 +294,9 @@ public class CodeGenerateUI {
             }
 
             private boolean checkModuleInfo(List<ModuleInfoGo> moduleUIInfoList) {
+                if (CollectionUtils.isEmpty(moduleUIInfoList)) {
+                    return false;
+                }
                 for (ModuleInfoGo moduleInfoGo : moduleUIInfoList) {
                     if (moduleInfoGo.getFileNameWithSuffix() == null ||
                         moduleInfoGo.getModulePath() == null ||
@@ -290,15 +316,15 @@ public class CodeGenerateUI {
                 ConfigSetting configSetting = null;
                 // 选择选定的模板
                 if (!StringUtils.isEmpty(templatesName)) {
-                    configSetting = templateSettingMap.get(templatesName);
+                    configSetting = currentTemplateSettingMap.get(templatesName);
                 }
                 // 选择默认模板
-                if (configSetting == null && !StringUtils.isEmpty(defaultsTemplatesName)) {
-                    configSetting = templateSettingMap.get(defaultsTemplatesName);
+                if (configSetting == null && !StringUtils.isEmpty(currentDefaultsTemplatesName)) {
+                    configSetting = currentTemplateSettingMap.get(currentDefaultsTemplatesName);
                 }
                 // 默认模板没有设置, 或者默认模板改了新的名字, 找到values的第一条记录
                 if (configSetting == null) {
-                    configSetting = templateSettingMap.values().iterator().next();
+                    configSetting = currentTemplateSettingMap.values().iterator().next();
                 }
                 return configSetting;
             }
@@ -315,19 +341,18 @@ public class CodeGenerateUI {
         };
     }
 
-    private void initPanel(Map<String, ConfigSetting> templateSettingMap,
-                           TableView<ModuleInfoGo> tableView,
+    private void initPanel(TableView<ModuleInfoGo> tableView,
                            GridConstraints gridConstraints) {
-        templateExtraPanel.add(ToolbarDecorator.createDecorator(tableView)
+        JPanel decoratorPanel = ToolbarDecorator.createDecorator(tableView)
             .setToolbarPosition(ActionToolbarPosition.LEFT)
             .addExtraAction((AnAction) (new AnActionButton(MybatisXBundle.message("generator.button.refreshTemplate"), PlatformIcons.SYNCHRONIZE_ICON) {
                 @Override
                 public void actionPerformed(@NotNull AnActionEvent e) {
                     AbstractButton selectedTemplateName = findSelectedTemplateName();
-                    if (selectedTemplateName == null) {
+                    if (selectedTemplateName == null || currentTemplateSettingMap == null) {
                         return;
                     }
-                    ConfigSetting configSetting = templateSettingMap.get(selectedTemplateName.getText());
+                    ConfigSetting configSetting = currentTemplateSettingMap.get(selectedTemplateName.getText());
                     if (configSetting == null) {
                         return;
                     }
@@ -343,7 +368,72 @@ public class CodeGenerateUI {
             .disableAddAction()
             .disableUpDownActions()
             .setPreferredSize(new Dimension(860, 200))
-            .createPanel(), gridConstraints);
+            .createPanel();
+
+        JPanel wrapperPanel = new JPanel(new BorderLayout(0, 6));
+        wrapperPanel.add(domainTemplateNoticeLabel, BorderLayout.NORTH);
+        wrapperPanel.add(decoratorPanel, BorderLayout.CENTER);
+        templateExtraPanel.add(wrapperPanel, gridConstraints);
+    }
+
+    static boolean hasCustomDomainTemplate(@Nullable ConfigSetting configSetting) {
+        if (configSetting == null || CollectionUtils.isEmpty(configSetting.getTemplateSettingDTOList())) {
+            return false;
+        }
+        for (TemplateSettingDTO dto : configSetting.getTemplateSettingDTOList()) {
+            if (dto == null || !DOMAIN.equals(dto.getConfigName())) {
+                continue;
+            }
+            String configFile = dto.getConfigFile();
+            if (StringUtils.isEmpty(configFile)) {
+                continue;
+            }
+            if (dto.getExistsFileNames() == null || dto.getExistsFileNames().contains(configFile)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private void updateTemplateRadioTooltips(Map<String, ConfigSetting> templateSettingMap) {
+        String customDomainTooltip = MybatisXBundle.message("generator.codeGenerate.tooltip.customDomainTemplateRadio");
+        Enumeration<AbstractButton> elements = templateButtonGroup.getElements();
+        while (elements.hasMoreElements()) {
+            AbstractButton button = elements.nextElement();
+            ConfigSetting setting = templateSettingMap.get(button.getText());
+            button.setToolTipText(hasCustomDomainTemplate(setting) ? customDomainTooltip : null);
+        }
+    }
+
+    private void updateDomainTemplateOptionState(@Nullable ConfigSetting configSetting) {
+        boolean customDomain = hasCustomDomainTemplate(configSetting);
+        boolean entityOptionsEnabled = !customDomain;
+        String disabledTooltip = customDomain
+            ? MybatisXBundle.message("generator.codeGenerate.tooltip.disabledByCustomDomainTemplate")
+            : null;
+
+        annotationLabel.setEnabled(entityOptionsEnabled);
+        annotationLabel.setToolTipText(disabledTooltip);
+
+        for (JComponent component : Arrays.asList(
+            noneRadioButton,
+            mybatisPlus3RadioButton,
+            mybatisPlus2RadioButton,
+            JPARadioButton,
+            commentCheckBox,
+            toStringHashCodeEqualsCheckBox,
+            lombokCheckBox,
+            useActualColumnAnnotationInjectCheckBox,
+            needsModelCheckBox,
+            serializableCheckBox
+        )) {
+            component.setEnabled(entityOptionsEnabled);
+            component.setToolTipText(disabledTooltip);
+        }
+
+        domainTemplateNoticeLabel.setVisible(customDomain);
+        templateExtraPanel.revalidate();
+        templateExtraPanel.repaint();
     }
 
     private String determineTemplateName(Map<String, ConfigSetting> templateSettingMap, String templatesName) {
