@@ -1,0 +1,708 @@
+package com.baomidou.plugin.idea.mybatisx.generate.typemapping;
+
+import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.google.gson.Gson;
+import com.google.gson.GsonBuilder;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
+import com.intellij.ide.extensionResources.ExtensionsRootType;
+import com.intellij.ide.scratch.ScratchFileService;
+import com.intellij.openapi.extensions.PluginId;
+import com.intellij.openapi.options.ConfigurationException;
+import com.intellij.openapi.ui.ComboBox;
+import com.intellij.openapi.ui.Messages;
+import com.intellij.ui.ToolbarDecorator;
+import com.intellij.ui.table.JBTable;
+import com.intellij.util.ui.JBUI;
+import lombok.extern.slf4j.Slf4j;
+import org.jetbrains.annotations.Nullable;
+
+import javax.swing.BorderFactory;
+import javax.swing.DefaultComboBoxModel;
+import javax.swing.JButton;
+import javax.swing.JCheckBox;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.ListSelectionModel;
+import javax.swing.border.TitledBorder;
+import javax.swing.table.AbstractTableModel;
+import javax.swing.table.TableCellEditor;
+import java.awt.BorderLayout;
+import java.awt.FlowLayout;
+import java.io.File;
+import java.nio.file.Files;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+
+/**
+ * 类型映射设置面板：表格编辑规则 + 选项复选框 + 新建/删除。
+ */
+@Slf4j
+public class TypeMappingSettingsPanel {
+
+    private static final List<String> BUNDLED_MAPPINGS = List.of("mysql.json", "postgresql.json", "oracle.json");
+    private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
+
+    private final JPanel rootPanel = new JPanel(new BorderLayout(8, 8));
+    private final JLabel mappingLabel = new JLabel();
+    private final ComboBox<String> mappingCombo = new ComboBox<>();
+    private final JButton newButton = new JButton();
+    private final JButton deleteButton = new JButton();
+
+    private final JPanel rulesPanel = new JPanel(new BorderLayout());
+    private final TitledBorder rulesBorder = BorderFactory.createTitledBorder("");
+    private final JBTable rulesTable = new JBTable();
+
+    private final JPanel optionsWrapper = new JPanel(new BorderLayout());
+    private final TitledBorder optionsBorder = BorderFactory.createTitledBorder("");
+    private final JPanel optionsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, 20, 5));
+
+    private final Map<String, MappingState> baselineStates = new LinkedHashMap<>();
+    private final Map<String, MappingState> workingStates = new LinkedHashMap<>();
+    private String currentFileName;
+    private boolean updatingCombo;
+
+    public TypeMappingSettingsPanel() {
+        initUi();
+    }
+
+    public JComponent getRootPanel() {
+        return rootPanel;
+    }
+
+    private void initUi() {
+        rootPanel.setBorder(JBUI.Borders.empty(6));
+
+        JPanel topPanel = new JPanel(new BorderLayout(8, 5));
+        JPanel comboRow = new JPanel(new BorderLayout(5, 0));
+        comboRow.add(mappingLabel, BorderLayout.WEST);
+        mappingCombo.addActionListener(e -> onMappingChanged());
+        comboRow.add(mappingCombo, BorderLayout.CENTER);
+
+        JPanel buttonRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 0));
+        newButton.addActionListener(e -> newMapping());
+        deleteButton.addActionListener(e -> deleteMapping());
+        buttonRow.add(newButton);
+        buttonRow.add(deleteButton);
+
+        topPanel.add(comboRow, BorderLayout.CENTER);
+        topPanel.add(buttonRow, BorderLayout.EAST);
+        rootPanel.add(topPanel, BorderLayout.NORTH);
+
+        rulesTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        rulesTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+        rulesPanel.setBorder(rulesBorder);
+        rulesPanel.add(
+            ToolbarDecorator.createDecorator(rulesTable)
+                .setAddAction(e -> {
+                    MappingState state = currentWorkingState();
+                    if (state == null) return;
+                    stopTableEditing();
+                    state.ruleRows.add(new RuleRow("", null, "", "", "", null));
+                    refreshRulesTable(state);
+                })
+                .setRemoveAction(e -> {
+                    MappingState state = currentWorkingState();
+                    if (state == null) return;
+                    stopTableEditing();
+                    int idx = rulesTable.getSelectedRow();
+                    if (idx >= 0 && idx < state.ruleRows.size()) {
+                        state.ruleRows.remove(idx);
+                        refreshRulesTable(state);
+                    }
+                })
+                .setMoveUpAction(e -> {
+                    MappingState state = currentWorkingState();
+                    if (state == null) return;
+                    stopTableEditing();
+                    int idx = rulesTable.getSelectedRow();
+                    if (idx > 0 && idx < state.ruleRows.size()) {
+                        Collections.swap(state.ruleRows, idx, idx - 1);
+                        refreshRulesTable(state);
+                        rulesTable.setRowSelectionInterval(idx - 1, idx - 1);
+                    }
+                })
+                .setMoveDownAction(e -> {
+                    MappingState state = currentWorkingState();
+                    if (state == null) return;
+                    stopTableEditing();
+                    int idx = rulesTable.getSelectedRow();
+                    if (idx >= 0 && idx < state.ruleRows.size() - 1) {
+                        Collections.swap(state.ruleRows, idx, idx + 1);
+                        refreshRulesTable(state);
+                        rulesTable.setRowSelectionInterval(idx + 1, idx + 1);
+                    }
+                })
+                .createPanel(),
+            BorderLayout.CENTER
+        );
+        rootPanel.add(rulesPanel, BorderLayout.CENTER);
+
+        optionsWrapper.setBorder(optionsBorder);
+        optionsWrapper.add(optionsPanel, BorderLayout.WEST);
+        rootPanel.add(optionsWrapper, BorderLayout.SOUTH);
+    }
+
+    public void applyTexts() {
+        mappingLabel.setText(MybatisXBundle.message("typeMapping.label.mapping"));
+        newButton.setText(MybatisXBundle.message("typeMapping.button.new"));
+        deleteButton.setText(MybatisXBundle.message("typeMapping.button.delete"));
+        rulesBorder.setTitle(MybatisXBundle.message("typeMapping.label.rules"));
+        optionsBorder.setTitle(MybatisXBundle.message("typeMapping.label.options"));
+        rulesPanel.repaint();
+        optionsWrapper.repaint();
+    }
+
+    public void reset() {
+        stopTableEditing();
+        baselineStates.clear();
+        workingStates.clear();
+        String preferred = currentFileName;
+        reloadCombo(preferred);
+        loadSelectedMapping();
+    }
+
+    public boolean isModified() {
+        stopTableEditing();
+        for (Map.Entry<String, MappingState> entry : workingStates.entrySet()) {
+            MappingState base = baselineStates.get(entry.getKey());
+            if (base == null || !entry.getValue().equalsState(base)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public void apply() throws ConfigurationException {
+        stopTableEditing();
+        for (Map.Entry<String, MappingState> entry : workingStates.entrySet()) {
+            String fileName = entry.getKey();
+            MappingState working = entry.getValue();
+            MappingState base = baselineStates.get(fileName);
+            if (base != null && working.equalsState(base)) {
+                continue;
+            }
+            try {
+                saveMapping(fileName, working);
+                baselineStates.put(fileName, working.copy());
+            } catch (Exception e) {
+                log.error("保存类型映射失败: {}", fileName, e);
+                throw new ConfigurationException(MybatisXBundle.message("typeMapping.dialog.saveError"));
+            }
+        }
+    }
+
+    private void reloadCombo(@Nullable String selectFileName) {
+        updatingCombo = true;
+        try {
+            List<TypeMappingOption> options = TypeMappingCatalog.listOptions();
+            DefaultComboBoxModel<String> model = new DefaultComboBoxModel<>();
+            for (TypeMappingOption opt : options) {
+                model.addElement(opt.getFileName());
+            }
+            mappingCombo.setModel(model);
+            if (model.getSize() == 0) {
+                currentFileName = null;
+            } else if (selectFileName != null && model.getIndexOf(selectFileName) >= 0) {
+                mappingCombo.setSelectedItem(selectFileName);
+                currentFileName = selectFileName;
+            } else {
+                String first = model.getElementAt(0);
+                mappingCombo.setSelectedItem(first);
+                currentFileName = first;
+            }
+        } finally {
+            updatingCombo = false;
+        }
+    }
+
+    private void onMappingChanged() {
+        if (updatingCombo) {
+            return;
+        }
+        stopTableEditing();
+        currentFileName = (String) mappingCombo.getSelectedItem();
+        loadSelectedMapping();
+    }
+
+    private void loadSelectedMapping() {
+        if (currentFileName == null) {
+            rulesTable.setModel(new RuleTableModel(List.of()));
+            optionsPanel.removeAll();
+            optionsPanel.revalidate();
+            optionsPanel.repaint();
+            return;
+        }
+        MappingState state = ensureLoaded(currentFileName);
+        if (state == null) {
+            rulesTable.setModel(new RuleTableModel(List.of()));
+            optionsPanel.removeAll();
+            optionsPanel.revalidate();
+            optionsPanel.repaint();
+            return;
+        }
+        refreshRulesTable(state);
+        rebuildOptionsPanel(state);
+    }
+
+    private @Nullable MappingState currentWorkingState() {
+        if (currentFileName == null) {
+            return null;
+        }
+        return ensureLoaded(currentFileName);
+    }
+
+    private @Nullable MappingState ensureLoaded(String fileName) {
+        MappingState working = workingStates.get(fileName);
+        if (working != null) {
+            return working;
+        }
+        TypeMapping mapping = TypeMappingCatalog.load(fileName);
+        if (mapping == null) {
+            return null;
+        }
+        MappingState loaded = MappingState.from(mapping);
+        baselineStates.put(fileName, loaded.copy());
+        workingStates.put(fileName, loaded);
+        return loaded;
+    }
+
+    private void refreshRulesTable(MappingState state) {
+        rulesTable.setModel(new RuleTableModel(state.ruleRows));
+    }
+
+    private void rebuildOptionsPanel(MappingState state) {
+        optionsPanel.removeAll();
+        for (Map.Entry<String, Boolean> entry : state.optionsMap.entrySet()) {
+            JCheckBox cb = new JCheckBox(entry.getKey(), Boolean.TRUE.equals(entry.getValue()));
+            cb.addActionListener(ev -> state.optionsMap.put(entry.getKey(), cb.isSelected()));
+            optionsPanel.add(cb);
+        }
+        optionsPanel.revalidate();
+        optionsPanel.repaint();
+    }
+
+    private void stopTableEditing() {
+        if (rulesTable.isEditing()) {
+            TableCellEditor editor = rulesTable.getCellEditor();
+            if (editor != null) {
+                editor.stopCellEditing();
+            }
+        }
+    }
+
+    private void newMapping() {
+        String name = Messages.showInputDialog(
+            rootPanel,
+            MybatisXBundle.message("typeMapping.dialog.newName"),
+            MybatisXBundle.message("typeMapping.dialog.newTitle"),
+            Messages.getQuestionIcon()
+        );
+        if (name == null || name.isBlank()) {
+            return;
+        }
+        name = name.trim();
+        if (name.contains("..") || name.contains("/") || name.contains("\\")) {
+            Messages.showErrorDialog(
+                rootPanel,
+                MybatisXBundle.message("typeMapping.dialog.invalidName"),
+                MybatisXBundle.message("typeMapping.dialog.newTitle")
+            );
+            return;
+        }
+        String fileName = name.endsWith(".json") ? name : name + ".json";
+        try {
+            File dir = getMappingDir();
+            if (!dir.exists()) {
+                dir.mkdirs();
+            }
+            File file = new File(dir, fileName);
+            if (file.exists()) {
+                Messages.showErrorDialog(
+                    rootPanel,
+                    MybatisXBundle.message("typeMapping.dialog.exists", fileName),
+                    MybatisXBundle.message("typeMapping.dialog.newTitle")
+                );
+                return;
+            }
+            JsonObject obj = new JsonObject();
+            obj.addProperty("name", name.endsWith(".json") ? name.substring(0, name.length() - 5) : name);
+            obj.add("rules", new JsonArray());
+            obj.add("options", new JsonObject());
+            obj.add("aliases", new JsonObject());
+            obj.add("rewrites", new JsonArray());
+            Files.writeString(file.toPath(), GSON.toJson(obj));
+
+            reloadCombo(fileName);
+            loadSelectedMapping();
+            Messages.showInfoMessage(
+                rootPanel,
+                MybatisXBundle.message("typeMapping.dialog.created", fileName),
+                MybatisXBundle.message("typeMapping.dialog.newTitle")
+            );
+        } catch (Exception ex) {
+            log.warn("创建类型映射失败", ex);
+        }
+    }
+
+    private void deleteMapping() {
+        String selected = (String) mappingCombo.getSelectedItem();
+        if (selected == null) {
+            return;
+        }
+        if (BUNDLED_MAPPINGS.contains(selected)) {
+            Messages.showErrorDialog(
+                rootPanel,
+                MybatisXBundle.message("typeMapping.dialog.builtinProtected", selected),
+                MybatisXBundle.message("typeMapping.dialog.deleteTitle")
+            );
+            return;
+        }
+        int rc = Messages.showYesNoDialog(
+            rootPanel,
+            MybatisXBundle.message("typeMapping.dialog.confirmDelete", selected),
+            MybatisXBundle.message("typeMapping.dialog.deleteTitle"),
+            Messages.getQuestionIcon()
+        );
+        if (rc != Messages.YES) {
+            return;
+        }
+        try {
+            File file = new File(getMappingDir(), selected);
+            Files.deleteIfExists(file.toPath());
+            baselineStates.remove(selected);
+            workingStates.remove(selected);
+            reloadCombo(null);
+            loadSelectedMapping();
+        } catch (Exception ex) {
+            log.warn("删除类型映射失败: {}", selected, ex);
+        }
+    }
+
+    private void saveMapping(String fileName, MappingState state) throws Exception {
+        JsonObject obj = new JsonObject();
+        obj.addProperty("name", state.displayName != null && !state.displayName.isBlank()
+            ? state.displayName
+            : fileName.replace(".json", ""));
+
+        JsonArray rulesArr = new JsonArray();
+        for (RuleRow row : state.ruleRows) {
+            JsonObject rule = new JsonObject();
+            rule.addProperty("type", row.type == null ? "" : row.type);
+            if (Boolean.TRUE.equals(row.unsigned)) {
+                rule.addProperty("unsigned", true);
+            }
+            if (row.when != null && !row.when.isEmpty()) {
+                JsonObject when = parseWhen(row.when);
+                if (when != null && when.size() > 0) {
+                    rule.add("when", when);
+                }
+            }
+            if (row.enabledBy != null && !row.enabledBy.isEmpty()) {
+                rule.addProperty("enabledBy", row.enabledBy);
+            }
+            rule.add("java", parseJava(row.java));
+            if (row.jdbcType != null && !row.jdbcType.isEmpty()) {
+                rule.addProperty("jdbcType", row.jdbcType);
+            }
+            rulesArr.add(rule);
+        }
+        obj.add("rules", rulesArr);
+
+        JsonObject options = new JsonObject();
+        for (Map.Entry<String, Boolean> e : state.optionsMap.entrySet()) {
+            options.addProperty(e.getKey(), Boolean.TRUE.equals(e.getValue()));
+        }
+        obj.add("options", options);
+
+        JsonObject aliases = new JsonObject();
+        for (Map.Entry<String, String> e : state.aliasesMap.entrySet()) {
+            aliases.addProperty(e.getKey(), e.getValue());
+        }
+        obj.add("aliases", aliases);
+
+        JsonArray rwArr = new JsonArray();
+        for (RewriteRow rw : state.rewrites) {
+            JsonObject r = new JsonObject();
+            r.addProperty("from", rw.from);
+            r.addProperty("type", rw.type);
+            if (Boolean.TRUE.equals(rw.unsigned)) {
+                r.addProperty("unsigned", true);
+            }
+            rwArr.add(r);
+        }
+        obj.add("rewrites", rwArr);
+
+        File file = new File(getMappingDir(), fileName);
+        Files.writeString(file.toPath(), GSON.toJson(obj));
+    }
+
+    private static File getMappingDir() throws Exception {
+        PluginId id = Objects.requireNonNull(PluginId.findId("com.baomidou.plugin.idea.mybatisx"));
+        ScratchFileService sfs = ScratchFileService.getInstance();
+        ExtensionsRootType root = ExtensionsRootType.getInstance();
+        String rootPath = sfs.getRootPath(root);
+        String dirPath = rootPath + "/" + id.getIdString() + "/type-mapping";
+        File dir = new File(dirPath);
+        if (!dir.exists()) {
+            dir.mkdirs();
+        }
+        return dir;
+    }
+
+    private static String formatWhen(@Nullable TypeMapping.When w) {
+        if (w == null) return "";
+        List<String> parts = new ArrayList<>();
+        if (w.length != null) parts.add("length=" + w.length);
+        if (w.scale != null) parts.add("scale=" + w.scale);
+        if (w.scaleMin != null) parts.add("scaleMin=" + w.scaleMin);
+        if (w.precisionMax != null) parts.add("precisionMax=" + w.precisionMax);
+        return String.join(", ", parts);
+    }
+
+    private static String formatJava(@Nullable JsonElement javaElement) {
+        if (javaElement == null || javaElement.isJsonNull()) return "";
+        if (javaElement.isJsonPrimitive()) return javaElement.getAsString();
+        if (javaElement.isJsonObject()) {
+            StringBuilder sb = new StringBuilder("{");
+            boolean first = true;
+            for (Map.Entry<String, JsonElement> e : javaElement.getAsJsonObject().entrySet()) {
+                if (!first) sb.append(", ");
+                sb.append(e.getKey()).append(": ").append(e.getValue().getAsString());
+                first = false;
+            }
+            return sb.append("}").toString();
+        }
+        return javaElement.toString();
+    }
+
+    private static @Nullable JsonObject parseWhen(@Nullable String whenStr) {
+        if (whenStr == null || whenStr.isBlank()) return null;
+        JsonObject when = new JsonObject();
+        for (String part : whenStr.split(",")) {
+            String[] kv = part.trim().split("=", 2);
+            if (kv.length != 2) continue;
+            try {
+                switch (kv[0].trim()) {
+                    case "length" -> when.addProperty("length", Integer.parseInt(kv[1].trim()));
+                    case "scale" -> when.addProperty("scale", Integer.parseInt(kv[1].trim()));
+                    case "scaleMin" -> when.addProperty("scaleMin", Integer.parseInt(kv[1].trim()));
+                    case "precisionMax" -> when.addProperty("precisionMax", Integer.parseInt(kv[1].trim()));
+                }
+            } catch (NumberFormatException ignored) {
+            }
+        }
+        return when;
+    }
+
+    private static JsonElement parseJava(@Nullable String javaStr) {
+        if (javaStr == null || javaStr.isBlank()) return new JsonPrimitive("");
+        if (javaStr.startsWith("{") && javaStr.endsWith("}")) {
+            String inner = javaStr.substring(1, javaStr.length() - 1).trim();
+            if (inner.isEmpty()) return new JsonPrimitive("");
+            JsonObject obj = new JsonObject();
+            for (String part : inner.split(",")) {
+                String[] kv = part.trim().split(":", 2);
+                if (kv.length == 2) {
+                    obj.addProperty(kv[0].trim(), kv[1].trim());
+                }
+            }
+            return obj;
+        }
+        return new JsonPrimitive(javaStr);
+    }
+
+    private static class MappingState {
+        final String displayName;
+        final List<RuleRow> ruleRows;
+        final Map<String, Boolean> optionsMap;
+        final Map<String, String> aliasesMap;
+        final List<RewriteRow> rewrites;
+
+        MappingState(String displayName,
+                     List<RuleRow> ruleRows,
+                     Map<String, Boolean> optionsMap,
+                     Map<String, String> aliasesMap,
+                     List<RewriteRow> rewrites) {
+            this.displayName = displayName;
+            this.ruleRows = ruleRows;
+            this.optionsMap = optionsMap;
+            this.aliasesMap = aliasesMap;
+            this.rewrites = rewrites;
+        }
+
+        static MappingState from(TypeMapping mapping) {
+            List<RuleRow> rows = new ArrayList<>();
+            if (mapping.rules != null) {
+                for (TypeMapping.Rule r : mapping.rules) {
+                    rows.add(new RuleRow(
+                        r.type, r.unsigned, formatWhen(r.when),
+                        formatJava(r.javaType), r.jdbcType, r.enabledBy
+                    ));
+                }
+            }
+            Map<String, Boolean> opts = mapping.options != null
+                ? new LinkedHashMap<>(mapping.options)
+                : new LinkedHashMap<>();
+            Map<String, String> aliases = mapping.aliases != null
+                ? new LinkedHashMap<>(mapping.aliases)
+                : new LinkedHashMap<>();
+            List<RewriteRow> rws = new ArrayList<>();
+            if (mapping.rewrites != null) {
+                for (TypeMapping.Rewrite rw : mapping.rewrites) {
+                    rws.add(new RewriteRow(rw.from, rw.type, rw.unsigned));
+                }
+            }
+            return new MappingState(mapping.name, rows, opts, aliases, rws);
+        }
+
+        MappingState copy() {
+            List<RuleRow> rowCopies = new ArrayList<>(ruleRows.size());
+            for (RuleRow r : ruleRows) {
+                rowCopies.add(new RuleRow(r.type, r.unsigned, r.when, r.java, r.jdbcType, r.enabledBy));
+            }
+            List<RewriteRow> rwCopies = new ArrayList<>(rewrites.size());
+            for (RewriteRow rw : rewrites) {
+                rwCopies.add(new RewriteRow(rw.from, rw.type, rw.unsigned));
+            }
+            return new MappingState(
+                displayName,
+                rowCopies,
+                new LinkedHashMap<>(optionsMap),
+                new LinkedHashMap<>(aliasesMap),
+                rwCopies
+            );
+        }
+
+        boolean equalsState(MappingState other) {
+            if (other == null) return false;
+            if (!Objects.equals(optionsMap, other.optionsMap)) return false;
+            if (ruleRows.size() != other.ruleRows.size()) return false;
+            for (int i = 0; i < ruleRows.size(); i++) {
+                if (!ruleRows.get(i).equalsRow(other.ruleRows.get(i))) {
+                    return false;
+                }
+            }
+            return true;
+        }
+    }
+
+    private static class RuleRow {
+        String type;
+        Boolean unsigned;
+        String when;
+        String java;
+        String jdbcType;
+        String enabledBy;
+
+        RuleRow(String type, Boolean unsigned, String when, String java, String jdbcType, String enabledBy) {
+            this.type = type;
+            this.unsigned = unsigned;
+            this.when = when;
+            this.java = java;
+            this.jdbcType = jdbcType;
+            this.enabledBy = enabledBy;
+        }
+
+        String getUnsignedLabel() {
+            return Boolean.TRUE.equals(unsigned) ? "Yes" : "";
+        }
+
+        boolean equalsRow(RuleRow other) {
+            return Objects.equals(nullToEmpty(type), nullToEmpty(other.type))
+                && Boolean.TRUE.equals(unsigned) == Boolean.TRUE.equals(other.unsigned)
+                && Objects.equals(nullToEmpty(when), nullToEmpty(other.when))
+                && Objects.equals(nullToEmpty(java), nullToEmpty(other.java))
+                && Objects.equals(nullToEmpty(jdbcType), nullToEmpty(other.jdbcType))
+                && Objects.equals(nullToEmpty(enabledBy), nullToEmpty(other.enabledBy));
+        }
+
+        private static String nullToEmpty(String s) {
+            return s == null ? "" : s;
+        }
+    }
+
+    private static class RewriteRow {
+        String from;
+        String type;
+        Boolean unsigned;
+
+        RewriteRow(String from, String type, Boolean unsigned) {
+            this.from = from;
+            this.type = type;
+            this.unsigned = unsigned;
+        }
+    }
+
+    private static class RuleTableModel extends AbstractTableModel {
+        private static final String[] HEADERS = {
+            "Type", "Unsigned", "When", "Java Type", "JDBC Type", "Enabled By"
+        };
+        private final List<RuleRow> rows;
+
+        RuleTableModel(List<RuleRow> rows) {
+            this.rows = rows;
+        }
+
+        @Override
+        public int getRowCount() {
+            return rows.size();
+        }
+
+        @Override
+        public int getColumnCount() {
+            return HEADERS.length;
+        }
+
+        @Override
+        public String getColumnName(int col) {
+            return HEADERS[col];
+        }
+
+        @Override
+        public boolean isCellEditable(int row, int col) {
+            return true;
+        }
+
+        @Override
+        public Object getValueAt(int rowIndex, int columnIndex) {
+            RuleRow r = rows.get(rowIndex);
+            return switch (columnIndex) {
+                case 0 -> r.type == null ? "" : r.type;
+                case 1 -> r.getUnsignedLabel();
+                case 2 -> r.when == null ? "" : r.when;
+                case 3 -> r.java == null ? "" : r.java;
+                case 4 -> r.jdbcType == null ? "" : r.jdbcType;
+                case 5 -> r.enabledBy == null ? "" : r.enabledBy;
+                default -> "";
+            };
+        }
+
+        @Override
+        public void setValueAt(Object value, int rowIndex, int columnIndex) {
+            RuleRow r = rows.get(rowIndex);
+            String v = value == null ? "" : value.toString();
+            switch (columnIndex) {
+                case 0 -> r.type = v;
+                case 1 -> r.unsigned = "Yes".equalsIgnoreCase(v.trim()) || "true".equalsIgnoreCase(v.trim());
+                case 2 -> r.when = v;
+                case 3 -> r.java = v;
+                case 4 -> r.jdbcType = v;
+                case 5 -> r.enabledBy = v;
+            }
+            fireTableCellUpdated(rowIndex, columnIndex);
+        }
+
+        @Override
+        public Class<?> getColumnClass(int columnIndex) {
+            return String.class;
+        }
+    }
+}

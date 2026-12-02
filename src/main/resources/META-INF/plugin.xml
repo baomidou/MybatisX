@@ -99,6 +99,14 @@
                                  bundle="messages.MybatisXBundle"
                                  key="settings.sqlFormatter.displayName"
                                  instance="com.baomidou.plugin.idea.mybatisx.setting.SqlFormatterConfigurable"/>
+        <applicationConfigurable id="mybatisx.templateSettings" parentId="mybatisx.settings"
+                                 bundle="messages.MybatisXBundle"
+                                 key="settings.templateSettings.displayName"
+                                 instance="com.baomidou.plugin.idea.mybatisx.generate.setting.TemplateSettingsConfigurable"/>
+        <applicationConfigurable id="mybatisx.typeMappingSettings" parentId="mybatisx.settings"
+                                 bundle="messages.MybatisXBundle"
+                                 key="settings.typeMappingSettings.displayName"
+                                 instance="com.baomidou.plugin.idea.mybatisx.generate.typemapping.TypeMappingSettingsConfigurable"/>
 
 
         <!-- xml 标签提示 -->
@@ -219,24 +227,6 @@
     </extensions>
 
     <actions>
-
-        <group id="MybatisXMenu" popup="true" text="MybatisX">
-            <add-to-group group-id="ToolsMenu" anchor="last"/>
-        </group>
-
-        <action id="mybatisx.templateSettings"
-                class="com.baomidou.plugin.idea.mybatisx.generate.action.TemplateSettingsAction"
-                text="Templates Settings..."
-                description="Manage code generation templates">
-            <add-to-group group-id="MybatisXMenu" anchor="first"/>
-        </action>
-        <action id="mybatisx.typeMappingSettings"
-                class="com.baomidou.plugin.idea.mybatisx.generate.action.TypeMappingSettingsAction"
-                text="Type Mapping Settings..."
-                description="Manage database-to-Java type mappings">
-            <add-to-group group-id="MybatisXMenu" anchor="last"/>
-        </action>
-
         <action id="mybatisx.formatSql"
                 class="com.baomidou.plugin.idea.mybatisx.format.action.FormatSqlAction"
                 text="Format SQL (MyBatisX)"
