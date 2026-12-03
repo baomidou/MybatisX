@@ -5,6 +5,7 @@ import com.baomidou.plugin.idea.mybatisx.smartjpa.common.MapperClassGenerateFact
 import com.baomidou.plugin.idea.mybatisx.smartjpa.common.iftest.ConditionFieldWrapper;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.common.iftest.ConditionIfTestWrapper;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.TxField;
+import com.baomidou.plugin.idea.mybatisx.smartjpa.component.TxReturnDescriptor;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.TypeDescriptor;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.mapping.EntityMappingHolder;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.mapping.EntityMappingResolverFactory;
@@ -83,6 +84,7 @@ public class GenerateSmartJpaAdvanceAction extends PsiElementBaseIntentionAction
                 return;
             }
             boolean isSelect = !returnDescriptor.getImportList().isEmpty();
+            boolean supportOptional = returnDescriptor instanceof TxReturnDescriptor txReturn && txReturn.isSingleEntitySelect();
 
             Optional<ConditionFieldWrapper> conditionFieldWrapperOptional = getConditionFieldWrapper(project,
                 platformGenerator.getDefaultDateWord(),
@@ -90,7 +92,8 @@ public class GenerateSmartJpaAdvanceAction extends PsiElementBaseIntentionAction
                 platformGenerator.getResultFields(),
                 platformGenerator.getConditionFields(),
                 platformGenerator.getEntityClass(),
-                isSelect);
+                isSelect,
+                supportOptional);
             if (conditionFieldWrapperOptional.isEmpty()) {
                 log.info("没找到合适的条件包装器, mapperClass: {}", mapperClass.getName());
                 return;
@@ -169,13 +172,15 @@ public class GenerateSmartJpaAdvanceAction extends PsiElementBaseIntentionAction
                                                                        List<String> resultFields,
                                                                        List<String> conditionFields,
                                                                        PsiClass entityClass,
-                                                                       boolean isSelect) {
+                                                                       boolean isSelect,
+                                                                       boolean supportOptional) {
         // 弹出模态窗口
         JpaAdvanceDialog jpaAdvanceDialog = new JpaAdvanceDialog(project);
         jpaAdvanceDialog.initFields(conditionFields,
             resultFields,
             allFields,
-            entityClass);
+            entityClass,
+            supportOptional);
         jpaAdvanceDialog.show();
 
         // 模态窗口选择 OK, 生成相关代码
@@ -206,6 +211,7 @@ public class GenerateSmartJpaAdvanceAction extends PsiElementBaseIntentionAction
         conditionIfTestWrapper.setGeneratorType(jpaAdvanceDialog.getGeneratorType());
         conditionIfTestWrapper.setDefaultDateList(jpaAdvanceDialog.getDefaultDate());
         conditionIfTestWrapper.setNewLine(jpaAdvanceDialog.getNewLine());
+        conditionIfTestWrapper.setOptionalMode(supportOptional && jpaAdvanceDialog.isOptionalMode());
         return Optional.of(conditionIfTestWrapper);
     }
 

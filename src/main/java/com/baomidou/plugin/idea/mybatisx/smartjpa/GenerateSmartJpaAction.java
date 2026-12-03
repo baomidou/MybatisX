@@ -33,7 +33,9 @@ public class GenerateSmartJpaAction extends GenerateSmartJpaAdvanceAction {
                                                                        List<TxField> allFields,
                                                                        List<String> resultFields,
                                                                        List<String> conditionFields,
-                                                                       PsiClass entityClass, boolean isSelect) {
+                                                                       PsiClass entityClass,
+                                                                       boolean isSelect,
+                                                                       boolean supportOptional) {
         return Optional.of(new NeverContainsFieldWrapper(project, allFields));
     }
 

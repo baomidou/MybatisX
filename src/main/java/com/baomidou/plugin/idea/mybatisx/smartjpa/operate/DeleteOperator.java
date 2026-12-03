@@ -212,6 +212,11 @@ public class DeleteOperator extends BaseOperatorManager {
             }
             return delegate.wrapperBetweenCondition(fieldName, begin, end, templateText);
         }
+
+        @Override
+        public boolean isOptionalMode() {
+            return delegate.isOptionalMode();
+        }
     }
 
     private static class DeleteResultAppenderFactory extends ResultAppenderFactory {

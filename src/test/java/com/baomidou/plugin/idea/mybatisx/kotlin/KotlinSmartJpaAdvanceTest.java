@@ -293,4 +293,88 @@ public class KotlinSmartJpaAdvanceTest extends BaseKotlinIntentionTest {
             settings.setUseJdk17TextBlock(previous);
         }
     }
+
+    @Test
+    public void testAdvanceOptionalModeTemporaryOverrideInKotlinMapper() {
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        Boolean previousOptional = settings.getJpaOptionalMode();
+        settings.setJpaOptionalMode(Boolean.FALSE);
+        try {
+            addMybatisAndPersistenceStubs();
+            addKotlinBlogEntity();
+
+            myFixture.configureByText("OptionalAdvanceMapper.xml",
+                "<?xml version=\"1.0\" encoding=\"UTF-8\" ?>\n" +
+                    "<!DOCTYPE mapper PUBLIC \"-//mybatis.org//DTD Mapper 3.0//EN\" \"http://mybatis.org/dtd/mybatis-3-mapper.dtd\" >\n" +
+                    "<mapper namespace=\"com.baomidou.mybatis3.mapper.OptionalAdvanceMapper\">\n" +
+                    "</mapper>\n");
+
+            myFixture.configureByText("OptionalAdvanceMapper.kt",
+                "package com.baomidou.mybatis3.mapper\n\n" +
+                    "import com.baomidou.mybatisplus.core.mapper.BaseMapper\n" +
+                    "import com.baomidou.mybatis3.domain.Blog\n\n" +
+                    "interface OptionalAdvanceMapper : BaseMapper<Blog> {\n" +
+                    "    selectOneByIdAndTitle<caret>\n" +
+                    "}\n");
+
+            PsiElement element = KotlinPsiUtils.findElementAtCaret(myFixture.getFile(), myFixture.getEditor());
+            assertNotNull(element);
+            PsiElement statementElement = element.getParent();
+            KtClass ktClass = PsiTreeUtil.getParentOfType(element, KtClass.class);
+            assertNotNull(ktClass);
+            PsiClass mapperClass = KotlinPsiUtils.toPsiClass(ktClass).orElseThrow();
+
+            EntityMappingHolder holder = new EntityMappingResolverFactory(getProject()).searchEntity(mapperClass);
+            PlatformGenerator platformGenerator = new PlatformSimpleGenerator().getPlatformGenerator(
+                getProject(), statementElement, holder, "selectOneByIdAndTitle");
+
+            ConditionIfTestWrapper wrapper = new ConditionIfTestWrapper(
+                getProject(),
+                Set.of("id"),
+                List.of("title", "age"),
+                platformGenerator.getAllFields(),
+                platformGenerator.getDefaultDateWord()
+            );
+            wrapper.setAllFields("title, age");
+            wrapper.setResultMap("BlogTitleAgeMap");
+            wrapper.setResultType(false);
+            wrapper.setResultTypeClass("com.baomidou.mybatis3.domain.BlogTitleAgeDTO");
+            wrapper.setGeneratorType(SmartJpaAdvanceUI.GeneratorEnum.MYBATIS_XML);
+            wrapper.setDefaultDateList(Collections.emptyList());
+            wrapper.setNewLine(3);
+            wrapper.setOptionalMode(true);
+
+            Optional<Mapper> mapper = MapperUtils.findFirstMapper(getProject(), mapperClass);
+            assertTrue(mapper.isPresent());
+            wrapper.setMapper(mapper.get());
+
+            KotlinMapperClassGenerateFactory factory = new KotlinMapperClassGenerateFactory(
+                getProject(),
+                myFixture.getEditor(),
+                statementElement,
+                "selectOneByIdAndTitle",
+                mapperClass,
+                platformGenerator.getParameter(),
+                wrapper,
+                platformGenerator.getReturn()
+            );
+            PsiMethod tempJavaMethod = factory.createTempJavaMethod();
+            Generator generator = wrapper.getGenerator(factory);
+
+            WriteCommandAction.runWriteCommandAction(getProject(), () ->
+                platformGenerator.generateMapperXml(tempJavaMethod, wrapper, wrapper.getResultTxFields(), generator));
+
+            String ktText = myFixture.getFile().getText();
+            assertTrue("Expected Optional<BlogTitleAgeDTO> return in Kotlin mapper, got:\n" + ktText,
+                ktText.contains("fun selectOneByIdAndTitle(@Param(\"id\") id: Long?, @Param(\"title\") title: String?): Optional<BlogTitleAgeDTO>"));
+            assertTrue("Expected import java.util.Optional, got:\n" + ktText,
+                ktText.contains("import java.util.Optional"));
+            assertTrue("Expected import of DTO, got:\n" + ktText,
+                ktText.contains("import com.baomidou.mybatis3.domain.BlogTitleAgeDTO"));
+            assertFalse("Global JPA Optional mode must stay false",
+                settings.isJpaOptionalMode());
+        } finally {
+            settings.setJpaOptionalMode(previousOptional);
+        }
+    }
 }

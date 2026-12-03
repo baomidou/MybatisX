@@ -82,4 +82,13 @@ public interface ConditionFieldWrapper {
     String wrapperField(String originName, String name, String canonicalTypeText);
 
     String wrapperBetweenCondition(String fieldName, String begin, String end, String canonicalTypeText);
+
+    /**
+     * Whether JPA Optional return mode is enabled for this generation.
+     *
+     * @return true if single-entity returns should be wrapped in {@code Optional}
+     */
+    default boolean isOptionalMode() {
+        return false;
+    }
 }

@@ -59,6 +59,7 @@ public class KotlinMapperClassGenerateFactory extends MapperClassGenerateFactory
      */
     @Override
     public String generateMethodStr(String returnClassName) {
+        applyOptionalMode();
         initReturnTypeIfPresent(returnClassName);
         if (parameterDescriptor instanceof TxParameterDescriptor txParameterDescriptor) {
             List<TxParameter> effectiveParams = txParameterDescriptor.getEffectiveParameters(conditionFieldWrapper.getDefaultDateList());
@@ -139,6 +140,7 @@ public class KotlinMapperClassGenerateFactory extends MapperClassGenerateFactory
      */
     @NotNull
     public String generateKotlinMethodStr(@Nullable String returnClassName) {
+        applyOptionalMode();
         initReturnTypeIfPresent(returnClassName);
         String kotlinParams = formatKotlinParameters();
         String kotlinReturn = formatKotlinReturnType();
@@ -180,7 +182,7 @@ public class KotlinMapperClassGenerateFactory extends MapperClassGenerateFactory
 
     private String formatKotlinReturnType() {
         if (returnDescriptor instanceof TxReturnDescriptor txReturnDescriptor) {
-            if (txReturnDescriptor.isWrapperList()) {
+            if (txReturnDescriptor.isWrapperList() || txReturnDescriptor.isWrapperOptional()) {
                 return KotlinPsiUtils.toKotlinType(txReturnDescriptor.getSimpleName(), false);
             }
             List<String> qualifiedNames = txReturnDescriptor.getQualifiedName();

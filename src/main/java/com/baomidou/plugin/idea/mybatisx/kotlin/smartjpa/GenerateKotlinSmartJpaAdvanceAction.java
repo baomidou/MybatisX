@@ -5,6 +5,7 @@ import com.baomidou.plugin.idea.mybatisx.kotlin.util.KotlinPsiUtils;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.common.iftest.ConditionFieldWrapper;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.common.iftest.ConditionIfTestWrapper;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.TxField;
+import com.baomidou.plugin.idea.mybatisx.smartjpa.component.TxReturnDescriptor;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.TypeDescriptor;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.mapping.EntityMappingHolder;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.mapping.EntityMappingResolverFactory;
@@ -85,6 +86,7 @@ public class GenerateKotlinSmartJpaAdvanceAction extends PsiElementBaseIntention
                 return;
             }
             boolean isSelect = !returnDescriptor.getImportList().isEmpty();
+            boolean supportOptional = returnDescriptor instanceof TxReturnDescriptor txReturn && txReturn.isSingleEntitySelect();
 
             Optional<ConditionFieldWrapper> conditionFieldWrapperOptional = getConditionFieldWrapper(
                 project,
@@ -93,7 +95,8 @@ public class GenerateKotlinSmartJpaAdvanceAction extends PsiElementBaseIntention
                 platformGenerator.getResultFields(),
                 platformGenerator.getConditionFields(),
                 platformGenerator.getEntityClass(),
-                isSelect
+                isSelect,
+                supportOptional
             );
             if (conditionFieldWrapperOptional.isEmpty()) {
                 log.info("没找到合适的条件包装器, mapperClass: {}", mapperClass.getName());
@@ -163,9 +166,10 @@ public class GenerateKotlinSmartJpaAdvanceAction extends PsiElementBaseIntention
                                                                        List<String> resultFields,
                                                                        List<String> conditionFields,
                                                                        PsiClass entityClass,
-                                                                       boolean isSelect) {
+                                                                       boolean isSelect,
+                                                                       boolean supportOptional) {
         JpaAdvanceDialog jpaAdvanceDialog = new JpaAdvanceDialog(project);
-        jpaAdvanceDialog.initFields(conditionFields, resultFields, allFields, entityClass);
+        jpaAdvanceDialog.initFields(conditionFields, resultFields, allFields, entityClass, supportOptional);
         jpaAdvanceDialog.show();
 
         if (jpaAdvanceDialog.getExitCode() != Messages.YES) {
@@ -190,6 +194,7 @@ public class GenerateKotlinSmartJpaAdvanceAction extends PsiElementBaseIntention
         conditionIfTestWrapper.setGeneratorType(jpaAdvanceDialog.getGeneratorType());
         conditionIfTestWrapper.setDefaultDateList(jpaAdvanceDialog.getDefaultDate());
         conditionIfTestWrapper.setNewLine(jpaAdvanceDialog.getNewLine());
+        conditionIfTestWrapper.setOptionalMode(supportOptional && jpaAdvanceDialog.isOptionalMode());
         return Optional.of(conditionIfTestWrapper);
     }
 

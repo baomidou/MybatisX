@@ -2,6 +2,7 @@ package com.baomidou.plugin.idea.mybatisx.ui;
 
 import org.jetbrains.annotations.NotNull;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.TxField;
 import com.baomidou.plugin.idea.mybatisx.util.CollectionUtils;
 import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
@@ -59,8 +60,11 @@ public class SmartJpaAdvanceUI {
     private JScrollPane fieldsScrollPanel;
     private JRadioButton radioUseEntityClass;
     private JRadioButton radioCreateCustomClass;
+    private JRadioButton optionalOnRadioButton;
+    private JRadioButton optionalOffRadioButton;
     private JSpinner splitFieldSpiner;
     private JLabel nameLabel;
+    private JLabel optionalModeLabel;
     private JLabel scriptTypeLabel;
     private JLabel resultMapLabel;
     private JLabel splitNumberLabel;
@@ -141,16 +145,23 @@ public class SmartJpaAdvanceUI {
         includeAllResults(BASE_COLUMN_LIST);
 
         splitFieldSpiner.setValue(3);
+
+        boolean jpaOptionalMode = MybatisXSettings.getInstance().isJpaOptionalMode();
+        optionalOnRadioButton.setSelected(jpaOptionalMode);
+        optionalOffRadioButton.setSelected(!jpaOptionalMode);
     }
 
     private void applyTexts() {
         resultMapLabel.setText(MybatisXBundle.message("smartJpa.label.resultMap"));
         scriptTypeLabel.setText(MybatisXBundle.message("smartJpa.label.scriptType"));
         nameLabel.setText(MybatisXBundle.message("smartJpa.label.name"));
+        optionalModeLabel.setText(MybatisXBundle.message("smartJpa.label.optionalMode"));
         xmlGenerateType.setText(MybatisXBundle.message("smartJpa.radio.xml"));
         annotationScriptType.setText(MybatisXBundle.message("smartJpa.radio.annotation"));
         radioUseEntityClass.setText(MybatisXBundle.message("smartJpa.radio.useEntityClass"));
         radioCreateCustomClass.setText(MybatisXBundle.message("smartJpa.radio.createCustomClass"));
+        optionalOnRadioButton.setText(MybatisXBundle.message("smartJpa.radio.optionalOn"));
+        optionalOffRadioButton.setText(MybatisXBundle.message("smartJpa.radio.optionalOff"));
         resultFieldsLabel.setText(MybatisXBundle.message("smartJpa.label.resultFields"));
         includeRadioButton.setText(MybatisXBundle.message("smartJpa.radio.include"));
         allColumnRadioButton.setText(MybatisXBundle.message("smartJpa.radio.allColumn"));
@@ -235,9 +246,19 @@ public class SmartJpaAdvanceUI {
     }
 
     public void init(List<TxField> allFields, PsiClass entityClass, List<String> resultFields) {
+        init(allFields, entityClass, resultFields, true);
+    }
+
+    public void init(List<TxField> allFields, PsiClass entityClass, List<String> resultFields, boolean supportOptional) {
         this.allFields = allFields;
         this.resultFields = resultFields;
         this.entityClass = entityClass;
+        optionalOnRadioButton.setEnabled(supportOptional);
+        optionalOffRadioButton.setEnabled(supportOptional);
+    }
+
+    public boolean isOptionalMode() {
+        return optionalOnRadioButton.isSelected();
     }
 
     public List<String> getDefaultDate() {

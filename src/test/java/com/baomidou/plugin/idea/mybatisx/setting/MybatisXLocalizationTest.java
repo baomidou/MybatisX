@@ -138,6 +138,9 @@ public class MybatisXLocalizationTest extends LightJavaCodeInsightFixtureTestCas
             assertEquals("是", form.yesRadioButton.getText());
             assertEquals("否", form.noRadioButton.getText());
             assertEquals("JDK 17+ 文本块 (\"\"\" ... \"\"\")", form.jdk17PlusRadioButton.getText());
+            assertEquals("JPA Optional 模式", form.jpaOptionalLabel.getText());
+            assertEquals("开", form.jpaOptionalOnRadioButton.getText());
+            assertEquals("关", form.jpaOptionalOffRadioButton.getText());
             assertEquals("新建 Mapper 方法匹配关键字", ((TitledBorder) form.mainPanel.getBorder()).getTitle());
 
             // Apply persists selection and updates open SqlFormatterConfigurable & actions
@@ -171,6 +174,9 @@ public class MybatisXLocalizationTest extends LightJavaCodeInsightFixtureTestCas
             assertTrue(mainConfigurable.isModified());
             assertEquals("Mapper Icon", form.mapperIconLabel.getText());
             assertEquals("Bird", form.birdRadioButton.getText());
+            assertEquals("JPA Optional Mode", form.jpaOptionalLabel.getText());
+            assertEquals("On", form.jpaOptionalOnRadioButton.getText());
+            assertEquals("Off", form.jpaOptionalOffRadioButton.getText());
             mainConfigurable.apply();
 
             assertEquals(PluginLanguage.ENGLISH, settings.getLanguageOption());
@@ -194,15 +200,65 @@ public class MybatisXLocalizationTest extends LightJavaCodeInsightFixtureTestCas
 
     public void testGeneratorAndSmartJpaFormsInstantiateInBothLanguages() {
         MybatisXSettings settings = MybatisXSettings.getInstance();
-        settings.setLanguageOption(PluginLanguage.CHINESE);
-        assertNotNull(new TablePreviewUI().getRootPanel());
-        assertNotNull(new CodeGenerateUI().getRootPanel());
-        assertNotNull(new SmartJpaAdvanceUI().getRootPanel());
+        Boolean previousOptionalMode = settings.getJpaOptionalMode();
+        try {
+            settings.setJpaOptionalMode(null);
+            assertFalse("JPA Optional mode should default to disabled", settings.isJpaOptionalMode());
 
-        settings.setLanguageOption(PluginLanguage.ENGLISH);
-        assertNotNull(new TablePreviewUI().getRootPanel());
-        assertNotNull(new CodeGenerateUI().getRootPanel());
-        assertNotNull(new SmartJpaAdvanceUI().getRootPanel());
+            settings.setLanguageOption(PluginLanguage.CHINESE);
+            assertNotNull(new TablePreviewUI().getRootPanel());
+            assertNotNull(new CodeGenerateUI().getRootPanel());
+            SmartJpaAdvanceUI zhUi = new SmartJpaAdvanceUI();
+            assertNotNull(zhUi.getRootPanel());
+            assertFalse(zhUi.isOptionalMode());
+
+            settings.setJpaOptionalMode(Boolean.TRUE);
+            SmartJpaAdvanceUI overrideUi = new SmartJpaAdvanceUI();
+            assertTrue("Advance UI should initialize Optional mode from global setting", overrideUi.isOptionalMode());
+            extractField(overrideUi, "optionalOffRadioButton", javax.swing.JRadioButton.class).setSelected(true);
+            assertFalse(overrideUi.isOptionalMode());
+            assertTrue("Toggling Advance UI should not mutate global JPA Optional mode", settings.isJpaOptionalMode());
+
+            settings.setLanguageOption(PluginLanguage.ENGLISH);
+            assertNotNull(new TablePreviewUI().getRootPanel());
+            assertNotNull(new CodeGenerateUI().getRootPanel());
+            assertNotNull(new SmartJpaAdvanceUI().getRootPanel());
+        } finally {
+            settings.setJpaOptionalMode(previousOptionalMode);
+        }
+    }
+
+    public void testJpaOptionalSettingApplyAndReset() {
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        Boolean previousOptionalMode = settings.getJpaOptionalMode();
+        settings.setJpaOptionalMode(Boolean.FALSE);
+
+        MybatisConfigurable configurable = new MybatisConfigurable();
+        try {
+            configurable.createComponent();
+            configurable.reset();
+            MybatisSettingForm form = extractFormViaConfigurable(configurable);
+            assertNotNull(form);
+            assertFalse(form.jpaOptionalOnRadioButton.isSelected());
+            assertTrue(form.jpaOptionalOffRadioButton.isSelected());
+            assertFalse(configurable.isModified());
+
+            form.jpaOptionalOnRadioButton.setSelected(true);
+            assertTrue(configurable.isModified());
+
+            configurable.apply();
+            assertFalse(configurable.isModified());
+            assertTrue(settings.isJpaOptionalMode());
+
+            form.jpaOptionalOffRadioButton.setSelected(true);
+            assertTrue(configurable.isModified());
+            configurable.reset();
+            assertFalse(configurable.isModified());
+            assertTrue(form.jpaOptionalOnRadioButton.isSelected());
+        } finally {
+            configurable.disposeUIResources();
+            settings.setJpaOptionalMode(previousOptionalMode);
+        }
     }
 
     public void testSubmenuConfigurablesFollowPluginLanguage() {

@@ -13,7 +13,10 @@ import java.util.List;
  */
 public class TxReturnDescriptor implements TypeDescriptor {
 
+    private static final String JAVA_UTIL_OPTIONAL = "java.util.Optional";
+
     private boolean wrapperList = false;
+    private boolean wrapperOptional = false;
     /**
      * 返回类型的导入全称
      * 例如方法:
@@ -21,6 +24,10 @@ public class TxReturnDescriptor implements TypeDescriptor {
      * simpleName 指的是:  java.util.Collection
      */
     private List<String> qualifiedName;
+    /**
+     * 未包装 List / Optional 时的基础简单类型名称
+     */
+    private String baseSimpleName;
     /**
      * 返回类型的简单名称;
      * 例如方法:
@@ -41,8 +48,9 @@ public class TxReturnDescriptor implements TypeDescriptor {
     public static TxReturnDescriptor createCollectionByPsiClass(PsiClass psiClass) {
         TxReturnDescriptor txReturnDescriptor = new TxReturnDescriptor();
         txReturnDescriptor.qualifiedName = Arrays.asList("java.util.List", psiClass.getQualifiedName());
-        txReturnDescriptor.simpleName = "List<" + psiClass.getName() + ">";
+        txReturnDescriptor.baseSimpleName = psiClass.getName();
         txReturnDescriptor.wrapperList = true;
+        txReturnDescriptor.rebuildSimpleName();
         return txReturnDescriptor;
     }
 
@@ -55,8 +63,9 @@ public class TxReturnDescriptor implements TypeDescriptor {
     public static TxReturnDescriptor createByPsiClass(PsiClass psiClass) {
         TxReturnDescriptor txReturnDescriptor = new TxReturnDescriptor();
         txReturnDescriptor.qualifiedName = Collections.singletonList(psiClass.getQualifiedName());
-        txReturnDescriptor.simpleName = psiClass.getName();
+        txReturnDescriptor.baseSimpleName = psiClass.getName();
         txReturnDescriptor.wrapperList = false;
+        txReturnDescriptor.rebuildSimpleName();
         return txReturnDescriptor;
     }
 
@@ -70,17 +79,26 @@ public class TxReturnDescriptor implements TypeDescriptor {
     public static TxReturnDescriptor createByOrigin(String qualifiedName, String simpleName) {
         TxReturnDescriptor txReturnDescriptor = new TxReturnDescriptor();
         txReturnDescriptor.qualifiedName = StringUtils.isBlank(qualifiedName) ? Collections.emptyList() : Collections.singletonList(qualifiedName);
-        txReturnDescriptor.simpleName = simpleName;
+        txReturnDescriptor.baseSimpleName = simpleName;
         txReturnDescriptor.wrapperList = false;
+        txReturnDescriptor.rebuildSimpleName();
         return txReturnDescriptor;
     }
 
     @Override
     public List<String> getImportList() {
-        if (qualifiedName == null) {
-            return Collections.emptyList();
+        List<String> imports = new ArrayList<>();
+        if (wrapperOptional) {
+            imports.add(JAVA_UTIL_OPTIONAL);
         }
-        return qualifiedName;
+        if (qualifiedName != null) {
+            for (String item : qualifiedName) {
+                if (item != null && !imports.contains(item)) {
+                    imports.add(item);
+                }
+            }
+        }
+        return imports;
     }
 
     @Override
@@ -91,18 +109,52 @@ public class TxReturnDescriptor implements TypeDescriptor {
     @Override
     public void initResultType(String qualifiedName, String simpleName) {
         List<String> strings = new ArrayList<>();
-        strings.add(qualifiedName);
-        strings.addAll(this.qualifiedName);
-        this.qualifiedName = strings;
-        String simpleNameStr = simpleName;
-        if (wrapperList) {
-            simpleNameStr = "List<" + simpleName + ">";
+        if (qualifiedName != null) {
+            strings.add(qualifiedName);
         }
-        this.simpleName = simpleNameStr;
+        if (this.qualifiedName != null) {
+            for (String existing : this.qualifiedName) {
+                if (existing != null && !strings.contains(existing)) {
+                    strings.add(existing);
+                }
+            }
+        }
+        this.qualifiedName = strings;
+        this.baseSimpleName = simpleName;
+        rebuildSimpleName();
+    }
+
+    /**
+     * Whether this descriptor represents a single-entity select return type eligible for Optional wrapping.
+     */
+    public boolean isSingleEntitySelect() {
+        return !wrapperList && qualifiedName != null && !qualifiedName.isEmpty();
+    }
+
+    /**
+     * Enable or disable {@code Optional<...>} wrapping for single-entity select return types.
+     */
+    public void setWrapperOptional(boolean wrapperOptional) {
+        this.wrapperOptional = wrapperOptional && isSingleEntitySelect();
+        rebuildSimpleName();
+    }
+
+    private void rebuildSimpleName() {
+        if (wrapperList) {
+            this.simpleName = "List<" + baseSimpleName + ">";
+        } else if (wrapperOptional) {
+            this.simpleName = "Optional<" + baseSimpleName + ">";
+        } else {
+            this.simpleName = baseSimpleName;
+        }
     }
 
     public boolean isWrapperList() {
         return wrapperList;
+    }
+
+    public boolean isWrapperOptional() {
+        return wrapperOptional;
     }
 
     public List<String> getQualifiedName() {

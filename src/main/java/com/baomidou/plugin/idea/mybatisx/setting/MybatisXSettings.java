@@ -59,6 +59,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private Boolean useJdk17TextBlock;
     /**
+     * JPA 风格方法生成是否启用 Optional 返回模式（默认关闭）
+     */
+    private Boolean jpaOptionalMode;
+    /**
      * 插件界面语言偏好（默认跟随编辑器语言，可切换英语或简体中文）
      */
     private String language;
@@ -105,6 +109,9 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         if (service.useJdk17TextBlock == null) {
             service.useJdk17TextBlock = Boolean.TRUE;
         }
+        if (service.jpaOptionalMode == null) {
+            service.jpaOptionalMode = Boolean.FALSE;
+        }
         if (service.language == null) {
             service.language = PluginLanguage.FOLLOW_IDE.name();
         }
@@ -141,6 +148,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
 
     public boolean isUseJdk17TextBlock() {
         return !Boolean.FALSE.equals(useJdk17TextBlock);
+    }
+
+    public boolean isJpaOptionalMode() {
+        return Boolean.TRUE.equals(jpaOptionalMode);
     }
 
     public boolean isSqlFormatterEnabled() {

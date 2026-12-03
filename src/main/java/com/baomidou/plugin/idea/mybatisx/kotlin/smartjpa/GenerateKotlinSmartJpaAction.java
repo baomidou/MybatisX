@@ -31,7 +31,8 @@ public class GenerateKotlinSmartJpaAction extends GenerateKotlinSmartJpaAdvanceA
                                                                        List<String> resultFields,
                                                                        List<String> conditionFields,
                                                                        PsiClass entityClass,
-                                                                       boolean isSelect) {
+                                                                       boolean isSelect,
+                                                                       boolean supportOptional) {
         return Optional.of(new NeverContainsFieldWrapper(project, allFields));
     }
 

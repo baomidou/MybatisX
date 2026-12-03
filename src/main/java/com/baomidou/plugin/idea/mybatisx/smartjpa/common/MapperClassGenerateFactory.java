@@ -1,6 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.smartjpa.common;
 
 import com.baomidou.plugin.idea.mybatisx.smartjpa.common.iftest.ConditionFieldWrapper;
+import com.baomidou.plugin.idea.mybatisx.smartjpa.component.TxReturnDescriptor;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.TypeDescriptor;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.util.Importer;
 import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
@@ -65,7 +66,15 @@ public class MapperClassGenerateFactory {
         return false;
     }
 
+    protected void applyOptionalMode() {
+        if (returnDescriptor instanceof TxReturnDescriptor txReturnDescriptor) {
+            boolean optionalMode = conditionFieldWrapper != null && conditionFieldWrapper.isOptionalMode();
+            txReturnDescriptor.setWrapperOptional(optionalMode);
+        }
+    }
+
     public String generateMethodStr(String returnClassName) {
+        applyOptionalMode();
         if (returnClassName != null) {
             String simpleName = null;
             int beginIndex = returnClassName.lastIndexOf(".");

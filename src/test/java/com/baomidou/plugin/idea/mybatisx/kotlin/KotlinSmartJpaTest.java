@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.kotlin;
 
+import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.intellij.psi.PsiFile;
 import org.junit.Test;
 
@@ -248,5 +249,53 @@ public class KotlinSmartJpaTest extends BaseKotlinIntentionTest {
                 "}\n");
         assertTrue("Should not be available inside non-interface class",
             findIntention(INTENTION_GENERATE_SQL).isEmpty());
+    }
+
+    @Test
+    public void testGlobalOptionalModeForKotlinSelectOneAndList() {
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        Boolean previous = settings.getJpaOptionalMode();
+        settings.setJpaOptionalMode(Boolean.TRUE);
+        try {
+            addMybatisAndPersistenceStubs();
+            addKotlinBlogEntity();
+
+            PsiFile xmlFile = createMapperXml("com.baomidou.mybatis3.mapper.OptionalMapper", "com.baomidou.mybatis3.domain.Blog");
+
+            myFixture.configureByText("OptionalMapper.kt",
+                "package com.baomidou.mybatis3.mapper\n\n" +
+                    "import com.baomidou.mybatisplus.core.mapper.BaseMapper\n" +
+                    "import com.baomidou.mybatis3.domain.Blog\n\n" +
+                    "interface OptionalMapper : BaseMapper<Blog> {\n" +
+                    "    fun selectOneById<caret>\n" +
+                    "}\n");
+            invokeIntention(INTENTION_GENERATE_SQL);
+
+            String ktOneText = myFixture.getFile().getText();
+            assertTrue("Expected Optional<Blog> return in Kotlin, got:\n" + ktOneText,
+                ktOneText.contains("fun selectOneById(@Param(\"id\") id: Long?): Optional<Blog>"));
+            assertTrue("Expected import java.util.Optional in Kotlin, got:\n" + ktOneText,
+                ktOneText.contains("import java.util.Optional"));
+            assertTrue("Expected XML select to keep BaseResultMap, got:\n" + xmlFile.getText(),
+                xmlFile.getText().contains("<select id=\"selectOneById\" resultMap=\"BaseResultMap\">"));
+
+            createMapperXml("com.baomidou.mybatis3.mapper.OptionalListMapper", "com.baomidou.mybatis3.domain.Blog");
+            myFixture.configureByText("OptionalListMapper.kt",
+                "package com.baomidou.mybatis3.mapper\n\n" +
+                    "import com.baomidou.mybatisplus.core.mapper.BaseMapper\n" +
+                    "import com.baomidou.mybatis3.domain.Blog\n\n" +
+                    "interface OptionalListMapper : BaseMapper<Blog> {\n" +
+                    "    selectById<caret>\n" +
+                    "}\n");
+            invokeIntention(INTENTION_GENERATE_SQL);
+
+            String ktListText = myFixture.getFile().getText();
+            assertTrue("Expected List<Blog> for selectById in Kotlin even when Optional mode is on, got:\n" + ktListText,
+                ktListText.contains("fun selectById(@Param(\"id\") id: Long?): List<Blog>"));
+            assertFalse("Should not import java.util.Optional for List return, got:\n" + ktListText,
+                ktListText.contains("import java.util.Optional"));
+        } finally {
+            settings.setJpaOptionalMode(previous);
+        }
     }
 }

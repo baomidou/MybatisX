@@ -63,6 +63,8 @@ public class ConditionIfTestWrapper implements ConditionFieldWrapper {
     @Setter
     private List<String> defaultDateList;
     private int newLine;
+    @Setter
+    private boolean optionalMode;
 
     /**
      * Instantiates a new Condition if test wrapper.
@@ -229,5 +231,10 @@ public class ConditionIfTestWrapper implements ConditionFieldWrapper {
             newLine = DEFAULT_NEWLINE_VALUE;
         }
         this.newLine = newLine;
+    }
+
+    @Override
+    public boolean isOptionalMode() {
+        return optionalMode;
     }
 }

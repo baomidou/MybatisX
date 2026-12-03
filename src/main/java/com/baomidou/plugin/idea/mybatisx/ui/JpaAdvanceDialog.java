@@ -81,6 +81,19 @@ public class JpaAdvanceDialog extends DialogWrapper {
      * @param entityClass     the entity class
      */
     public void initFields(List<String> conditionFields, List<String> resultFields, List<TxField> allFields, PsiClass entityClass) {
+        initFields(conditionFields, resultFields, allFields, entityClass, true);
+    }
+
+    /**
+     * Init fields.
+     *
+     * @param conditionFields the condition fields
+     * @param resultFields    the result fields
+     * @param allFields       the all fields
+     * @param entityClass     the entity class
+     * @param supportOptional whether single-entity Optional wrapping applies
+     */
+    public void initFields(List<String> conditionFields, List<String> resultFields, List<TxField> allFields, PsiClass entityClass, boolean supportOptional) {
         if (!conditionFields.isEmpty()) {
             JPanel conditionPanel = smartJpaAdvanceUI.getConditionPanel();
             // 默认 5 列
@@ -102,7 +115,7 @@ public class JpaAdvanceDialog extends DialogWrapper {
                 conditionPanel.add(checkBox, constraints);
             }
         }
-        smartJpaAdvanceUI.init(allFields, entityClass, resultFields);
+        smartJpaAdvanceUI.init(allFields, entityClass, resultFields, supportOptional);
 
     }
 
@@ -154,5 +167,9 @@ public class JpaAdvanceDialog extends DialogWrapper {
 
     public int getNewLine() {
         return smartJpaAdvanceUI.getNewLine();
+    }
+
+    public boolean isOptionalMode() {
+        return smartJpaAdvanceUI.isOptionalMode();
     }
 }

@@ -1,6 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.smartjpa.common.iftest;
 
 import com.baomidou.plugin.idea.mybatisx.dom.model.Mapper;
+import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.common.MapperClassGenerateFactory;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.common.appender.JdbcTypeUtils;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.TxField;
@@ -115,5 +116,10 @@ public class NeverContainsFieldWrapper implements ConditionFieldWrapper {
     @Override
     public String wrapperBetweenCondition(String fieldName, String begin, String end, String canonicalTypeText) {
         return canonicalTypeText;
+    }
+
+    @Override
+    public boolean isOptionalMode() {
+        return MybatisXSettings.getInstance().isJpaOptionalMode();
     }
 }
