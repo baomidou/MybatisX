@@ -95,22 +95,22 @@ public class ClassGenerateDialogWrapper extends DialogWrapper {
             );
             return;
         }
-        page = page + 1;
-        setOKButtonText(MybatisXBundle.message("generator.button.finish"));
-        previousAction.setEnabled(true);
-
         TemplatesSettings templatesSettings = TemplatesSettings.getInstance(project);
         final TemplateContext templateContext = templatesSettings.getTemplateConfigs();
         final Map<String, ConfigSetting> settingMap = templatesSettings.getTemplateSettingMap();
         if (settingMap.isEmpty()) {
             throw new RuntimeException("无法获取模板");
         }
+        int nextPage = page + 1;
         codeGenerateUI.fillData(project,
             generateConfig,
             domainInfo,
             templateContext.getTemplateName(),
             settingMap);
-        switchPage(page);
+        switchPage(nextPage);
+        page = nextPage;
+        setOKButtonText(MybatisXBundle.message("generator.button.finish"));
+        previousAction.setEnabled(true);
 
     }
 

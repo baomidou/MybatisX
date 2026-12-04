@@ -35,41 +35,12 @@ repositories {
 group = providers.gradleProperty("pluginGroup").get()
 version = providers.gradleProperty("pluginVersion").get()
 
-// =========================================================================
-// Freemarker Shade
-// 把 freemarker-2.3.35.jar 拆出插件不用的 freemarker.ext / tools /
-// cache.soft / log 子包，替换为单 shaded jar 供 bundled 进 plugin lib。
-// 用户模板的 #list/#if 等 freemarker 能力永不剥离。
-// =========================================================================
-val freemarkerShadeConfiguration = configurations.detachedConfiguration()
-
-fun freemarkerShadeConfiguration(dependency: String) {
-    freemarkerShadeConfiguration.dependencies.add(dependencies.create(dependency))
-}
-
-tasks.register<Jar>("shadedFreemarker") {
-    val fmFiles = freemarkerShadeConfiguration.resolve()
-    from(zipTree(fmFiles.first())) {
-        exclude("freemarker/ext/**")
-        exclude("freemarker/tools/**")
-        exclude("freemarker/cache/soft/**")
-        exclude("freemarker/log/**")
-    }
-    archiveFileName.set("freemarker-shaded.jar")
-    destinationDirectory.set(layout.buildDirectory.dir("shaded"))
-    outputs.cacheIf { true }
-}
-
-val shadedFreemarkerProvider = tasks.named<Jar>("shadedFreemarker").flatMap { it.archiveFile }
-
 dependencies {
     implementation("com.softwareloop:mybatis-generator-lombok-plugin:1.0")
     implementation("io.github.kostaskougios:cloning:1.13.0")
     implementation("org.mybatis.generator:mybatis-generator-core:1.4.0")
-    implementation(files(shadedFreemarkerProvider))
+    implementation("org.freemarker:freemarker:2.3.35")
     implementation("com.itranswarp:compiler:1.0")
-
-    freemarkerShadeConfiguration("org.freemarker:freemarker:2.3.35")
 
     testImplementation("junit:junit:4.13.1")
     testImplementation("commons-io:commons-io:2.22.0")
