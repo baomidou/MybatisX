@@ -52,6 +52,7 @@ import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.Enumeration;
 import java.util.List;
 import java.util.Map;
@@ -97,12 +98,19 @@ public class CodeGenerateUI {
     private String selectedTemplateName;
     private boolean refresh = false;
     private boolean initRadioTemplates = false;
+    private boolean updatingTemplateSelection = false;
     private GenerateConfig currentGenerateConfig;
     private String currentDefaultsTemplatesName;
     private Map<String, ConfigSetting> currentTemplateSettingMap;
     private final JBLabel domainTemplateNoticeLabel = new JBLabel();
+    private final Map<TemplateAnnotationType, JRadioButton> annotationButtons = new EnumMap<>(TemplateAnnotationType.class);
 
     public CodeGenerateUI() {
+        annotationButtons.put(TemplateAnnotationType.NONE, noneRadioButton);
+        annotationButtons.put(TemplateAnnotationType.MYBATIS_PLUS3, mybatisPlus3RadioButton);
+        annotationButtons.put(TemplateAnnotationType.MYBATIS_PLUS2, mybatisPlus2RadioButton);
+        annotationButtons.put(TemplateAnnotationType.JPA, JPARadioButton);
+
         domainTemplateNoticeLabel.setIcon(AllIcons.General.Information);
         domainTemplateNoticeLabel.setForeground(UIUtil.getContextHelpForeground());
         domainTemplateNoticeLabel.setBorder(JBUI.Borders.empty(2, 0));
@@ -141,73 +149,46 @@ public class CodeGenerateUI {
         this.project = project;
         this.domainInfo = domainInfo;
 
-        // 选择注解还是XML
         selectAnnotation(generateConfig.getAnnotationType());
-        // 是否需要字段注释
-        if (generateConfig.isNeedsComment()) {
-            commentCheckBox.setSelected(true);
-        }
-        // 是否需要生成默认的模型类
+        commentCheckBox.setSelected(generateConfig.isNeedsComment());
         if (generateConfig.isNeedsModel() != null) {
             needsModelCheckBox.setSelected(generateConfig.isNeedsModel());
         }
-        // 是否实现Serializable接口
-        if (generateConfig.isNeedSerializable()) {
-            serializableCheckBox.setSelected(true);
-        }
+        serializableCheckBox.setSelected(generateConfig.isNeedSerializable());
+        needJdbcTypeCheckBox.setSelected(generateConfig.isNeedJdbcType());
+        toStringHashCodeEqualsCheckBox.setSelected(generateConfig.isNeedToStringHashcodeEquals());
+        lombokCheckBox.setSelected(generateConfig.isUseLombokPlugin());
+        actualColumnCheckBox.setSelected(generateConfig.isUseActualColumns());
+        JSR310DateAPICheckBox.setSelected(generateConfig.isJsr310Support());
+        useActualColumnAnnotationInjectCheckBox.setSelected(generateConfig.isUseActualColumnAnnotationInject());
 
-        // 是否实现生成jdbcType
-        if (generateConfig.isNeedJdbcType()) {
-            needJdbcTypeCheckBox.setSelected(true);
-        }
-
-        // 需要生成 toString/hashcode/equals
-        if (generateConfig.isNeedToStringHashcodeEquals()) {
-            toStringHashCodeEqualsCheckBox.setSelected(true);
-        }
-        // 使用lombok 注解生成实体类
-        if (generateConfig.isUseLombokPlugin()) {
-            lombokCheckBox.setSelected(true);
-        }
-        // 使用数据库的字段作为列名
-        if (generateConfig.isUseActualColumns()) {
-            actualColumnCheckBox.setSelected(true);
-        }
-        // 使用LocalDate
-        if (generateConfig.isJsr310Support()) {
-            JSR310DateAPICheckBox.setSelected(true);
-        }
-        // 使用实际的列名注解
-        if (generateConfig.isUseActualColumnAnnotationInject()) {
-            useActualColumnAnnotationInjectCheckBox.setSelected(true);
-        }
         fillTypeMapping(generateConfig.getTypeMapping());
-        // 初始化表格, 用于展示要生成的文件模块
         initTemplates(generateConfig, defaultsTemplatesName, templateSettingMap);
-        // 如果没有选择过, 就用上次选中的模板名称
     }
 
     private void selectDefaultTemplateRadio(List<TemplateSettingDTO> list, String templatesName) {
-        // 选择默认的模板, 或者记忆的模板
-        if (StringUtils.isEmpty(templatesName)) {
-            final Enumeration<AbstractButton> elements = templateButtonGroup.getElements();
+        String targetName = templatesName;
+        if (StringUtils.isEmpty(targetName)) {
+            Enumeration<AbstractButton> elements = templateButtonGroup.getElements();
             if (elements.hasMoreElements()) {
-                final AbstractButton abstractButton = elements.nextElement();
-                templatesName = abstractButton.getText();
+                targetName = elements.nextElement().getText();
             }
         }
-        // 如果找不到, 并且无法选中默认模板就不选择了
-        if (templatesName == null) {
+        if (targetName == null) {
             return;
         }
-        final Enumeration<AbstractButton> elements = templateButtonGroup.getElements();
-        while (elements.hasMoreElements()) {
-            final AbstractButton abstractButton = elements.nextElement();
-            final String text = abstractButton.getText();
-            if (templatesName.equals(text)) {
-                abstractButton.setSelected(true);
-                break;
+        updatingTemplateSelection = true;
+        try {
+            Enumeration<AbstractButton> elements = templateButtonGroup.getElements();
+            while (elements.hasMoreElements()) {
+                AbstractButton button = elements.nextElement();
+                if (targetName.equals(button.getText())) {
+                    button.setSelected(true);
+                    break;
+                }
             }
+        } finally {
+            updatingTemplateSelection = false;
         }
         initSelectedModuleTable(list, domainInfo.getModulePath());
     }
@@ -221,7 +202,6 @@ public class CodeGenerateUI {
         this.currentGenerateConfig = generateConfig;
         this.currentDefaultsTemplatesName = defaultsTemplatesName;
         this.currentTemplateSettingMap = templateSettingMap;
-        // 使用上一次生成代码的模板名称
         this.selectedTemplateName = determineTemplateName(templateSettingMap, generateConfig.getTemplatesName());
 
         if (templateExtraPanel.getComponentCount() == 0) {
@@ -236,11 +216,15 @@ public class CodeGenerateUI {
         updateTemplateRadioTooltips(templateSettingMap);
 
         if (attachListeners) {
-            final ItemListener itemListener = initItemListener();
-            final Enumeration<AbstractButton> radios = templateButtonGroup.getElements();
+            ItemListener itemListener = e -> {
+                if (!updatingTemplateSelection && e.getStateChange() == ItemEvent.SELECTED
+                    && e.getItem() instanceof JRadioButton radioButton) {
+                    onTemplateRadioSelected(radioButton.getText());
+                }
+            };
+            Enumeration<AbstractButton> radios = templateButtonGroup.getElements();
             while (radios.hasMoreElements()) {
-                final JRadioButton radioButton = (JRadioButton) radios.nextElement();
-                radioButton.addItemListener(itemListener);
+                radios.nextElement().addItemListener(itemListener);
             }
         }
         if (StringUtils.isEmpty(selectedTemplateName)) {
@@ -257,88 +241,57 @@ public class CodeGenerateUI {
         updateDomainTemplateOptionState(configSetting);
     }
 
-    private ItemListener initItemListener() {
-        return new ItemListener() {
+    private void onTemplateRadioSelected(String templatesName) {
+        ConfigSetting configSetting = resolveTemplateSetting(templatesName);
+        List<ModuleInfoGo> moduleUIInfoList = buildModuleUIInfos(templatesName, configSetting.getTemplateSettingDTOList());
+        initMemoryModuleTable(moduleUIInfoList);
+        selectedTemplateName = templatesName;
+        updateDomainTemplateOptionState(configSetting);
+    }
 
-            @Override
-            public void itemStateChanged(ItemEvent e) {
-                final JRadioButton jRadioButton = (JRadioButton) e.getItem();
-                // 只接受选择事件
-                if (e.getStateChange() != ItemEvent.SELECTED) {
-                    return;
-                }
-                String templatesName = jRadioButton.getText();
-                ConfigSetting configSetting = buildTemplatesSettings(templatesName);
-                List<ModuleInfoGo> moduleUIInfoList = buildModuleUIInfos(templatesName, configSetting.getTemplateSettingDTOList());
-                initMemoryModuleTable(moduleUIInfoList);
-                selectedTemplateName = jRadioButton.getText();
-                updateDomainTemplateOptionState(configSetting);
+    private List<ModuleInfoGo> buildModuleUIInfos(String templatesName, List<TemplateSettingDTO> list) {
+        if (!refresh && currentGenerateConfig != null && templatesName.equals(currentGenerateConfig.getTemplatesName())) {
+            List<ModuleInfoGo> savedList = currentGenerateConfig.getModuleUIInfoList();
+            if (isValidModuleInfoList(savedList)) {
+                return savedList;
             }
+        }
+        List<ModuleInfoGo> moduleUIInfoList = new ArrayList<>(list.size());
+        for (TemplateSettingDTO dto : list) {
+            moduleUIInfoList.add(createItem(domainInfo.getModulePath(), dto));
+        }
+        return moduleUIInfoList;
+    }
 
-            private List<ModuleInfoGo> buildModuleUIInfos(String templatesName, List<TemplateSettingDTO> list) {
-                List<ModuleInfoGo> moduleUIInfoList = null;
-                // 1. 优先选择默认的
-                if (!refresh && currentGenerateConfig != null && templatesName.equals(currentGenerateConfig.getTemplatesName())) {
-                    moduleUIInfoList = currentGenerateConfig.getModuleUIInfoList();
-                    // 如果默认选择的数据是历史版本, 则重置为空. 使用插件的最新默认配置
-                    boolean check = checkModuleInfo(moduleUIInfoList);
-                    if (!check) {
-                        moduleUIInfoList = null;
-                    }
-                }
-                // 2. 其次根据选择的模板名称来决定使用哪个模板
-                if (moduleUIInfoList == null) {
-                    moduleUIInfoList = buildByTemplates(list, domainInfo.getModulePath());
-                }
-                return moduleUIInfoList;
+    private boolean isValidModuleInfoList(List<ModuleInfoGo> moduleUIInfoList) {
+        if (CollectionUtils.isEmpty(moduleUIInfoList)) {
+            return false;
+        }
+        for (ModuleInfoGo info : moduleUIInfoList) {
+            if (info.getFileNameWithSuffix() == null
+                || info.getModulePath() == null
+                || info.getEncoding() == null
+                || info.getFileName() == null
+                || info.getConfigName() == null
+                || info.getBasePath() == null
+                || info.getPackageName() == null
+                || info.getConfigFileName() == null) {
+                return false;
             }
+        }
+        return true;
+    }
 
-            private boolean checkModuleInfo(List<ModuleInfoGo> moduleUIInfoList) {
-                if (CollectionUtils.isEmpty(moduleUIInfoList)) {
-                    return false;
-                }
-                for (ModuleInfoGo moduleInfoGo : moduleUIInfoList) {
-                    if (moduleInfoGo.getFileNameWithSuffix() == null ||
-                        moduleInfoGo.getModulePath() == null ||
-                        moduleInfoGo.getEncoding() == null ||
-                        moduleInfoGo.getFileName() == null ||
-                        moduleInfoGo.getConfigName() == null ||
-                        moduleInfoGo.getBasePath() == null ||
-                        moduleInfoGo.getPackageName() == null ||
-                        moduleInfoGo.getConfigFileName() == null) {
-                        return false;
-                    }
-                }
-                return true;
-            }
-
-            private ConfigSetting buildTemplatesSettings(String templatesName) {
-                ConfigSetting configSetting = null;
-                // 选择选定的模板
-                if (!StringUtils.isEmpty(templatesName)) {
-                    configSetting = currentTemplateSettingMap.get(templatesName);
-                }
-                // 选择默认模板
-                if (configSetting == null && !StringUtils.isEmpty(currentDefaultsTemplatesName)) {
-                    configSetting = currentTemplateSettingMap.get(currentDefaultsTemplatesName);
-                }
-                // 默认模板没有设置, 或者默认模板改了新的名字, 找到values的第一条记录
-                if (configSetting == null) {
-                    configSetting = currentTemplateSettingMap.values().iterator().next();
-                }
-                return configSetting;
-            }
-
-            private List<ModuleInfoGo> buildByTemplates(List<TemplateSettingDTO> list, String modulePath) {
-                List<ModuleInfoGo> moduleUIInfoList = new ArrayList<>(list.size());
-                // 添加列的内容
-                for (TemplateSettingDTO templateSettingDTO : list) {
-                    ModuleInfoGo item = createItem(modulePath, templateSettingDTO);
-                    moduleUIInfoList.add(item);
-                }
-                return moduleUIInfoList;
-            }
-        };
+    private ConfigSetting resolveTemplateSetting(String templatesName) {
+        ConfigSetting configSetting = !StringUtils.isEmpty(templatesName)
+            ? currentTemplateSettingMap.get(templatesName)
+            : null;
+        if (configSetting == null && !StringUtils.isEmpty(currentDefaultsTemplatesName)) {
+            configSetting = currentTemplateSettingMap.get(currentDefaultsTemplatesName);
+        }
+        return configSetting != null
+            ? configSetting
+            : currentTemplateSettingMap.values().iterator().next();
     }
 
     private void initPanel(TableView<ModuleInfoGo> tableView,
@@ -469,37 +422,26 @@ public class CodeGenerateUI {
     }
 
     private AbstractButton findSelectedTemplateName() {
-        AbstractButton selectedButton = null;
         Enumeration<AbstractButton> elements = templateButtonGroup.getElements();
         while (elements.hasMoreElements()) {
             AbstractButton abstractButton = elements.nextElement();
             if (abstractButton.isSelected()) {
-                selectedButton = abstractButton;
+                return abstractButton;
             }
         }
-        return selectedButton;
+        return null;
     }
 
     private void initMemoryModuleTable(List<ModuleInfoGo> list) {
-        // 扩展面板的列表内容
-        // 移除所有行, 重新刷新
-        for (int rowCount = model.getRowCount(); rowCount > 0; rowCount--) {
-            model.removeRow(rowCount - 1);
-        }
-
-        // 添加列的内容
+        List<ModuleInfoGo> rows = new ArrayList<>(list.size());
         for (ModuleInfoGo item : list) {
-            // 忽略为空的设置
             if (item == null) {
                 continue;
             }
             // domain 域特殊处理, 不可更改
-            if (DOMAIN.equals(item.getConfigName())) {
-                item = createItemX(item);
-            }
-            model.addRow(item);
+            rows.add(DOMAIN.equals(item.getConfigName()) ? createItemX(item) : item);
         }
-
+        model.setItems(rows);
     }
 
     @NotNull
@@ -523,17 +465,9 @@ public class CodeGenerateUI {
         if (CollectionUtils.isEmpty(list)) {
             return;
         }
-        // 扩展面板的列表内容
-        // 移除所有行, 重新刷新
-        for (int rowCount = model.getRowCount(); rowCount > 0; rowCount--) {
-            model.removeRow(rowCount - 1);
-        }
-
-        List<ModuleInfoGo> moduleInfoGoList = new ArrayList<>();
-        // 添加列的内容
+        List<ModuleInfoGo> moduleInfoGoList = new ArrayList<>(list.size());
         for (TemplateSettingDTO templateSettingDTO : list) {
-            ModuleInfoGo item = createItem(modulePath, templateSettingDTO);
-            moduleInfoGoList.add(item);
+            moduleInfoGoList.add(createItem(modulePath, templateSettingDTO));
         }
         initMemoryModuleTable(moduleInfoGoList);
     }
@@ -557,34 +491,17 @@ public class CodeGenerateUI {
      * 选择注解类型
      */
     private void selectAnnotation(String annotationType) {
-        if (annotationType == null) {
-            noneRadioButton.setSelected(true);
-            return;
-        }
-        TemplateAnnotationType templateAnnotationType = TemplateAnnotationType.valueOf(annotationType);
-        if (templateAnnotationType == TemplateAnnotationType.JPA) {
-            JPARadioButton.setSelected(true);
-        } else if (templateAnnotationType == TemplateAnnotationType.MYBATIS_PLUS3) {
-            mybatisPlus3RadioButton.setSelected(true);
-        } else if (templateAnnotationType == TemplateAnnotationType.MYBATIS_PLUS2) {
-            mybatisPlus2RadioButton.setSelected(true);
-        } else {
-            noneRadioButton.setSelected(true);
-        }
+        TemplateAnnotationType type = annotationType == null
+            ? TemplateAnnotationType.NONE
+            : TemplateAnnotationType.valueOf(annotationType);
+        annotationButtons.getOrDefault(type, noneRadioButton).setSelected(true);
     }
 
     public void refreshGenerateConfig(GenerateConfig generateConfig) {
-
         List<ModuleInfoGo> moduleUIInfoList = IntStream.range(0, model.getRowCount())
             .mapToObj(model::getRowValue)
             .collect(Collectors.toList());
         generateConfig.setModuleUIInfoList(moduleUIInfoList);
-        // 从1.4.7起改为基于模板生成, 所以不再需要那么多针对mapper的插件了
-//        generateConfig.setOffsetLimit(pageCheckBox.isSelected());
-//        generateConfig.setNeedForUpdate(toStringHashCodeEqualsCheckBox.isSelected());
-//        generateConfig.setNeedMapperAnnotation(mapperAnnotationCheckBox.isSelected());
-//        generateConfig.setRepositoryAnnotation(repositoryAnnotationCheckBox.isSelected());
-//        generateConfig.setNeedMapperAnnotation(mapperAnnotationCheckBox.isSelected());
         generateConfig.setNeedsComment(commentCheckBox.isSelected());
         generateConfig.setNeedsModel(needsModelCheckBox.isSelected());
         generateConfig.setNeedSerializable(serializableCheckBox.isSelected());
@@ -595,27 +512,11 @@ public class CodeGenerateUI {
         generateConfig.setUseActualColumnAnnotationInject(useActualColumnAnnotationInjectCheckBox.isSelected());
         generateConfig.setJsr310Support(JSR310DateAPICheckBox.isSelected());
         Object selectedMapping = typeMappingComboBox.getSelectedItem();
-        if (selectedMapping instanceof TypeMappingOption option) {
-            generateConfig.setTypeMapping(option.getFileName());
-        } else {
-            generateConfig.setTypeMapping(null);
-        }
+        generateConfig.setTypeMapping(selectedMapping instanceof TypeMappingOption option ? option.getFileName() : null);
+        generateConfig.setAnnotationType(findAnnotationType());
 
-
-        String annotationTypeName = findAnnotationType();
-        generateConfig.setAnnotationType(annotationTypeName);
-
-        String templatesName = null;
-        final Enumeration<AbstractButton> elements = templateButtonGroup.getElements();
-        while (elements.hasMoreElements()) {
-            final AbstractButton abstractButton = elements.nextElement();
-            if (abstractButton.isSelected()) {
-                templatesName = abstractButton.getText();
-                break;
-            }
-        }
-        generateConfig.setTemplatesName(templatesName);
-
+        AbstractButton selectedTemplateButton = findSelectedTemplateName();
+        generateConfig.setTemplatesName(selectedTemplateButton != null ? selectedTemplateButton.getText() : null);
     }
 
     private void fillTypeMapping(String savedFileName) {
@@ -633,20 +534,12 @@ public class CodeGenerateUI {
 
     @Nullable
     private String findAnnotationType() {
-        String annotationTypeName = null;
-        if (noneRadioButton.isSelected()) {
-            annotationTypeName = TemplateAnnotationType.NONE.name();
+        for (Map.Entry<TemplateAnnotationType, JRadioButton> entry : annotationButtons.entrySet()) {
+            if (entry.getValue().isSelected()) {
+                return entry.getKey().name();
+            }
         }
-        if (annotationTypeName == null && JPARadioButton.isSelected()) {
-            annotationTypeName = TemplateAnnotationType.JPA.name();
-        }
-        if (annotationTypeName == null && mybatisPlus3RadioButton.isSelected()) {
-            annotationTypeName = TemplateAnnotationType.MYBATIS_PLUS3.name();
-        }
-        if (annotationTypeName == null && mybatisPlus2RadioButton.isSelected()) {
-            annotationTypeName = TemplateAnnotationType.MYBATIS_PLUS2.name();
-        }
-        return annotationTypeName;
+        return null;
     }
 
     private class MyBaitsXModuleInfo extends ColumnInfo<ModuleInfoGo, String> {

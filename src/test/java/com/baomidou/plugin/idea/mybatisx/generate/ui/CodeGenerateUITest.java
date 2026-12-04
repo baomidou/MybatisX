@@ -137,6 +137,32 @@ public class CodeGenerateUITest extends LightJavaCodeInsightFixtureTestCase {
         assertTrue(noticeLabel.isVisible());
     }
 
+    public void testAnnotationRoundTripBooleanResetAndDomainTableValues() {
+        CodeGenerateUI ui = new CodeGenerateUI();
+        DomainInfo domainInfo = createDomainInfo();
+        Map<String, ConfigSetting> settings = new LinkedHashMap<>();
+        settings.put("custom-domain",
+            createConfigSetting("custom-domain", "domain", "domain.ftl", Set.of("domain.ftl")));
+
+        for (TemplateAnnotationType type : TemplateAnnotationType.values()) {
+            GenerateConfig config = new GenerateConfig();
+            config.setAnnotationType(type.name());
+            config.setUseLombokPlugin(type == TemplateAnnotationType.JPA);
+            config.setNeedsComment(type == TemplateAnnotationType.MYBATIS_PLUS3);
+            config.setTemplatesName("custom-domain");
+
+            ui.fillData(getProject(), config, domainInfo, "custom-domain", settings);
+
+            GenerateConfig refreshed = new GenerateConfig();
+            ui.refreshGenerateConfig(refreshed);
+            assertEquals(type.name(), refreshed.getAnnotationType());
+            assertEquals(type == TemplateAnnotationType.JPA, refreshed.isUseLombokPlugin());
+            assertEquals(type == TemplateAnnotationType.MYBATIS_PLUS3, refreshed.isNeedsComment());
+            assertEquals(1, ui.model.getRowCount());
+            assertEquals("com.example.domain", ui.model.getValueAt(0, 3));
+        }
+    }
+
     private static JRadioButton findTemplateRadio(CodeGenerateUI ui, String name) {
         ButtonGroup group = extractField(ui, "templateButtonGroup", ButtonGroup.class);
         Enumeration<AbstractButton> elements = group.getElements();

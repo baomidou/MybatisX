@@ -19,80 +19,58 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
+import java.awt.*;
 import java.awt.event.ActionEvent;
 import java.io.File;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 
 @Slf4j
 public class ClassGenerateDialogWrapper extends DialogWrapper {
 
+    private static final int FIRST_PAGE = 0;
+    private static final int LAST_PAGE = 1;
+
     private final CodeGenerateUI codeGenerateUI = new CodeGenerateUI();
 
     private final TablePreviewUI tablePreviewUI = new TablePreviewUI();
 
-    private final JPanel rootPanel = new JPanel();
+    private final CardLayout cardLayout = new CardLayout();
 
-    private final java.util.List<JPanel> containerPanelList;
+    private final JPanel rootPanel = new JPanel(cardLayout);
 
     private final Action previousAction;
-    private final int lastPage = 1;
-    private int page = 0;
+    private int page = FIRST_PAGE;
     private Project project;
-    private List<DbTable> tableElements;
     private GenerateConfig generateConfig;
 
     protected ClassGenerateDialogWrapper(@Nullable Project project) {
         super(project);
         this.setTitle(MybatisXBundle.message("generator.dialog.title"));
-        setOKButtonText(MybatisXBundle.message("generator.button.next"));
         setCancelButtonText(MybatisXBundle.message("generator.button.cancel"));
 
         previousAction = new DialogWrapperAction(MybatisXBundle.message("generator.button.previous")) {
             @Override
             protected void doAction(ActionEvent e) {
-                page = page - 1;
-                switchPage(page);
-                previousAction.setEnabled(false);
-                setOKButtonText(MybatisXBundle.message("generator.button.next"));
+                showStep(page - 1);
             }
         };
-        // 默认禁用 上一个设置
-        previousAction.setEnabled(false);
-        // 初始化容器列表
-        java.util.List<JPanel> list = new ArrayList<>();
-        list.add(tablePreviewUI.getRootPanel());
-        list.add(codeGenerateUI.getRootPanel());
-        containerPanelList = list;
-        // 默认切换到第一页
-        switchPage(0);
+
+        rootPanel.add(tablePreviewUI.getRootPanel(), String.valueOf(FIRST_PAGE));
+        rootPanel.add(codeGenerateUI.getRootPanel(), String.valueOf(LAST_PAGE));
+        showStep(FIRST_PAGE);
 
         super.init();
     }
 
     @Override
     protected void doOKAction() {
-        if (page == lastPage) {
+        if (page == LAST_PAGE) {
             super.doOKAction();
             return;
         }
-        // 替换第二个panel的占位符
         DomainInfo domainInfo = tablePreviewUI.buildDomainInfo();
-        if (StringUtils.isEmpty(domainInfo.getModulePath())) {
-            Messages.showMessageDialog(
-                MybatisXBundle.message("generator.message.selectModule"),
-                MybatisXBundle.message("generator.message.title"),
-                Messages.getWarningIcon()
-            );
-            return;
-        }
-        if (!new File(domainInfo.getModulePath()).exists()) {
-            Messages.showMessageDialog(
-                MybatisXBundle.message("generator.message.illegalModulePath"),
-                MybatisXBundle.message("generator.message.title"),
-                Messages.getWarningIcon()
-            );
+        if (!validateModulePath(domainInfo.getModulePath())) {
             return;
         }
         TemplatesSettings templatesSettings = TemplatesSettings.getInstance(project);
@@ -101,25 +79,41 @@ public class ClassGenerateDialogWrapper extends DialogWrapper {
         if (settingMap.isEmpty()) {
             throw new RuntimeException("无法获取模板");
         }
-        int nextPage = page + 1;
         codeGenerateUI.fillData(project,
             generateConfig,
             domainInfo,
             templateContext.getTemplateName(),
             settingMap);
-        switchPage(nextPage);
-        page = nextPage;
-        setOKButtonText(MybatisXBundle.message("generator.button.finish"));
-        previousAction.setEnabled(true);
-
+        showStep(page + 1);
     }
 
-    private void switchPage(int newPage) {
-        rootPanel.removeAll();
-        JPanel comp = containerPanelList.get(newPage);
-        rootPanel.add(comp);
-        rootPanel.repaint();//刷新页面，重绘面板
-        rootPanel.validate();//使重绘的面板确认生效
+    private boolean validateModulePath(@Nullable String modulePath) {
+        if (StringUtils.isEmpty(modulePath)) {
+            Messages.showMessageDialog(
+                MybatisXBundle.message("generator.message.selectModule"),
+                MybatisXBundle.message("generator.message.title"),
+                Messages.getWarningIcon()
+            );
+            return false;
+        }
+        if (!new File(modulePath).exists()) {
+            Messages.showMessageDialog(
+                MybatisXBundle.message("generator.message.illegalModulePath"),
+                MybatisXBundle.message("generator.message.title"),
+                Messages.getWarningIcon()
+            );
+            return false;
+        }
+        return true;
+    }
+
+    private void showStep(int targetPage) {
+        page = targetPage;
+        cardLayout.show(rootPanel, String.valueOf(targetPage));
+        boolean isFirstPage = targetPage == FIRST_PAGE;
+        previousAction.setEnabled(!isFirstPage);
+        setOKButtonText(MybatisXBundle.message(
+            isFirstPage ? "generator.button.next" : "generator.button.finish"));
     }
 
     @Nullable
@@ -135,7 +129,6 @@ public class ClassGenerateDialogWrapper extends DialogWrapper {
 
     public void fillData(Project project, List<DbTable> tableElements) {
         this.project = project;
-        this.tableElements = tableElements;
         TemplatesSettings templatesSettings = TemplatesSettings.getInstance(project);
         final TemplateContext templateContext = templatesSettings.getTemplateConfigs();
         generateConfig = templateContext.getGenerateConfig();
@@ -149,7 +142,6 @@ public class ClassGenerateDialogWrapper extends DialogWrapper {
         }
 
         tablePreviewUI.fillData(project, tableElements, generateConfig);
-
     }
 
     public GenerateConfig determineGenerateConfig() {
