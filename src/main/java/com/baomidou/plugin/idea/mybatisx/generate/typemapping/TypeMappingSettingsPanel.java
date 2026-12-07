@@ -10,10 +10,13 @@ import com.google.gson.JsonPrimitive;
 import com.intellij.ide.DataManager;
 import com.intellij.ide.extensionResources.ExtensionsRootType;
 import com.intellij.ide.scratch.ScratchFileService;
+import com.intellij.openapi.actionSystem.ActionUpdateThread;
+import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.extensions.PluginId;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.options.ConfigurationException;
+import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.ui.ComboBox;
@@ -24,6 +27,7 @@ import com.intellij.ui.ColoredTableCellRenderer;
 import com.intellij.ui.SimpleTextAttributes;
 import com.intellij.ui.ToolbarDecorator;
 import com.intellij.ui.table.JBTable;
+import com.intellij.util.PlatformIcons;
 import com.intellij.util.ui.JBUI;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
@@ -130,6 +134,27 @@ public class TypeMappingSettingsPanel {
             ToolbarDecorator.createDecorator(rulesTable)
                 .setAddAction(e -> addNewRule())
                 .setEditAction(e -> editSelectedRule())
+                .addExtraAction(new DumbAwareAction(
+                    () -> MybatisXBundle.message("typeMapping.ruleAction.copy"),
+                    PlatformIcons.COPY_ICON
+                ) {
+                    @Override
+                    public void actionPerformed(@NotNull AnActionEvent e) {
+                        copySelectedRule();
+                    }
+
+                    @Override
+                    public void update(@NotNull AnActionEvent e) {
+                        e.getPresentation().setEnabled(
+                            currentWorkingState() != null && rulesTable.getSelectedRow() >= 0
+                        );
+                    }
+
+                    @Override
+                    public @NotNull ActionUpdateThread getActionUpdateThread() {
+                        return ActionUpdateThread.EDT;
+                    }
+                })
                 .setRemoveAction(e -> {
                     MappingState state = currentWorkingState();
                     if (state == null) return;
@@ -364,6 +389,26 @@ public class TypeMappingSettingsPanel {
             state.ruleRows.set(idx, RuleRow.fromValues(dialog.getValues()));
             refreshRulesTable(state);
             rulesTable.setRowSelectionInterval(idx, idx);
+        }
+    }
+
+    private void copySelectedRule() {
+        MappingState state = currentWorkingState();
+        if (state == null) {
+            return;
+        }
+        stopTableEditing();
+        int idx = rulesTable.getSelectedRow();
+        if (idx < 0 || idx >= state.ruleRows.size()) {
+            return;
+        }
+        RuleRow current = state.ruleRows.get(idx);
+        RuleEditDialog dialog = new RuleEditDialog(rootPanel, "typeMapping.ruleDialog.copyTitle", current.toValues());
+        if (dialog.showAndGet()) {
+            RuleRow copied = RuleRow.fromValues(dialog.getValues());
+            state.ruleRows.add(idx + 1, copied);
+            refreshRulesTable(state);
+            rulesTable.setRowSelectionInterval(idx + 1, idx + 1);
         }
     }
 

@@ -52,8 +52,14 @@ final class RuleEditDialog extends DialogWrapper {
     RuleEditDialog(JComponent parent,
                    boolean isNew,
                    @Nullable RuleValues initial) {
+        this(parent, isNew ? "typeMapping.ruleDialog.addTitle" : "typeMapping.ruleDialog.editTitle", initial);
+    }
+
+    RuleEditDialog(JComponent parent,
+                   String titleKey,
+                   @Nullable RuleValues initial) {
         super(parent, true);
-        setTitle(MybatisXBundle.message(isNew ? "typeMapping.ruleDialog.addTitle" : "typeMapping.ruleDialog.editTitle"));
+        setTitle(MybatisXBundle.message(titleKey));
 
         if (initial != null) {
             dbTypeField.setText(nullToEmpty(initial.type));
