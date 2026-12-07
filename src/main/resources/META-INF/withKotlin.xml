@@ -16,6 +16,10 @@
 
         <codeInsight.lineMarkerProvider language="kotlin" implementationClass="com.baomidou.plugin.idea.mybatisx.provider.MapperLineKotlinMarkerProvider"/>
 
+        <!-- Ctrl+Alt+B 跳转到 Mapper.xml -->
+        <definitionsScopedSearch id="baomidou.KotlinMapperClassSearch"
+                                 implementation="com.baomidou.plugin.idea.mybatisx.kotlin.definitionsearch.KotlinMapperClassSearch"/>
+
         <!-- 生成参数注解 @Param -->
         <intentionAction id="baomidou.KotlinGenerateParamAnnotationIntention">
             <language>kotlin</language>
