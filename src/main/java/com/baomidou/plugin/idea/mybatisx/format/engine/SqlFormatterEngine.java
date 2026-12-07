@@ -792,12 +792,23 @@ public final class SqlFormatterEngine {
                 result.add(line);
                 continue;
             }
+            boolean leadingCommaSplit = config.getCommaPosition() == CommaPosition.BEFORE
+                && splitIdx > 1
+                && line.bodyTokens.get(splitIdx - 1).type == SqlTokenType.COMMA;
+
             LogicalLine head = new LogicalLine(line.scopeId, line.baseIndentLevel, line.kind, line.clause, line.leadingKeyword, line.leadingComma);
             head.initialParenDepth = line.initialParenDepth;
-            head.bodyTokens.addAll(line.bodyTokens.subList(0, splitIdx));
+            head.bodyTokens.addAll(line.bodyTokens.subList(0, leadingCommaSplit ? splitIdx - 1 : splitIdx));
             result.add(head);
 
-            LogicalLine tail = new LogicalLine(line.scopeId, line.baseIndentLevel, LineKind.CONTINUATION, line.clause, null, null);
+            LogicalLine tail = new LogicalLine(
+                line.scopeId,
+                line.baseIndentLevel,
+                leadingCommaSplit ? LineKind.LEADING_COMMA : LineKind.CONTINUATION,
+                line.clause,
+                null,
+                leadingCommaSplit ? "," : null
+            );
             tail.initialParenDepth = computeParenDepthAt(line.bodyTokens, line.initialParenDepth, splitIdx);
             tail.bodyTokens.addAll(line.bodyTokens.subList(splitIdx, line.bodyTokens.size()));
             // Recursively wrap tail if still too long

@@ -207,4 +207,61 @@ public class SqlFormatterEngineTest {
         assertEquals(Integer.valueOf(20), EditorViewportWidthResolver.computeColumnsFromPixelWidth(100, 8));
         assertEquals(null, EditorViewportWidthResolver.computeColumnsFromPixelWidth(0, 8));
     }
+
+    @Test
+    public void testInsertLeadingCommaPlacementAndAlignment() {
+        String insertSql = "insert into t_user(id, user_name, nick_name, age) "
+            + "values (#{id,jdbcType=NUMERIC}, coalesce(#{userName,jdbcType=VARCHAR}, 'anon'), #{nickName,jdbcType=VARCHAR}, #{age,jdbcType=NUMERIC})";
+
+        // River RIGHT alignment + BEFORE comma + FIXED(20)
+        SqlFormatterConfig alignedCfg = SqlFormatterConfig.defaults();
+        alignedCfg.getStyle().getAlignment().setKeywords(KeywordAlignment.RIGHT);
+        alignedCfg.getStyle().getCaseConfig().setKeywords(CaseOption.LOWER);
+        alignedCfg.getStyle().getNewlines()
+            .setCommaPosition(CommaPosition.BEFORE)
+            .setInsertWidthMode(InsertWidthMode.FIXED)
+            .setInsertMaxLineLength(20);
+        SqlFormatterFacade alignedFacade = new SqlFormatterFacade(alignedCfg);
+        String alignedOut = alignedFacade.formatSql(insertSql).getFormattedText();
+
+        String expectedAligned = ""
+            + "insert into t_user(id\n"
+            + "          , user_name\n"
+            + "          , nick_name\n"
+            + "          , age)\n"
+            + "     values (#{id,jdbcType=NUMERIC}\n"
+            + "          , COALESCE(#{userName,jdbcType=VARCHAR}, 'anon')\n"
+            + "          , #{nickName,jdbcType=VARCHAR}\n"
+            + "          , #{age,jdbcType=NUMERIC})";
+        assertEquals(expectedAligned, alignedOut);
+        assertIdempotent(alignedFacade, insertSql);
+
+        // Standard (KeywordAlignment.NONE) + BEFORE comma + FIXED(20)
+        SqlFormatterConfig stdCfg = SqlFormatterConfig.defaults();
+        stdCfg.getStyle().getAlignment().setKeywords(KeywordAlignment.NONE);
+        stdCfg.getStyle().getNewlines()
+            .setCommaPosition(CommaPosition.BEFORE)
+            .setInsertWidthMode(InsertWidthMode.FIXED)
+            .setInsertMaxLineLength(20);
+        SqlFormatterFacade stdFacade = new SqlFormatterFacade(stdCfg);
+        String stdOut = stdFacade.formatSql(insertSql).getFormattedText();
+
+        String expectedStd = ""
+            + "INSERT INTO t_user(id\n"
+            + "    , user_name\n"
+            + "    , nick_name\n"
+            + "    , age)\n"
+            + "VALUES (#{id,jdbcType=NUMERIC}\n"
+            + "    , COALESCE(#{userName,jdbcType=VARCHAR}, 'anon')\n"
+            + "    , #{nickName,jdbcType=VARCHAR}\n"
+            + "    , #{age,jdbcType=NUMERIC})";
+        assertEquals(expectedStd, stdOut);
+        assertIdempotent(stdFacade, insertSql);
+
+        // Batch VALUES (...), (...) with BEFORE comma
+        String batchSql = "insert into t_user(id, name) values (1, 'alice'), (2, 'bob')";
+        String batchOut = alignedFacade.formatSql(batchSql).getFormattedText();
+        assertTrue(batchOut.contains("\n          , (2"));
+        assertIdempotent(alignedFacade, batchSql);
+    }
 }
