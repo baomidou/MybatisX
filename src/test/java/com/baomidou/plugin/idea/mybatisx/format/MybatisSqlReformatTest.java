@@ -248,4 +248,28 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
             settings.getSqlFormatter().setInsertMaxLineLength(previousFixedWidth);
         }
     }
+
+    public void testFormatSqlActionSelectionInsideTagOnlyFormatsThatTag() {
+        MybatisXSettings.getInstance().setEnableSqlFormatter(Boolean.TRUE);
+        MybatisXSettings.getInstance().setShowFormatSqlAction(Boolean.TRUE);
+        String mapper = """
+            <mapper namespace="com.example.SelectionMapper">
+                <select id="selectById">select id, title from t_blog where id = #{id} and status = 1</select>
+                <insert id="insertBlog">insert into t_blog(id, title) values (#{id}, #{title})</insert>
+            </mapper>
+            """;
+        myFixture.configureByText("SelectionMapper.xml", mapper);
+
+        // Select only the ID string "selectById" inside <select id="selectById">
+        int idStart = mapper.indexOf("selectById");
+        int idEnd = idStart + "selectById".length();
+        myFixture.getEditor().getSelectionModel().setSelection(idStart, idEnd);
+
+        myFixture.testAction(new com.baomidou.plugin.idea.mybatisx.format.action.FormatSqlAction());
+
+        String out = myFixture.getEditor().getDocument().getText();
+        assertFalse("Selected <select> tag should be formatted", out.contains("select id, title from t_blog where id = #{id} and status = 1"));
+        assertTrue("Selected <select> tag should keep its id", out.contains("<select id=\"selectById\">"));
+        assertTrue("Unselected <insert> tag must remain untouched", out.contains("<insert id=\"insertBlog\">insert into t_blog(id, title) values (#{id}, #{title})</insert>"));
+    }
 }

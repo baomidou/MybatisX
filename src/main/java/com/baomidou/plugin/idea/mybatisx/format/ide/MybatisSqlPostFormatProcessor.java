@@ -427,7 +427,7 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
 
     // ------------------------------------------------------------------ helpers
 
-    private static String lineIndentAt(Document document, int offset) {
+    public static String lineIndentAt(Document document, int offset) {
         int line = document.getLineNumber(offset);
         int lineStart = document.getLineStartOffset(line);
         CharSequence chars = document.getCharsSequence();
