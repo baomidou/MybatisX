@@ -77,24 +77,24 @@ public class TypeMappingEngineTest {
     }
 
     @Test
-    public void leftClosedRightOpenRangesMatchBoundariesCorrectly() {
+    public void leftClosedRightClosedRangesMatchBoundariesCorrectly() {
         String json = """
             {
-              "name": "RangeTest",
+              "name": "ClosedRangeTest",
               "rules": [
-                { "type": "varchar", "when": { "lengthMin": 1, "lengthLt": 10 }, "java": "String", "jdbcType": "VARCHAR" },
+                { "type": "varchar", "when": { "lengthMin": 1, "lengthMax": 9 }, "java": "String", "jdbcType": "VARCHAR" },
                 { "type": "varchar", "when": { "lengthMin": 10 }, "java": "Object", "jdbcType": "LONGVARCHAR" },
-                { "type": "decimal", "when": { "scaleMin": 0, "scaleLt": 2, "precisionMin": 5, "precisionLt": 10 }, "java": "Integer", "jdbcType": "DECIMAL" },
+                { "type": "decimal", "when": { "scaleMin": 0, "scaleMax": 1, "precisionMin": 5, "precisionMax": 9 }, "java": "Integer", "jdbcType": "DECIMAL" },
                 { "type": "decimal", "java": "BigDecimal", "jdbcType": "DECIMAL" }
               ]
             }
             """;
         TypeMapping mapping = TypeMappingLoader.parse(json).orElseThrow();
-        // length in [1, 10): 1 included, 9 included, 10 excluded (falls through to [10, +∞))
+        // length in [1, 9]: 1 included, 9 included, 10 excluded (falls through to [10, +∞))
         Assert.assertEquals("java.lang.String", javaType(mapping, "varchar(1)", false));
         Assert.assertEquals("java.lang.String", javaType(mapping, "varchar(9)", false));
         Assert.assertEquals("Object", javaType(mapping, "varchar(10)", false));
-        // scale in [0, 2) and precision in [5, 10)
+        // scale in [0, 1] and precision in [5, 9]
         Assert.assertEquals("java.math.BigDecimal", javaType(mapping, "decimal(4,0)", false));
         Assert.assertEquals("java.lang.Integer", javaType(mapping, "decimal(5,0)", false));
         Assert.assertEquals("java.lang.Integer", javaType(mapping, "decimal(9,1)", false));

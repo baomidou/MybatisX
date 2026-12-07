@@ -46,17 +46,19 @@
           },
           "when": {
             "type": "object",
-            "description": "Optional length/precision/scale match conditions (ranges use left-closed, right-open [min, lt))",
+            "description": "Optional length/precision/scale match conditions (ranges use left-closed, right-closed [min, max])",
             "properties": {
               "length": { "type": "integer", "description": "Exact column length (legacy)" },
               "lengthMin": { "type": "integer", "description": "Minimum column length, inclusive (>=)" },
+              "lengthMax": { "type": "integer", "description": "Maximum column length, inclusive (<=)" },
               "lengthLt": { "type": "integer", "description": "Upper bound of column length, exclusive (<)" },
               "scale": { "type": "integer", "description": "Exact column scale (legacy)" },
               "scaleMin": { "type": "integer", "description": "Minimum column scale, inclusive (>=)" },
+              "scaleMax": { "type": "integer", "description": "Maximum column scale, inclusive (<=)" },
               "scaleLt": { "type": "integer", "description": "Upper bound of column scale, exclusive (<)" },
               "precisionMin": { "type": "integer", "description": "Minimum column precision, inclusive (>=)" },
-              "precisionLt": { "type": "integer", "description": "Upper bound of column precision, exclusive (<)" },
-              "precisionMax": { "type": "integer", "description": "Maximum column precision, inclusive (legacy)" }
+              "precisionMax": { "type": "integer", "description": "Maximum column precision, inclusive (<=)" },
+              "precisionLt": { "type": "integer", "description": "Upper bound of column precision, exclusive (<)" }
             },
             "additionalProperties": false
           },

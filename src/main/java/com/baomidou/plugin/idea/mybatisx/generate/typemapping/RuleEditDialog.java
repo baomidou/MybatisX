@@ -56,11 +56,11 @@ final class RuleEditDialog extends DialogWrapper {
     private final JCheckBox enabledCheck = new JCheckBox();
     private final JCheckBox unsignedCheck = new JCheckBox();
     private final JBTextField lengthMinField = createRangeBoundField(true);
-    private final JBTextField lengthLtField = createRangeBoundField(false);
+    private final JBTextField lengthMaxField = createRangeBoundField(false);
     private final JBTextField scaleMinField = createRangeBoundField(true);
-    private final JBTextField scaleLtField = createRangeBoundField(false);
+    private final JBTextField scaleMaxField = createRangeBoundField(false);
     private final JBTextField precisionMinField = createRangeBoundField(true);
-    private final JBTextField precisionLtField = createRangeBoundField(false);
+    private final JBTextField precisionMaxField = createRangeBoundField(false);
     private final @Nullable RulePredicateFlowPanel flowPanel;
 
     RuleEditDialog(JComponent parent,
@@ -85,11 +85,11 @@ final class RuleEditDialog extends DialogWrapper {
             enabledCheck.setSelected(initial.enabled);
             unsignedCheck.setSelected(Boolean.TRUE.equals(initial.unsigned));
             lengthMinField.setText(intToText(initial.lengthMin));
-            lengthLtField.setText(intToText(initial.lengthLt));
+            lengthMaxField.setText(intToText(initial.lengthMax));
             scaleMinField.setText(intToText(initial.scaleMin));
-            scaleLtField.setText(intToText(initial.scaleLt));
+            scaleMaxField.setText(intToText(initial.scaleMax));
             precisionMinField.setText(intToText(initial.precisionMin));
-            precisionLtField.setText(intToText(initial.precisionLt));
+            precisionMaxField.setText(intToText(initial.precisionMax));
         } else {
             enabledCheck.setSelected(true);
         }
@@ -136,9 +136,9 @@ final class RuleEditDialog extends DialogWrapper {
         condPanel.add(unsignedCheck, cgbc);
         cgbc.gridwidth = 1;
 
-        addRow(condPanel, cgbc, 1, MybatisXBundle.message("typeMapping.ruleDialog.lengthRange"), createIntervalRow(lengthMinField, lengthLtField));
-        addRow(condPanel, cgbc, 2, MybatisXBundle.message("typeMapping.ruleDialog.scaleRange"), createIntervalRow(scaleMinField, scaleLtField));
-        addRow(condPanel, cgbc, 3, MybatisXBundle.message("typeMapping.ruleDialog.precisionRange"), createIntervalRow(precisionMinField, precisionLtField));
+        addRow(condPanel, cgbc, 1, MybatisXBundle.message("typeMapping.ruleDialog.lengthRange"), createIntervalRow(lengthMinField, lengthMaxField));
+        addRow(condPanel, cgbc, 2, MybatisXBundle.message("typeMapping.ruleDialog.scaleRange"), createIntervalRow(scaleMinField, scaleMaxField));
+        addRow(condPanel, cgbc, 3, MybatisXBundle.message("typeMapping.ruleDialog.precisionRange"), createIntervalRow(precisionMinField, precisionMaxField));
 
         JBLabel rangeHint = new JBLabel(MybatisXBundle.message("typeMapping.ruleDialog.rangeHint"), UIUtil.ComponentStyle.SMALL);
         rangeHint.setForeground(JBColor.GRAY);
@@ -175,8 +175,8 @@ final class RuleEditDialog extends DialogWrapper {
             }
         };
         for (JTextField field : new JTextField[]{
-            dbTypeField, lengthMinField, lengthLtField,
-            scaleMinField, scaleLtField, precisionMinField, precisionLtField
+            dbTypeField, lengthMinField, lengthMaxField,
+            scaleMinField, scaleMaxField, precisionMinField, precisionMaxField
         }) {
             field.getDocument().addDocumentListener(docListener);
         }
@@ -211,11 +211,11 @@ final class RuleEditDialog extends DialogWrapper {
             dbTypeField.getText() == null ? "" : dbTypeField.getText().trim(),
             unsignedCheck.isSelected() ? Boolean.TRUE : null,
             parseIntOrNullSafe(lengthMinField.getText()),
-            parseIntOrNullSafe(lengthLtField.getText()),
+            parseIntOrNullSafe(lengthMaxField.getText()),
             parseIntOrNullSafe(scaleMinField.getText()),
-            parseIntOrNullSafe(scaleLtField.getText()),
+            parseIntOrNullSafe(scaleMaxField.getText()),
             parseIntOrNullSafe(precisionMinField.getText()),
-            parseIntOrNullSafe(precisionLtField.getText()),
+            parseIntOrNullSafe(precisionMaxField.getText()),
             getComboText(javaTypeCombo),
             emptyToNull(getComboText(legacyJavaTypeCombo)),
             getComboText(jdbcTypeCombo),
@@ -234,13 +234,13 @@ final class RuleEditDialog extends DialogWrapper {
             return new ValidationInfo(MybatisXBundle.message("typeMapping.ruleDialog.dbTypeRequired"), dbTypeField);
         }
         JBTextField[][] rangePairs = {
-            {lengthMinField, lengthLtField},
-            {scaleMinField, scaleLtField},
-            {precisionMinField, precisionLtField}
+            {lengthMinField, lengthMaxField},
+            {scaleMinField, scaleMaxField},
+            {precisionMinField, precisionMaxField}
         };
         for (JBTextField[] pair : rangePairs) {
             Integer minVal = null;
-            Integer ltVal = null;
+            Integer maxVal = null;
             String minTxt = pair[0].getText();
             if (minTxt != null && !minTxt.isBlank()) {
                 try {
@@ -249,15 +249,15 @@ final class RuleEditDialog extends DialogWrapper {
                     return new ValidationInfo(MybatisXBundle.message("typeMapping.ruleDialog.invalidNumber"), pair[0]);
                 }
             }
-            String ltTxt = pair[1].getText();
-            if (ltTxt != null && !ltTxt.isBlank()) {
+            String maxTxt = pair[1].getText();
+            if (maxTxt != null && !maxTxt.isBlank()) {
                 try {
-                    ltVal = Integer.parseInt(ltTxt.trim());
+                    maxVal = Integer.parseInt(maxTxt.trim());
                 } catch (NumberFormatException ex) {
                     return new ValidationInfo(MybatisXBundle.message("typeMapping.ruleDialog.invalidNumber"), pair[1]);
                 }
             }
-            if (minVal != null && ltVal != null && minVal >= ltVal) {
+            if (minVal != null && maxVal != null && minVal > maxVal) {
                 return new ValidationInfo(MybatisXBundle.message("typeMapping.ruleDialog.invalidRange"), pair[1]);
             }
         }
@@ -269,11 +269,11 @@ final class RuleEditDialog extends DialogWrapper {
             dbTypeField.getText().trim(),
             unsignedCheck.isSelected() ? Boolean.TRUE : null,
             parseIntOrNull(lengthMinField.getText()),
-            parseIntOrNull(lengthLtField.getText()),
+            parseIntOrNull(lengthMaxField.getText()),
             parseIntOrNull(scaleMinField.getText()),
-            parseIntOrNull(scaleLtField.getText()),
+            parseIntOrNull(scaleMaxField.getText()),
             parseIntOrNull(precisionMinField.getText()),
-            parseIntOrNull(precisionLtField.getText()),
+            parseIntOrNull(precisionMaxField.getText()),
             getComboText(javaTypeCombo),
             emptyToNull(getComboText(legacyJavaTypeCombo)),
             getComboText(jdbcTypeCombo),
@@ -324,18 +324,18 @@ final class RuleEditDialog extends DialogWrapper {
         return editorItem == null ? "" : editorItem.toString().trim();
     }
 
-    private static JBTextField createRangeBoundField(boolean inclusiveLower) {
+    private static JBTextField createRangeBoundField(boolean lowerBound) {
         JBTextField field = new JBTextField(7);
         field.getEmptyText().setText(MybatisXBundle.message(
-            inclusiveLower ? "typeMapping.ruleDialog.rangeMinHint" : "typeMapping.ruleDialog.rangeLtHint"
+            lowerBound ? "typeMapping.ruleDialog.rangeMinHint" : "typeMapping.ruleDialog.rangeMaxHint"
         ));
         field.setToolTipText(MybatisXBundle.message(
-            inclusiveLower ? "typeMapping.ruleDialog.rangeMinTooltip" : "typeMapping.ruleDialog.rangeLtTooltip"
+            lowerBound ? "typeMapping.ruleDialog.rangeMinTooltip" : "typeMapping.ruleDialog.rangeMaxTooltip"
         ));
         return field;
     }
 
-    private static JPanel createIntervalRow(JBTextField minField, JBTextField ltField) {
+    private static JPanel createIntervalRow(JBTextField minField, JBTextField maxField) {
         JPanel panel = new JPanel(new GridBagLayout());
         GridBagConstraints gbc = new GridBagConstraints();
         gbc.gridy = 0;
@@ -364,15 +364,15 @@ final class RuleEditDialog extends DialogWrapper {
         gbc.weightx = 1;
         gbc.fill = GridBagConstraints.HORIZONTAL;
         gbc.insets = JBUI.insetsRight(4);
-        panel.add(ltField, gbc);
+        panel.add(maxField, gbc);
 
-        JLabel rightParen = new JLabel(")");
-        rightParen.setFont(rightParen.getFont().deriveFont(Font.BOLD));
+        JLabel rightBracket = new JLabel("]");
+        rightBracket.setFont(rightBracket.getFont().deriveFont(Font.BOLD));
         gbc.gridx = 4;
         gbc.weightx = 0;
         gbc.fill = GridBagConstraints.NONE;
         gbc.insets = JBUI.emptyInsets();
-        panel.add(rightParen, gbc);
+        panel.add(rightBracket, gbc);
         return panel;
     }
 
@@ -417,11 +417,11 @@ final class RuleEditDialog extends DialogWrapper {
         String type,
         @Nullable Boolean unsigned,
         @Nullable Integer lengthMin,
-        @Nullable Integer lengthLt,
+        @Nullable Integer lengthMax,
         @Nullable Integer scaleMin,
-        @Nullable Integer scaleLt,
+        @Nullable Integer scaleMax,
         @Nullable Integer precisionMin,
-        @Nullable Integer precisionLt,
+        @Nullable Integer precisionMax,
         String java,
         @Nullable String javaLegacy,
         String jdbcType,

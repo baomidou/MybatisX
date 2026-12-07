@@ -459,9 +459,9 @@ final class RulePredicateFlowPanel extends JPanel {
 
     static boolean isFallback(RuleEditDialog.RuleValues v) {
         return !Boolean.TRUE.equals(v.unsigned())
-            && v.lengthMin() == null && v.lengthLt() == null
-            && v.scaleMin() == null && v.scaleLt() == null
-            && v.precisionMin() == null && v.precisionLt() == null;
+            && v.lengthMin() == null && v.lengthMax() == null
+            && v.scaleMin() == null && v.scaleMax() == null
+            && v.precisionMin() == null && v.precisionMax() == null;
     }
 
     private static TypeMapping.Rule toRule(RuleEditDialog.RuleValues v) {
@@ -480,11 +480,11 @@ final class RulePredicateFlowPanel extends JPanel {
         }
         TypeMapping.When w = new TypeMapping.When();
         w.lengthMin = v.lengthMin();
-        w.lengthLt = v.lengthLt();
+        w.lengthMax = v.lengthMax();
         w.scaleMin = v.scaleMin();
-        w.scaleLt = v.scaleLt();
+        w.scaleMax = v.scaleMax();
         w.precisionMin = v.precisionMin();
-        w.precisionLt = v.precisionLt();
+        w.precisionMax = v.precisionMax();
         r.when = w;
         return r;
     }

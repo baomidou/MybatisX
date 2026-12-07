@@ -15,8 +15,8 @@
   },
   "rules": [
     { "type": "number", "when": { "scaleMin": 1 }, "java": "BigDecimal", "jdbcType": "DECIMAL" },
-    { "type": "number", "when": { "scaleMin": 0, "scaleLt": 1, "precisionLt": 10 }, "java": "Integer", "jdbcType": "DECIMAL" },
-    { "type": "number", "when": { "scaleMin": 0, "scaleLt": 1, "precisionLt": 19 }, "java": "Long", "jdbcType": "DECIMAL" },
+    { "type": "number", "when": { "scaleMin": 0, "scaleMax": 0, "precisionMax": 9 }, "java": "Integer", "jdbcType": "DECIMAL" },
+    { "type": "number", "when": { "scaleMin": 0, "scaleMax": 0, "precisionMax": 18 }, "java": "Long", "jdbcType": "DECIMAL" },
     { "type": "number", "java": "BigDecimal", "jdbcType": "DECIMAL" },
 
     { "type": "binary_float", "java": "Float", "jdbcType": "REAL" },

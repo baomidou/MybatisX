@@ -744,11 +744,11 @@ public class TypeMappingSettingsPanel {
         String type;
         Boolean unsigned;
         Integer lengthMin;
-        Integer lengthLt;
+        Integer lengthMax;
         Integer scaleMin;
-        Integer scaleLt;
+        Integer scaleMax;
         Integer precisionMin;
-        Integer precisionLt;
+        Integer precisionMax;
         String java;
         String javaLegacy;
         String jdbcType;
@@ -757,11 +757,11 @@ public class TypeMappingSettingsPanel {
         RuleRow(String type,
                 Boolean unsigned,
                 Integer lengthMin,
-                Integer lengthLt,
+                Integer lengthMax,
                 Integer scaleMin,
-                Integer scaleLt,
+                Integer scaleMax,
                 Integer precisionMin,
-                Integer precisionLt,
+                Integer precisionMax,
                 String java,
                 String javaLegacy,
                 String jdbcType,
@@ -769,11 +769,11 @@ public class TypeMappingSettingsPanel {
             this.type = type;
             this.unsigned = unsigned;
             this.lengthMin = lengthMin;
-            this.lengthLt = lengthLt;
+            this.lengthMax = lengthMax;
             this.scaleMin = scaleMin;
-            this.scaleLt = scaleLt;
+            this.scaleMax = scaleMax;
             this.precisionMin = precisionMin;
-            this.precisionLt = precisionLt;
+            this.precisionMax = precisionMax;
             this.java = java;
             this.javaLegacy = javaLegacy;
             this.jdbcType = jdbcType;
@@ -798,20 +798,20 @@ public class TypeMappingSettingsPanel {
             }
             TypeMapping.When w = r.when;
             Integer lMin = w == null ? null : (w.lengthMin != null ? w.lengthMin : w.length);
-            Integer lLt = w == null ? null : (w.lengthLt != null ? w.lengthLt : (w.length != null ? w.length + 1 : null));
+            Integer lMax = w == null ? null : (w.lengthMax != null ? w.lengthMax : (w.length != null ? w.length : (w.lengthLt != null ? w.lengthLt - 1 : null)));
             Integer sMin = w == null ? null : (w.scaleMin != null ? w.scaleMin : w.scale);
-            Integer sLt = w == null ? null : (w.scaleLt != null ? w.scaleLt : (w.scale != null ? w.scale + 1 : null));
+            Integer sMax = w == null ? null : (w.scaleMax != null ? w.scaleMax : (w.scale != null ? w.scale : (w.scaleLt != null ? w.scaleLt - 1 : null)));
             Integer pMin = w == null ? null : w.precisionMin;
-            Integer pLt = w == null ? null : (w.precisionLt != null ? w.precisionLt : (w.precisionMax != null ? w.precisionMax + 1 : null));
+            Integer pMax = w == null ? null : (w.precisionMax != null ? w.precisionMax : (w.precisionLt != null ? w.precisionLt - 1 : null));
             return new RuleRow(
                 r.type,
                 r.unsigned,
                 lMin,
-                lLt,
+                lMax,
                 sMin,
-                sLt,
+                sMax,
                 pMin,
-                pLt,
+                pMax,
                 javaPrimary,
                 legacy,
                 r.jdbcType,
@@ -822,9 +822,9 @@ public class TypeMappingSettingsPanel {
         static RuleRow fromValues(RuleEditDialog.RuleValues v) {
             return new RuleRow(
                 v.type(), v.unsigned(),
-                v.lengthMin(), v.lengthLt(),
-                v.scaleMin(), v.scaleLt(),
-                v.precisionMin(), v.precisionLt(),
+                v.lengthMin(), v.lengthMax(),
+                v.scaleMin(), v.scaleMax(),
+                v.precisionMin(), v.precisionMax(),
                 v.java(), v.javaLegacy(), v.jdbcType(), v.enabled()
             );
         }
@@ -832,9 +832,9 @@ public class TypeMappingSettingsPanel {
         RuleEditDialog.RuleValues toValues() {
             return new RuleEditDialog.RuleValues(
                 type, unsigned,
-                lengthMin, lengthLt,
-                scaleMin, scaleLt,
-                precisionMin, precisionLt,
+                lengthMin, lengthMax,
+                scaleMin, scaleMax,
+                precisionMin, precisionMax,
                 java, javaLegacy, jdbcType, enabled
             );
         }
@@ -842,9 +842,9 @@ public class TypeMappingSettingsPanel {
         RuleRow copy() {
             return new RuleRow(
                 type, unsigned,
-                lengthMin, lengthLt,
-                scaleMin, scaleLt,
-                precisionMin, precisionLt,
+                lengthMin, lengthMax,
+                scaleMin, scaleMax,
+                precisionMin, precisionMax,
                 java, javaLegacy, jdbcType, enabled
             );
         }
@@ -852,11 +852,11 @@ public class TypeMappingSettingsPanel {
         @Nullable JsonObject toWhenJson() {
             JsonObject when = new JsonObject();
             if (lengthMin != null) when.addProperty("lengthMin", lengthMin);
-            if (lengthLt != null) when.addProperty("lengthLt", lengthLt);
+            if (lengthMax != null) when.addProperty("lengthMax", lengthMax);
             if (scaleMin != null) when.addProperty("scaleMin", scaleMin);
-            if (scaleLt != null) when.addProperty("scaleLt", scaleLt);
+            if (scaleMax != null) when.addProperty("scaleMax", scaleMax);
             if (precisionMin != null) when.addProperty("precisionMin", precisionMin);
-            if (precisionLt != null) when.addProperty("precisionLt", precisionLt);
+            if (precisionMax != null) when.addProperty("precisionMax", precisionMax);
             return when.size() > 0 ? when : null;
         }
 
@@ -872,35 +872,35 @@ public class TypeMappingSettingsPanel {
         }
 
         String buildConditionSummary() {
-            return formatConditions(unsigned, lengthMin, lengthLt, scaleMin, scaleLt, precisionMin, precisionLt);
+            return formatConditions(unsigned, lengthMin, lengthMax, scaleMin, scaleMax, precisionMin, precisionMax);
         }
 
         private static String formatConditions(@Nullable Boolean unsigned,
                                                @Nullable Integer lengthMin,
-                                               @Nullable Integer lengthLt,
+                                               @Nullable Integer lengthMax,
                                                @Nullable Integer scaleMin,
-                                               @Nullable Integer scaleLt,
+                                               @Nullable Integer scaleMax,
                                                @Nullable Integer precisionMin,
-                                               @Nullable Integer precisionLt) {
+                                               @Nullable Integer precisionMax) {
             List<String> parts = new ArrayList<>();
             if (Boolean.TRUE.equals(unsigned)) {
                 parts.add(MybatisXBundle.message("typeMapping.condition.unsigned"));
             }
-            appendRangeSummary(parts, "typeMapping.condition.lengthRange", lengthMin, lengthLt);
-            appendRangeSummary(parts, "typeMapping.condition.scaleRange", scaleMin, scaleLt);
-            appendRangeSummary(parts, "typeMapping.condition.precisionRange", precisionMin, precisionLt);
+            appendRangeSummary(parts, "typeMapping.condition.lengthRange", lengthMin, lengthMax);
+            appendRangeSummary(parts, "typeMapping.condition.scaleRange", scaleMin, scaleMax);
+            appendRangeSummary(parts, "typeMapping.condition.precisionRange", precisionMin, precisionMax);
             return String.join(", ", parts);
         }
 
         private static void appendRangeSummary(List<String> parts,
                                                String messageKey,
                                                @Nullable Integer min,
-                                               @Nullable Integer lt) {
-            if (min == null && lt == null) {
+                                               @Nullable Integer max) {
+            if (min == null && max == null) {
                 return;
             }
             String left = min != null ? "[" + min : "(-∞";
-            String right = lt != null ? lt + ")" : "+∞)";
+            String right = max != null ? max + "]" : "+∞)";
             parts.add(MybatisXBundle.message(messageKey, left + ", " + right));
         }
 
@@ -916,11 +916,11 @@ public class TypeMappingSettingsPanel {
             return Objects.equals(nullToEmpty(type), nullToEmpty(other.type))
                 && Boolean.TRUE.equals(unsigned) == Boolean.TRUE.equals(other.unsigned)
                 && Objects.equals(lengthMin, other.lengthMin)
-                && Objects.equals(lengthLt, other.lengthLt)
+                && Objects.equals(lengthMax, other.lengthMax)
                 && Objects.equals(scaleMin, other.scaleMin)
-                && Objects.equals(scaleLt, other.scaleLt)
+                && Objects.equals(scaleMax, other.scaleMax)
                 && Objects.equals(precisionMin, other.precisionMin)
-                && Objects.equals(precisionLt, other.precisionLt)
+                && Objects.equals(precisionMax, other.precisionMax)
                 && Objects.equals(nullToEmpty(java), nullToEmpty(other.java))
                 && Objects.equals(nullToEmpty(javaLegacy), nullToEmpty(other.javaLegacy))
                 && Objects.equals(nullToEmpty(jdbcType), nullToEmpty(other.jdbcType))
@@ -1047,8 +1047,8 @@ public class TypeMappingSettingsPanel {
 
     static String formatRuleConditions(RuleEditDialog.RuleValues v) {
         return RuleRow.formatConditions(
-            v.unsigned(), v.lengthMin(), v.lengthLt(),
-            v.scaleMin(), v.scaleLt(), v.precisionMin(), v.precisionLt()
+            v.unsigned(), v.lengthMin(), v.lengthMax(),
+            v.scaleMin(), v.scaleMax(), v.precisionMin(), v.precisionMax()
         );
     }
 
