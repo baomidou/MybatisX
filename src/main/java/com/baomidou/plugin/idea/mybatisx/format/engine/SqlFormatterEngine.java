@@ -1108,12 +1108,14 @@ public final class SqlFormatterEngine {
     private static void applyOperatorAlignment(List<LogicalLine> lines, List<String> bodyStrings) {
         int i = 0;
         while (i < lines.size()) {
-            ClauseKind clause = lines.get(i).clause;
-            if (clause != ClauseKind.SET && clause != ClauseKind.WHERE && clause != ClauseKind.ON && clause != ClauseKind.HAVING) {
+            LogicalLine current = lines.get(i);
+            ClauseKind clause = current.clause;
+            if (current.kind == LineKind.BLOCK_MARKER
+                || (clause != ClauseKind.SET && clause != ClauseKind.WHERE && clause != ClauseKind.ON && clause != ClauseKind.HAVING)) {
                 i++;
                 continue;
             }
-            int scopeId = lines.get(i).scopeId;
+            int scopeId = current.scopeId;
             int start = i;
             while (i < lines.size()
                 && lines.get(i).scopeId == scopeId

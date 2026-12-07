@@ -261,4 +261,30 @@ public class MybatisFormatterIntegrationTest {
         ));
         assertEquals(wide.getFormattedText(), facade.formatMapperXml(wide.getFormattedText(), "mysql", 220).getFormattedText());
     }
+
+    @Test
+    public void testAlignedPresetAndOperatorAlignmentWithDynamicBlockInWhereAndSet() {
+        String xml = """
+            <mapper namespace="com.example.UserMapper">
+                <select id="findUsers" resultType="com.example.User">
+                    select u.id, coalesce(u.nick_name, u.user_name) as display_name, u.age from t_user u left join t_dept d on u.dept_id = d.id where u.status = 1 and u.age >= 18 <if test="keyword != null">and u.user_name like concat('%', #{keyword}, '%')</if> order by u.id desc;
+                </select>
+                <update id="updateUser">
+                    update t_user set user_name = #{userName}, <if test="age != null">age = #{age},</if> status = 1 where id = #{id} and tenant_id = #{tenantId}
+                </update>
+            </mapper>
+            """;
+
+        SqlFormatterConfig cfg = new SqlFormatterConfig();
+        cfg.getStyle().setPreset(com.baomidou.plugin.idea.mybatisx.format.config.StylePreset.ALIGNED);
+        cfg.getStyle().getAlignment().setAliases(true);
+        cfg.getStyle().getAlignment().setOperators(true);
+
+        SqlFormatterFacade facade = new SqlFormatterFacade(cfg);
+        FormatResult res = facade.formatMapperXml(xml, "mysql");
+        assertFalse(res.isDegraded());
+        assertTrue(res.getFormattedText().contains("<if test=\"keyword != null\">"));
+        assertTrue(res.getFormattedText().contains("<if test=\"age != null\">"));
+        assertEquals(res.getFormattedText(), facade.formatMapperXml(res.getFormattedText(), "mysql").getFormattedText());
+    }
 }

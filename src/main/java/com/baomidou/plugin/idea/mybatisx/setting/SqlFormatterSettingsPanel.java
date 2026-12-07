@@ -38,6 +38,8 @@ import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.ListSelectionModel;
+import javax.swing.SwingUtilities;
+import javax.swing.Timer;
 import javax.swing.table.AbstractTableModel;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
@@ -53,6 +55,9 @@ import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * Swing settings panel for configuring global SQL & MyBatis formatter options.
@@ -130,6 +135,14 @@ public class SqlFormatterSettingsPanel {
     private final JBLabel livePreviewLabel = new JBLabel();
     private final JBTextArea previewArea = new JBTextArea();
     private final JBScrollPane previewScroll;
+    private final AtomicLong previewGeneration = new AtomicLong();
+    private final ExecutorService previewExecutor = Executors.newSingleThreadExecutor(r -> {
+        Thread thread = new Thread(r, "MybatisX-SqlFormatter-Preview");
+        thread.setDaemon(true);
+        return thread;
+    });
+    private final Timer previewDebounceTimer;
+    private volatile boolean disposed;
     private boolean updatingUi;
 
     public SqlFormatterSettingsPanel() {
@@ -158,6 +171,8 @@ public class SqlFormatterSettingsPanel {
         previewArea.setEditable(false);
         previewArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
         previewArea.setRows(11);
+        previewDebounceTimer = new Timer(50, e -> dispatchPreviewUpdate());
+        previewDebounceTimer.setRepeats(false);
         previewScroll = new JBScrollPane(previewArea);
         previewScroll.setPreferredSize(new Dimension(-1, 200));
         previewScroll.addComponentListener(new ComponentAdapter() {
@@ -532,16 +547,57 @@ public class SqlFormatterSettingsPanel {
     }
 
     private void updatePreview() {
+        if (disposed) {
+            return;
+        }
+        previewDebounceTimer.restart();
+    }
+
+    private void dispatchPreviewUpdate() {
+        if (disposed) {
+            return;
+        }
+        final SqlFormatterConfig cfg;
+        final Integer previewAdaptiveWidth;
         try {
-            SqlFormatterConfig cfg = toSqlFormatterConfig();
-            SqlFormatterFacade facade = new SqlFormatterFacade(cfg);
-            Integer previewAdaptiveWidth = computePreviewAdaptiveColumns();
-            String formatted = facade.formatMapperXml(PREVIEW_SAMPLE, null, previewAdaptiveWidth).getFormattedText();
-            previewArea.setText(formatted);
-            previewArea.setCaretPosition(0);
+            cfg = toSqlFormatterConfig();
+            previewAdaptiveWidth = computePreviewAdaptiveColumns();
         } catch (RuntimeException ex) {
             previewArea.setText(MybatisXBundle.message("sqlFormatter.preview.invalidConfig", ex.getMessage()));
+            return;
         }
+        long generation = previewGeneration.incrementAndGet();
+        previewExecutor.execute(() -> {
+            if (disposed || generation != previewGeneration.get()) {
+                return;
+            }
+            String resultText;
+            try {
+                SqlFormatterFacade facade = new SqlFormatterFacade(cfg);
+                resultText = facade.formatMapperXml(PREVIEW_SAMPLE, null, previewAdaptiveWidth).getFormattedText();
+            } catch (RuntimeException ex) {
+                resultText = MybatisXBundle.message("sqlFormatter.preview.invalidConfig", ex.getMessage());
+            }
+            if (disposed || generation != previewGeneration.get()) {
+                return;
+            }
+            final String textToApply = resultText;
+            SwingUtilities.invokeLater(() -> {
+                if (!disposed && generation == previewGeneration.get()) {
+                    previewArea.setText(textToApply);
+                    previewArea.setCaretPosition(0);
+                }
+            });
+        });
+    }
+
+    /**
+     * Releases background preview resources when the settings dialog is closed.
+     */
+    public void dispose() {
+        disposed = true;
+        previewDebounceTimer.stop();
+        previewExecutor.shutdownNow();
     }
 
     private Integer computePreviewAdaptiveColumns() {

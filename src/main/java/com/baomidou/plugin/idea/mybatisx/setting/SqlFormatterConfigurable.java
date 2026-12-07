@@ -94,6 +94,9 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
             settings.removeLanguageChangeListener(languageChangeListener);
             languageChangeListener = null;
         }
-        panel = null;
+        if (panel != null) {
+            panel.dispose();
+            panel = null;
+        }
     }
 }
