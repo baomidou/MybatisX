@@ -60,6 +60,16 @@ public final class TypeMappingEngine {
                                              Integer columnScale,
                                              boolean nullable,
                                              boolean jsr310) {
+        return matchDetail(mapping, rawTypeName, columnLength, columnScale, nullable, jsr310)
+            .map(MatchResult::mapped);
+    }
+
+    public Optional<MatchResult> matchDetail(TypeMapping mapping,
+                                             String rawTypeName,
+                                             Integer columnLength,
+                                             Integer columnScale,
+                                             boolean nullable,
+                                             boolean jsr310) {
         if (mapping == null || mapping.rules == null || rawTypeName == null || rawTypeName.isBlank()) {
             return Optional.empty();
         }
@@ -67,7 +77,8 @@ public final class TypeMappingEngine {
         if (normalized.type.isEmpty()) {
             return Optional.empty();
         }
-        for (TypeMapping.Rule rule : mapping.rules) {
+        for (int i = 0; i < mapping.rules.size(); i++) {
+            TypeMapping.Rule rule = mapping.rules.get(i);
             if (rule == null || Boolean.FALSE.equals(rule.enabled) || !matches(rule, normalized)) {
                 continue;
             }
@@ -75,9 +86,12 @@ public final class TypeMappingEngine {
             if (javaType == null || rule.jdbcType == null || rule.jdbcType.isBlank()) {
                 return Optional.empty();
             }
-            return Optional.of(new MappedColumnType(javaType, rule.jdbcType));
+            return Optional.of(new MatchResult(i, new MappedColumnType(javaType, rule.jdbcType)));
         }
         return Optional.empty();
+    }
+
+    public record MatchResult(int ruleIndex, MappedColumnType mapped) {
     }
 
     private boolean matches(TypeMapping.Rule rule, Normalized normalized) {

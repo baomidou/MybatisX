@@ -121,6 +121,18 @@ public class TypeMappingEngineTest {
     }
 
     @Test
+    public void matchDetailReportsMatchedRuleIndexInOrder() {
+        var first = engine.matchDetail(mysql, "decimal(10,2)", null, null, false, true).orElseThrow();
+        var second = engine.matchDetail(mysql, "decimal(9,0)", null, null, false, true).orElseThrow();
+        var third = engine.matchDetail(mysql, "decimal(10,0)", null, null, false, true).orElseThrow();
+        Assert.assertTrue(first.ruleIndex() < second.ruleIndex());
+        Assert.assertTrue(second.ruleIndex() < third.ruleIndex());
+        Assert.assertEquals("java.math.BigDecimal", first.mapped().javaType());
+        Assert.assertEquals("java.lang.Integer", second.mapped().javaType());
+        Assert.assertEquals("java.lang.Long", third.mapped().javaType());
+    }
+
+    @Test
     public void selectionRemembersFileAndFallsBackToMysql() {
         List<TypeMappingOption> options = List.of(
             new TypeMappingOption("oracle.json", "Oracle"),

@@ -18,10 +18,16 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
+import javax.swing.event.DocumentEvent;
+import javax.swing.event.DocumentListener;
 import java.awt.BorderLayout;
 import java.awt.Font;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
+import java.awt.event.ActionListener;
+import java.awt.event.ItemListener;
+import java.util.List;
+import java.util.Map;
 
 /**
  * 映射规则新增/编辑弹窗：用表单和下拉框替代手写 DSL。
@@ -55,16 +61,19 @@ final class RuleEditDialog extends DialogWrapper {
     private final JBTextField scaleLtField = createRangeBoundField(false);
     private final JBTextField precisionMinField = createRangeBoundField(true);
     private final JBTextField precisionLtField = createRangeBoundField(false);
+    private final @Nullable RulePredicateFlowPanel flowPanel;
 
     RuleEditDialog(JComponent parent,
                    boolean isNew,
-                   @Nullable RuleValues initial) {
-        this(parent, isNew ? "typeMapping.ruleDialog.addTitle" : "typeMapping.ruleDialog.editTitle", initial);
+                   @Nullable RuleValues initial,
+                   @Nullable FlowContext flowContext) {
+        this(parent, isNew ? "typeMapping.ruleDialog.addTitle" : "typeMapping.ruleDialog.editTitle", initial, flowContext);
     }
 
     RuleEditDialog(JComponent parent,
                    String titleKey,
-                   @Nullable RuleValues initial) {
+                   @Nullable RuleValues initial,
+                   @Nullable FlowContext flowContext) {
         super(parent, true);
         setTitle(MybatisXBundle.message(titleKey));
 
@@ -83,6 +92,14 @@ final class RuleEditDialog extends DialogWrapper {
             precisionLtField.setText(intToText(initial.precisionLt));
         } else {
             enabledCheck.setSelected(true);
+        }
+
+        if (flowContext != null) {
+            this.flowPanel = new RulePredicateFlowPanel(flowContext.rewrites(), flowContext.aliases(), flowContext.nodes());
+            this.flowPanel.updateCurrentRule(getValuesSafe());
+            installLiveFlowSync();
+        } else {
+            this.flowPanel = null;
         }
         init();
     }
@@ -134,7 +151,76 @@ final class RuleEditDialog extends DialogWrapper {
 
         root.add(mainForm, BorderLayout.NORTH);
         root.add(condPanel, BorderLayout.CENTER);
+        if (flowPanel != null) {
+            root.add(flowPanel, BorderLayout.SOUTH);
+        }
         return root;
+    }
+
+    private void installLiveFlowSync() {
+        DocumentListener docListener = new DocumentListener() {
+            @Override
+            public void insertUpdate(DocumentEvent e) {
+                syncFlow();
+            }
+
+            @Override
+            public void removeUpdate(DocumentEvent e) {
+                syncFlow();
+            }
+
+            @Override
+            public void changedUpdate(DocumentEvent e) {
+                syncFlow();
+            }
+        };
+        for (JTextField field : new JTextField[]{
+            dbTypeField, lengthMinField, lengthLtField,
+            scaleMinField, scaleLtField, precisionMinField, precisionLtField
+        }) {
+            field.getDocument().addDocumentListener(docListener);
+        }
+        installComboSync(javaTypeCombo, docListener);
+        installComboSync(legacyJavaTypeCombo, docListener);
+        installComboSync(jdbcTypeCombo, docListener);
+        ItemListener itemListener = e -> syncFlow();
+        enabledCheck.addItemListener(itemListener);
+        unsignedCheck.addItemListener(itemListener);
+    }
+
+    private void installComboSync(ComboBox<String> combo, DocumentListener docListener) {
+        ActionListener actionListener = e -> syncFlow();
+        combo.addActionListener(actionListener);
+        if (combo.isEditable() && combo.getEditor().getEditorComponent() instanceof JTextField editorField) {
+            editorField.getDocument().addDocumentListener(docListener);
+        }
+    }
+
+    private void syncFlow() {
+        if (flowPanel != null) {
+            flowPanel.updateCurrentRule(getValuesSafe());
+        }
+    }
+
+    List<RulePredicateFlowPanel.FlowNode> getOrderedFlowNodes() {
+        return flowPanel != null ? flowPanel.getOrderedNodes() : List.of();
+    }
+
+    private RuleValues getValuesSafe() {
+        return new RuleValues(
+            dbTypeField.getText() == null ? "" : dbTypeField.getText().trim(),
+            unsignedCheck.isSelected() ? Boolean.TRUE : null,
+            parseIntOrNullSafe(lengthMinField.getText()),
+            parseIntOrNullSafe(lengthLtField.getText()),
+            parseIntOrNullSafe(scaleMinField.getText()),
+            parseIntOrNullSafe(scaleLtField.getText()),
+            parseIntOrNullSafe(precisionMinField.getText()),
+            parseIntOrNullSafe(precisionLtField.getText()),
+            getComboText(javaTypeCombo),
+            emptyToNull(getComboText(legacyJavaTypeCombo)),
+            getComboText(jdbcTypeCombo),
+            enabledCheck.isSelected()
+        );
     }
 
     @Override
@@ -301,12 +387,30 @@ final class RuleEditDialog extends DialogWrapper {
         return Integer.valueOf(text.trim());
     }
 
+    private static @Nullable Integer parseIntOrNullSafe(@Nullable String text) {
+        if (text == null || text.isBlank()) {
+            return null;
+        }
+        try {
+            return Integer.valueOf(text.trim());
+        } catch (NumberFormatException ex) {
+            return null;
+        }
+    }
+
     private static String nullToEmpty(@Nullable String s) {
         return s == null ? "" : s;
     }
 
     private static @Nullable String emptyToNull(@Nullable String s) {
         return (s == null || s.isBlank()) ? null : s;
+    }
+
+    record FlowContext(
+        @Nullable List<TypeMapping.Rewrite> rewrites,
+        @Nullable Map<String, String> aliases,
+        List<RulePredicateFlowPanel.FlowNode> nodes
+    ) {
     }
 
     record RuleValues(

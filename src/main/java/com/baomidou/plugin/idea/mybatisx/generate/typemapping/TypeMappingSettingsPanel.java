@@ -36,18 +36,24 @@ import org.jetbrains.annotations.Nullable;
 import javax.swing.BorderFactory;
 import javax.swing.DefaultCellEditor;
 import javax.swing.DefaultComboBoxModel;
+import javax.swing.DropMode;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTable;
 import javax.swing.ListSelectionModel;
+import javax.swing.TransferHandler;
 import javax.swing.border.TitledBorder;
 import javax.swing.table.AbstractTableModel;
 import javax.swing.table.TableCellEditor;
 import javax.swing.table.TableColumnModel;
 import java.awt.BorderLayout;
+import java.awt.Cursor;
 import java.awt.FlowLayout;
+import java.awt.datatransfer.DataFlavor;
+import java.awt.datatransfer.Transferable;
+import java.awt.dnd.DragSource;
 import java.awt.event.MouseAdapter;
 import java.awt.event.MouseEvent;
 import java.io.File;
@@ -117,6 +123,9 @@ public class TypeMappingSettingsPanel {
         rulesTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         rulesTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
         rulesTable.setRowHeight(JBUI.scale(24));
+        rulesTable.setDragEnabled(true);
+        rulesTable.setDropMode(DropMode.INSERT_ROWS);
+        rulesTable.setTransferHandler(new RuleTableRowTransferHandler());
         rulesTable.addMouseListener(new MouseAdapter() {
             @Override
             public void mouseClicked(MouseEvent e) {
@@ -356,19 +365,19 @@ public class TypeMappingSettingsPanel {
             return;
         }
         stopTableEditing();
-        RuleEditDialog dialog = new RuleEditDialog(rootPanel, true, null);
+        int selected = rulesTable.getSelectedRow();
+        int insertAt = (selected >= 0 && selected < state.ruleRows.size()) ? selected + 1 : state.ruleRows.size();
+        RuleEditDialog.RuleValues blank = new RuleEditDialog.RuleValues(
+            "", null, null, null, null, null, null, null, "", null, "", true
+        );
+        RuleEditDialog.FlowContext flowContext = buildFlowContext(state, -1, insertAt, blank);
+        RuleEditDialog dialog = new RuleEditDialog(rootPanel, true, null, flowContext);
         if (dialog.showAndGet()) {
             RuleRow created = RuleRow.fromValues(dialog.getValues());
-            int insertIdx = rulesTable.getSelectedRow();
-            if (insertIdx >= 0 && insertIdx < state.ruleRows.size()) {
-                state.ruleRows.add(insertIdx + 1, created);
-                refreshRulesTable(state);
-                rulesTable.setRowSelectionInterval(insertIdx + 1, insertIdx + 1);
-            } else {
-                state.ruleRows.add(created);
-                refreshRulesTable(state);
-                int last = state.ruleRows.size() - 1;
-                rulesTable.setRowSelectionInterval(last, last);
+            int newSelection = applyFlowOrderAndGetSelection(state, dialog.getOrderedFlowNodes(), created);
+            refreshRulesTable(state);
+            if (newSelection >= 0 && newSelection < state.ruleRows.size()) {
+                rulesTable.setRowSelectionInterval(newSelection, newSelection);
             }
         }
     }
@@ -384,11 +393,16 @@ public class TypeMappingSettingsPanel {
             return;
         }
         RuleRow current = state.ruleRows.get(idx);
-        RuleEditDialog dialog = new RuleEditDialog(rootPanel, false, current.toValues());
+        RuleEditDialog.RuleValues initial = current.toValues();
+        RuleEditDialog.FlowContext flowContext = buildFlowContext(state, idx, -1, initial);
+        RuleEditDialog dialog = new RuleEditDialog(rootPanel, false, initial, flowContext);
         if (dialog.showAndGet()) {
-            state.ruleRows.set(idx, RuleRow.fromValues(dialog.getValues()));
+            RuleRow updated = RuleRow.fromValues(dialog.getValues());
+            int newSelection = applyFlowOrderAndGetSelection(state, dialog.getOrderedFlowNodes(), updated);
             refreshRulesTable(state);
-            rulesTable.setRowSelectionInterval(idx, idx);
+            if (newSelection >= 0 && newSelection < state.ruleRows.size()) {
+                rulesTable.setRowSelectionInterval(newSelection, newSelection);
+            }
         }
     }
 
@@ -403,13 +417,65 @@ public class TypeMappingSettingsPanel {
             return;
         }
         RuleRow current = state.ruleRows.get(idx);
-        RuleEditDialog dialog = new RuleEditDialog(rootPanel, "typeMapping.ruleDialog.copyTitle", current.toValues());
+        RuleEditDialog.RuleValues initial = current.toValues();
+        RuleEditDialog.FlowContext flowContext = buildFlowContext(state, -1, idx + 1, initial);
+        RuleEditDialog dialog = new RuleEditDialog(rootPanel, "typeMapping.ruleDialog.copyTitle", initial, flowContext);
         if (dialog.showAndGet()) {
             RuleRow copied = RuleRow.fromValues(dialog.getValues());
-            state.ruleRows.add(idx + 1, copied);
+            int newSelection = applyFlowOrderAndGetSelection(state, dialog.getOrderedFlowNodes(), copied);
             refreshRulesTable(state);
-            rulesTable.setRowSelectionInterval(idx + 1, idx + 1);
+            if (newSelection >= 0 && newSelection < state.ruleRows.size()) {
+                rulesTable.setRowSelectionInterval(newSelection, newSelection);
+            }
         }
+    }
+
+    private static RuleEditDialog.FlowContext buildFlowContext(MappingState state,
+                                                               int editingIndex,
+                                                               int insertIndex,
+                                                               RuleEditDialog.RuleValues currentValues) {
+        List<TypeMapping.Rewrite> rewrites = new ArrayList<>(state.rewrites.size());
+        for (RewriteRow rw : state.rewrites) {
+            TypeMapping.Rewrite item = new TypeMapping.Rewrite();
+            item.from = rw.from;
+            item.type = rw.type;
+            item.unsigned = rw.unsigned;
+            rewrites.add(item);
+        }
+        List<RulePredicateFlowPanel.FlowNode> nodes = new ArrayList<>(state.ruleRows.size() + 1);
+        for (int i = 0; i < state.ruleRows.size(); i++) {
+            if (editingIndex < 0 && i == insertIndex) {
+                nodes.add(new RulePredicateFlowPanel.FlowNode(-1, true, currentValues));
+            }
+            boolean isCurrent = i == editingIndex;
+            nodes.add(new RulePredicateFlowPanel.FlowNode(
+                i,
+                isCurrent,
+                isCurrent ? currentValues : state.ruleRows.get(i).toValues()
+            ));
+        }
+        if (editingIndex < 0 && insertIndex >= state.ruleRows.size()) {
+            nodes.add(new RulePredicateFlowPanel.FlowNode(-1, true, currentValues));
+        }
+        return new RuleEditDialog.FlowContext(rewrites, state.aliasesMap, nodes);
+    }
+
+    private static int applyFlowOrderAndGetSelection(MappingState state,
+                                                     List<RulePredicateFlowPanel.FlowNode> orderedNodes,
+                                                     RuleRow currentRow) {
+        List<RuleRow> reordered = new ArrayList<>(orderedNodes.size());
+        int currentIdx = -1;
+        for (RulePredicateFlowPanel.FlowNode node : orderedNodes) {
+            if (node.current) {
+                currentIdx = reordered.size();
+                reordered.add(currentRow);
+            } else if (node.sourceIndex >= 0 && node.sourceIndex < state.ruleRows.size()) {
+                reordered.add(state.ruleRows.get(node.sourceIndex));
+            }
+        }
+        state.ruleRows.clear();
+        state.ruleRows.addAll(reordered);
+        return currentIdx;
     }
 
     private void stopTableEditing() {
@@ -806,6 +872,16 @@ public class TypeMappingSettingsPanel {
         }
 
         String buildConditionSummary() {
+            return formatConditions(unsigned, lengthMin, lengthLt, scaleMin, scaleLt, precisionMin, precisionLt);
+        }
+
+        private static String formatConditions(@Nullable Boolean unsigned,
+                                               @Nullable Integer lengthMin,
+                                               @Nullable Integer lengthLt,
+                                               @Nullable Integer scaleMin,
+                                               @Nullable Integer scaleLt,
+                                               @Nullable Integer precisionMin,
+                                               @Nullable Integer precisionLt) {
             List<String> parts = new ArrayList<>();
             if (Boolean.TRUE.equals(unsigned)) {
                 parts.add(MybatisXBundle.message("typeMapping.condition.unsigned"));
@@ -966,6 +1042,90 @@ public class TypeMappingSettingsPanel {
         @Override
         public Class<?> getColumnClass(int columnIndex) {
             return columnIndex == 0 ? Boolean.class : String.class;
+        }
+    }
+
+    static String formatRuleConditions(RuleEditDialog.RuleValues v) {
+        return RuleRow.formatConditions(
+            v.unsigned(), v.lengthMin(), v.lengthLt(),
+            v.scaleMin(), v.scaleLt(), v.precisionMin(), v.precisionLt()
+        );
+    }
+
+    private final class RuleTableRowTransferHandler extends TransferHandler {
+        private final DataFlavor localRowFlavor = new DataFlavor(Integer.class, "RuleRowIndex");
+
+        @Override
+        protected Transferable createTransferable(JComponent c) {
+            stopTableEditing();
+            int row = rulesTable.getSelectedRow();
+            return new Transferable() {
+                @Override
+                public DataFlavor[] getTransferDataFlavors() {
+                    return new DataFlavor[]{localRowFlavor};
+                }
+
+                @Override
+                public boolean isDataFlavorSupported(DataFlavor flavor) {
+                    return localRowFlavor.equals(flavor);
+                }
+
+                @Override
+                public Object getTransferData(DataFlavor flavor) {
+                    return row;
+                }
+            };
+        }
+
+        @Override
+        public boolean canImport(TransferSupport info) {
+            boolean can = info.isDrop()
+                && info.isDataFlavorSupported(localRowFlavor)
+                && info.getComponent() == rulesTable;
+            rulesTable.setCursor(can ? DragSource.DefaultMoveDrop : DragSource.DefaultMoveNoDrop);
+            return can;
+        }
+
+        @Override
+        public int getSourceActions(JComponent c) {
+            return MOVE;
+        }
+
+        @Override
+        public boolean importData(TransferSupport info) {
+            if (!canImport(info)) {
+                return false;
+            }
+            MappingState state = currentWorkingState();
+            if (state == null) {
+                return false;
+            }
+            JTable.DropLocation dl = (JTable.DropLocation) info.getDropLocation();
+            int targetIdx = dl.getRow();
+            try {
+                int sourceIdx = (Integer) info.getTransferable().getTransferData(localRowFlavor);
+                if (sourceIdx < 0 || sourceIdx >= state.ruleRows.size()) {
+                    return false;
+                }
+                if (targetIdx > sourceIdx) {
+                    targetIdx--;
+                }
+                targetIdx = Math.max(0, Math.min(targetIdx, state.ruleRows.size() - 1));
+                if (sourceIdx != targetIdx) {
+                    RuleRow moved = state.ruleRows.remove(sourceIdx);
+                    state.ruleRows.add(targetIdx, moved);
+                    refreshRulesTable(state);
+                    rulesTable.setRowSelectionInterval(targetIdx, targetIdx);
+                }
+                return true;
+            } catch (Exception ex) {
+                return false;
+            }
+        }
+
+        @Override
+        protected void exportDone(JComponent c, Transferable data, int action) {
+            rulesTable.setCursor(Cursor.getDefaultCursor());
         }
     }
 }
