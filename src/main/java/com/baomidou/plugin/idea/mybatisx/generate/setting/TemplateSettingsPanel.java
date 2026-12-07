@@ -2,8 +2,10 @@ package com.baomidou.plugin.idea.mybatisx.generate.setting;
 
 import com.baomidou.plugin.idea.mybatisx.generate.dto.ConfigSetting;
 import com.baomidou.plugin.idea.mybatisx.generate.dto.TemplateSettingDTO;
+import com.baomidou.plugin.idea.mybatisx.generate.ui.CodeGenerateUI;
 import com.baomidou.plugin.idea.mybatisx.generate.util.XmlUtils;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.intellij.icons.AllIcons;
 import com.intellij.ide.DataManager;
 import com.intellij.ide.extensionResources.ExtensionsRootType;
 import com.intellij.ide.scratch.ScratchFileService;
@@ -16,10 +18,13 @@ import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.ui.JBColor;
 import com.intellij.ui.JBSplitter;
+import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.treeStructure.Tree;
 import com.intellij.util.ui.JBUI;
+import com.intellij.util.ui.UIUtil;
 import lombok.extern.slf4j.Slf4j;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -29,6 +34,7 @@ import javax.swing.JComponent;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
+import javax.swing.SwingConstants;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreePath;
@@ -82,6 +88,8 @@ public class TemplateSettingsPanel {
     private final JTextField packageNameField = new JTextField(25);
     private final JTextField encodingField = new JTextField(25);
     private final JTextField basePathField = new JTextField(25);
+    private final JPanel domainNoticePanel = new JPanel(new BorderLayout(8, 0));
+    private final JBLabel domainNoticeLabel = new JBLabel();
 
     private File templatesDir;
     private Map<String, ConfigSetting> baselineMap = new LinkedHashMap<>();
@@ -154,6 +162,19 @@ public class TemplateSettingsPanel {
         form.add(buttonRow, gbc);
 
         container.add(form, BorderLayout.NORTH);
+
+        JLabel noticeIconLabel = new JLabel(AllIcons.General.Information);
+        noticeIconLabel.setVerticalAlignment(SwingConstants.TOP);
+        domainNoticeLabel.setForeground(UIUtil.getContextHelpForeground());
+        domainNoticePanel.setBorder(JBUI.Borders.compound(
+            JBUI.Borders.customLineTop(JBColor.border()),
+            JBUI.Borders.empty(8, 12, 8, 4)
+        ));
+        domainNoticePanel.add(noticeIconLabel, BorderLayout.WEST);
+        domainNoticePanel.add(domainNoticeLabel, BorderLayout.CENTER);
+        domainNoticePanel.setVisible(false);
+        container.add(domainNoticePanel, BorderLayout.SOUTH);
+
         return container;
     }
 
@@ -181,6 +202,7 @@ public class TemplateSettingsPanel {
         packageNameLabel.setText(MybatisXBundle.message("template.field.packageName"));
         encodingLabel.setText(MybatisXBundle.message("template.field.encoding"));
         basePathLabel.setText(MybatisXBundle.message("template.field.basePath"));
+        domainNoticeLabel.setText(MybatisXBundle.message("template.notice.customDomain"));
     }
 
     public void reset() {
@@ -273,9 +295,14 @@ public class TemplateSettingsPanel {
             basePathField.setText(nullToEmpty(dto.getBasePath()));
             setMetadataFieldsEnabled(true);
             openInEditorButton.setEnabled(dto.getConfigFile() != null && !dto.getConfigFile().isEmpty());
+            domainNoticePanel.setVisible(isDomainTemplate(dto));
         } finally {
             updatingFields = false;
         }
+    }
+
+    static boolean isDomainTemplate(@Nullable TemplateSettingDTO dto) {
+        return dto != null && CodeGenerateUI.DOMAIN.equals(dto.getConfigName());
     }
 
     private void commitCurrentFields() {
@@ -305,6 +332,7 @@ public class TemplateSettingsPanel {
             basePathField.setText("");
             setMetadataFieldsEnabled(false);
             openInEditorButton.setEnabled(false);
+            domainNoticePanel.setVisible(false);
         } finally {
             updatingFields = false;
         }
