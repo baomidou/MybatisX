@@ -13,8 +13,10 @@ import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig.ResolvedFormatConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.StylePreset;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
-import com.baomidou.plugin.idea.mybatisx.format.ide.EditorViewportWidthResolver;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.editor.colors.EditorColorsManager;
+import com.intellij.openapi.editor.colors.EditorFontType;
 import com.intellij.openapi.ide.CopyPasteManager;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.DialogWrapper;
@@ -37,6 +39,7 @@ import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
+import javax.swing.JScrollBar;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
@@ -45,7 +48,10 @@ import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics;
 import java.awt.GridLayout;
+import java.awt.Insets;
 import java.awt.datatransfer.StringSelection;
 import java.awt.event.ActionListener;
 import java.awt.event.ComponentAdapter;
@@ -63,6 +69,11 @@ import java.util.concurrent.atomic.AtomicLong;
  * Swing settings panel for configuring global SQL & MyBatis formatter options.
  */
 public class SqlFormatterSettingsPanel {
+    private static final String PREVIEW_CHAR_MEASURE_SAMPLE =
+        "INSERT INTO t_user(id, user_name, nick_name) VALUES (#{id,jdbcType=NUMERIC}, #{userName})";
+    private static final int PREVIEW_RIGHT_MARGIN_RESERVE_COLS = 3;
+    private static final int PREVIEW_MIN_EFFECTIVE_COLS = 20;
+
     private static final String PREVIEW_SAMPLE = """
         <mapper namespace="com.example.UserMapper">
             <select id="findUsers" resultType="com.example.User">
@@ -169,7 +180,7 @@ public class SqlFormatterSettingsPanel {
         tabbedPane.addTab("", buildCustomDialectsPanel());
 
         previewArea.setEditable(false);
-        previewArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, 12));
+        previewArea.setFont(resolvePreviewFont());
         previewArea.setRows(11);
         previewDebounceTimer = new Timer(50, e -> dispatchPreviewUpdate());
         previewDebounceTimer.setRepeats(false);
@@ -600,6 +611,19 @@ public class SqlFormatterSettingsPanel {
         previewExecutor.shutdownNow();
     }
 
+    private static Font resolvePreviewFont() {
+        try {
+            if (ApplicationManager.getApplication() != null) {
+                Font editorFont = EditorColorsManager.getInstance().getGlobalScheme().getFont(EditorFontType.PLAIN);
+                if (editorFont != null && editorFont.getSize() > 0) {
+                    return editorFont;
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return new Font(Font.MONOSPACED, Font.PLAIN, 12);
+    }
+
     private Integer computePreviewAdaptiveColumns() {
         if (previewScroll == null) {
             return null;
@@ -608,8 +632,29 @@ public class SqlFormatterSettingsPanel {
         if (viewportWidth <= 0) {
             viewportWidth = previewArea.getWidth();
         }
-        int charWidth = previewArea.getFontMetrics(previewArea.getFont()).charWidth(' ');
-        return EditorViewportWidthResolver.computeColumnsFromPixelWidth(viewportWidth, charWidth);
+        Insets insets = previewArea.getInsets();
+        int horizontalInsets = insets != null ? insets.left + insets.right : 0;
+        int verticalScrollReserve = 0;
+        JScrollBar verticalBar = previewScroll.getVerticalScrollBar();
+        if (verticalBar != null && !verticalBar.isVisible()) {
+            verticalScrollReserve = Math.max(0, verticalBar.getPreferredSize().width);
+        }
+        int usablePixelWidth = viewportWidth - horizontalInsets - verticalScrollReserve;
+        FontMetrics fm = previewArea.getFontMetrics(previewArea.getFont());
+        Graphics graphics = previewArea.getGraphics();
+        double sampleWidthPx = graphics != null
+            ? fm.getStringBounds(PREVIEW_CHAR_MEASURE_SAMPLE, graphics).getWidth()
+            : fm.stringWidth(PREVIEW_CHAR_MEASURE_SAMPLE);
+        return computeColumnsFromSampleWidth(usablePixelWidth, sampleWidthPx, PREVIEW_CHAR_MEASURE_SAMPLE.length());
+    }
+
+    public static @Nullable Integer computeColumnsFromSampleWidth(int usablePixelWidth, double sampleWidthPx, int sampleLength) {
+        if (usablePixelWidth <= 0 || sampleWidthPx <= 0 || sampleLength <= 0) {
+            return null;
+        }
+        double avgCharWidth = sampleWidthPx / sampleLength;
+        int cols = (int) Math.floor(usablePixelWidth / avgCharWidth) - PREVIEW_RIGHT_MARGIN_RESERVE_COLS;
+        return Math.max(PREVIEW_MIN_EFFECTIVE_COLS, cols);
     }
 
     public JPanel getRootPanel() {

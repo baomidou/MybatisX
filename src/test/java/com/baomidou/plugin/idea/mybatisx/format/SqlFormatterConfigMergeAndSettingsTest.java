@@ -14,6 +14,7 @@ import com.baomidou.plugin.idea.mybatisx.format.config.SemicolonMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig.ResolvedFormatConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.StylePreset;
+import com.baomidou.plugin.idea.mybatisx.setting.SqlFormatterSettingsPanel;
 import com.baomidou.plugin.idea.mybatisx.setting.SqlFormatterSettingsState;
 import org.junit.Rule;
 import org.junit.Test;
@@ -271,5 +272,19 @@ public class SqlFormatterConfigMergeAndSettingsTest {
         } catch (ConfigValidationException expected) {
             assertTrue(expected.getMessage().contains("20"));
         }
+    }
+
+    @Test
+    public void testPreviewColumnsFromSampleWidth() {
+        // 800px usable, 88 chars measuring 633.6px (7.2px/char): floor(800 / 7.2) - 3 = 111 - 3 = 108
+        assertEquals(Integer.valueOf(108),
+            SqlFormatterSettingsPanel.computeColumnsFromSampleWidth(800, 633.6, 88));
+        // Clamped to minimum 20 columns
+        assertEquals(Integer.valueOf(20),
+            SqlFormatterSettingsPanel.computeColumnsFromSampleWidth(100, 720.0, 88));
+        // Invalid inputs return null
+        assertNull(SqlFormatterSettingsPanel.computeColumnsFromSampleWidth(0, 633.6, 88));
+        assertNull(SqlFormatterSettingsPanel.computeColumnsFromSampleWidth(800, 0, 88));
+        assertNull(SqlFormatterSettingsPanel.computeColumnsFromSampleWidth(800, 633.6, 0));
     }
 }
