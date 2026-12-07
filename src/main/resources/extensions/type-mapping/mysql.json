@@ -17,7 +17,7 @@
   },
   "rules": [
     { "type": "boolean", "java": "Boolean", "jdbcType": "TINYINT" },
-    { "type": "tinyint", "when": { "length": 1 }, "enabled": false, "java": "Boolean", "jdbcType": "TINYINT" },
+    { "type": "tinyint", "when": { "lengthMin": 1, "lengthLt": 2 }, "enabled": false, "java": "Boolean", "jdbcType": "TINYINT" },
     { "type": "tinyint", "java": "Integer", "jdbcType": "TINYINT" },
     { "type": "smallint", "java": "Integer", "jdbcType": "SMALLINT" },
     { "type": "mediumint", "java": "Integer", "jdbcType": "INTEGER" },
@@ -27,8 +27,8 @@
     { "type": "bigint", "unsigned": false, "java": "Long", "jdbcType": "BIGINT" },
 
     { "type": "decimal", "when": { "scaleMin": 1 }, "java": "BigDecimal", "jdbcType": "DECIMAL" },
-    { "type": "decimal", "when": { "scale": 0, "precisionMax": 9 }, "java": "Integer", "jdbcType": "DECIMAL" },
-    { "type": "decimal", "when": { "scale": 0, "precisionMax": 18 }, "java": "Long", "jdbcType": "DECIMAL" },
+    { "type": "decimal", "when": { "scaleMin": 0, "scaleLt": 1, "precisionLt": 10 }, "java": "Integer", "jdbcType": "DECIMAL" },
+    { "type": "decimal", "when": { "scaleMin": 0, "scaleLt": 1, "precisionLt": 19 }, "java": "Long", "jdbcType": "DECIMAL" },
     { "type": "decimal", "java": "BigDecimal", "jdbcType": "DECIMAL" },
 
     { "type": "float", "java": "Float", "jdbcType": "REAL" },
@@ -40,7 +40,7 @@
     { "type": "timestamp", "java": { "jsr310": "LocalDateTime", "legacy": "Timestamp" }, "jdbcType": "TIMESTAMP" },
     { "type": "year", "java": "Integer", "jdbcType": "INTEGER" },
 
-    { "type": "bit", "when": { "length": 1 }, "java": "Boolean", "jdbcType": "BIT" },
+    { "type": "bit", "when": { "lengthMin": 1, "lengthLt": 2 }, "java": "Boolean", "jdbcType": "BIT" },
     { "type": "bit", "java": "byte[]", "jdbcType": "BIT" },
 
     { "type": "char", "java": "String", "jdbcType": "CHAR" },

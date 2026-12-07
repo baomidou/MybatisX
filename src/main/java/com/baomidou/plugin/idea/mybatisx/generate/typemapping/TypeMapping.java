@@ -47,8 +47,13 @@ public class TypeMapping {
 
     public static class When {
         public Integer length;
+        public Integer lengthMin;
+        public Integer lengthLt;
         public Integer scale;
         public Integer scaleMin;
+        public Integer scaleLt;
+        public Integer precisionMin;
+        public Integer precisionLt;
         public Integer precisionMax;
     }
 }

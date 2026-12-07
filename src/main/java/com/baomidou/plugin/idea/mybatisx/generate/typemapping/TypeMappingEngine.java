@@ -94,13 +94,29 @@ public final class TypeMappingEngine {
         if (when.length != null && !when.length.equals(normalized.length)) {
             return false;
         }
+        if (!matchesRange(normalized.length, when.lengthMin, when.lengthLt)) {
+            return false;
+        }
         if (when.scale != null && !when.scale.equals(normalized.scale)) {
             return false;
         }
-        if (when.scaleMin != null && (normalized.scale == null || normalized.scale < when.scaleMin)) {
+        if (!matchesRange(normalized.scale, when.scaleMin, when.scaleLt)) {
+            return false;
+        }
+        if (!matchesRange(normalized.precision, when.precisionMin, when.precisionLt)) {
             return false;
         }
         if (when.precisionMax != null && (normalized.precision == null || normalized.precision > when.precisionMax)) {
+            return false;
+        }
+        return true;
+    }
+
+    private boolean matchesRange(Integer value, Integer minInclusive, Integer maxExclusive) {
+        if (minInclusive != null && (value == null || value < minInclusive)) {
+            return false;
+        }
+        if (maxExclusive != null && (value == null || value >= maxExclusive)) {
             return false;
         }
         return true;

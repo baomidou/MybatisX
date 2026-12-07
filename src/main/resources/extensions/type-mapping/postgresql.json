@@ -29,8 +29,8 @@
     { "type": "oid", "java": "Long", "jdbcType": "BIGINT" },
 
     { "type": "decimal", "when": { "scaleMin": 1 }, "java": "BigDecimal", "jdbcType": "NUMERIC" },
-    { "type": "decimal", "when": { "scale": 0, "precisionMax": 9 }, "java": "Integer", "jdbcType": "NUMERIC" },
-    { "type": "decimal", "when": { "scale": 0, "precisionMax": 18 }, "java": "Long", "jdbcType": "NUMERIC" },
+    { "type": "decimal", "when": { "scaleMin": 0, "scaleLt": 1, "precisionLt": 10 }, "java": "Integer", "jdbcType": "NUMERIC" },
+    { "type": "decimal", "when": { "scaleMin": 0, "scaleLt": 1, "precisionLt": 19 }, "java": "Long", "jdbcType": "NUMERIC" },
     { "type": "decimal", "java": "BigDecimal", "jdbcType": "NUMERIC" },
     { "type": "money", "java": "BigDecimal", "jdbcType": "DECIMAL" },
 
@@ -39,7 +39,7 @@
     { "type": "double", "java": "Double", "jdbcType": "DOUBLE" },
 
     { "type": "boolean", "java": "Boolean", "jdbcType": "BOOLEAN" },
-    { "type": "bit", "when": { "length": 1 }, "java": "Boolean", "jdbcType": "BIT" },
+    { "type": "bit", "when": { "lengthMin": 1, "lengthLt": 2 }, "java": "Boolean", "jdbcType": "BIT" },
     { "type": "bit", "java": "String", "jdbcType": "BIT" },
 
     { "type": "date", "java": { "jsr310": "LocalDate", "legacy": "Date" }, "jdbcType": "DATE" },

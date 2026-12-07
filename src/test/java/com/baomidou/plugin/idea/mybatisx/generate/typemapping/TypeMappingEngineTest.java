@@ -30,7 +30,8 @@ public class TypeMappingEngineTest {
     public void disabledRuleIsSkippedAndEnabledRuleMatches() {
         TypeMapping custom = load("mysql.json");
         for (TypeMapping.Rule rule : custom.rules) {
-            if ("tinyint".equals(rule.type) && rule.when != null && Integer.valueOf(1).equals(rule.when.length)) {
+            if ("tinyint".equals(rule.type) && rule.when != null
+                && (Integer.valueOf(1).equals(rule.when.lengthMin) || Integer.valueOf(1).equals(rule.when.length))) {
                 rule.enabled = true;
                 break;
             }
@@ -73,6 +74,50 @@ public class TypeMappingEngineTest {
     public void invalidJsonIsSkipped() {
         Assert.assertTrue(TypeMappingLoader.parse("{").isEmpty());
         Assert.assertTrue(TypeMappingLoader.parse("{\"name\":\"x\"}").isEmpty());
+    }
+
+    @Test
+    public void leftClosedRightOpenRangesMatchBoundariesCorrectly() {
+        String json = """
+            {
+              "name": "RangeTest",
+              "rules": [
+                { "type": "varchar", "when": { "lengthMin": 1, "lengthLt": 10 }, "java": "String", "jdbcType": "VARCHAR" },
+                { "type": "varchar", "when": { "lengthMin": 10 }, "java": "Object", "jdbcType": "LONGVARCHAR" },
+                { "type": "decimal", "when": { "scaleMin": 0, "scaleLt": 2, "precisionMin": 5, "precisionLt": 10 }, "java": "Integer", "jdbcType": "DECIMAL" },
+                { "type": "decimal", "java": "BigDecimal", "jdbcType": "DECIMAL" }
+              ]
+            }
+            """;
+        TypeMapping mapping = TypeMappingLoader.parse(json).orElseThrow();
+        // length in [1, 10): 1 included, 9 included, 10 excluded (falls through to [10, +∞))
+        Assert.assertEquals("java.lang.String", javaType(mapping, "varchar(1)", false));
+        Assert.assertEquals("java.lang.String", javaType(mapping, "varchar(9)", false));
+        Assert.assertEquals("Object", javaType(mapping, "varchar(10)", false));
+        // scale in [0, 2) and precision in [5, 10)
+        Assert.assertEquals("java.math.BigDecimal", javaType(mapping, "decimal(4,0)", false));
+        Assert.assertEquals("java.lang.Integer", javaType(mapping, "decimal(5,0)", false));
+        Assert.assertEquals("java.lang.Integer", javaType(mapping, "decimal(9,1)", false));
+        Assert.assertEquals("java.math.BigDecimal", javaType(mapping, "decimal(9,2)", false));
+        Assert.assertEquals("java.math.BigDecimal", javaType(mapping, "decimal(10,0)", false));
+    }
+
+    @Test
+    public void legacyWhenFieldsRemainCompatible() {
+        String json = """
+            {
+              "name": "LegacyTest",
+              "rules": [
+                { "type": "tinyint", "when": { "length": 1 }, "java": "Boolean", "jdbcType": "TINYINT" },
+                { "type": "decimal", "when": { "scale": 0, "precisionMax": 9 }, "java": "Integer", "jdbcType": "DECIMAL" },
+                { "type": "decimal", "java": "BigDecimal", "jdbcType": "DECIMAL" }
+              ]
+            }
+            """;
+        TypeMapping mapping = TypeMappingLoader.parse(json).orElseThrow();
+        Assert.assertEquals("java.lang.Boolean", javaType(mapping, "tinyint(1)", false));
+        Assert.assertEquals("java.lang.Integer", javaType(mapping, "decimal(9,0)", false));
+        Assert.assertEquals("java.math.BigDecimal", javaType(mapping, "decimal(10,0)", false));
     }
 
     @Test
