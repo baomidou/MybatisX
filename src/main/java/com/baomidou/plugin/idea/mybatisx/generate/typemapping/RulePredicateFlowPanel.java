@@ -15,8 +15,10 @@ import org.jetbrains.annotations.Nullable;
 import javax.swing.BorderFactory;
 import javax.swing.Box;
 import javax.swing.BoxLayout;
+import javax.swing.JButton;
 import javax.swing.JPanel;
 import javax.swing.SwingConstants;
+import javax.swing.SwingUtilities;
 import javax.swing.border.Border;
 import javax.swing.event.DocumentEvent;
 import javax.swing.event.DocumentListener;
@@ -44,9 +46,11 @@ import java.util.Map;
 final class RulePredicateFlowPanel extends JPanel {
 
     private static final Color ACCENT_BORDER = new JBColor(new Color(0x3574F0), new Color(0x548AF7));
+    private static final Color SELECTED_BORDER = new JBColor(new Color(0x2675BF), new Color(0x4A88C7));
     private static final Color MATCH_BORDER = new JBColor(new Color(0x2E8540), new Color(0x57965C));
     private static final Color MATCH_BG = new JBColor(new Color(0xEDF7EE), new Color(0x253627));
     private static final Color CURRENT_BG = new JBColor(new Color(0xEEF4FF), new Color(0x242D3D));
+    private static final Color SELECTED_BG = new JBColor(new Color(0xE6F0FA), new Color(0x2E436E));
     private static final Color FALLBACK_BG = new JBColor(new Color(0xF7F7F7), new Color(0x2B2D30));
     private static final Color CARD_BORDER = new JBColor(new Color(0xD1D5DB), new Color(0x43454A));
 
@@ -57,11 +61,20 @@ final class RulePredicateFlowPanel extends JPanel {
 
     private final JBTextField testInputField = new JBTextField(16);
     private final JBLabel testResultLabel = new JBLabel();
-    private final JPanel cardsContainer = new JPanel();
+    private final JButton moveUpButton = createToolbarButton(AllIcons.Actions.MoveUp, "typeMapping.flow.moveUp");
+    private final JButton moveDownButton = createToolbarButton(AllIcons.Actions.MoveDown, "typeMapping.flow.moveDown");
+    private final JPanel cardsContainer = new JPanel() {
+        @Override
+        protected void paintChildren(Graphics g) {
+            super.paintChildren(g);
+            paintDropIndicator(g);
+        }
+    };
     private final JBLabel disabledNoticeLabel = new JBLabel("", UIUtil.ComponentStyle.SMALL);
 
     private final List<FlowNode> activeChain = new ArrayList<>();
     private final List<JPanel> activeCardComponents = new ArrayList<>();
+    private @Nullable FlowNode selectedNode;
     private int dragSourceIdx = -1;
     private int dragTargetIdx = -1;
     private int matchedActiveIdx = -1;
@@ -73,7 +86,11 @@ final class RulePredicateFlowPanel extends JPanel {
         this.rewrites = rewrites != null ? rewrites : List.of();
         this.aliases = aliases != null ? aliases : Map.of();
         for (FlowNode node : initialNodes) {
-            this.allNodes.add(node.copy());
+            FlowNode copy = node.copy();
+            this.allNodes.add(copy);
+            if (copy.current) {
+                this.selectedNode = copy;
+            }
         }
 
         setBorder(BorderFactory.createTitledBorder(MybatisXBundle.message("typeMapping.flow.title")));
@@ -116,12 +133,69 @@ final class RulePredicateFlowPanel extends JPanel {
     }
 
     private void initCardsArea() {
+        JPanel box = new JPanel(new BorderLayout());
+        box.setBorder(JBUI.Borders.customLine(CARD_BORDER, 1));
+
+        JPanel toolbar = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 2));
+        toolbar.setBorder(JBUI.Borders.customLineBottom(CARD_BORDER));
+        moveUpButton.addActionListener(e -> moveSelectedBy(-1));
+        moveDownButton.addActionListener(e -> moveSelectedBy(1));
+        toolbar.add(moveUpButton);
+        toolbar.add(moveDownButton);
+        box.add(toolbar, BorderLayout.NORTH);
+
         cardsContainer.setLayout(new BoxLayout(cardsContainer, BoxLayout.Y_AXIS));
         cardsContainer.setBorder(JBUI.Borders.empty(4));
         JBScrollPane scrollPane = new JBScrollPane(cardsContainer);
         scrollPane.setPreferredSize(new Dimension(460, JBUI.scale(190)));
-        scrollPane.setBorder(JBUI.Borders.customLine(CARD_BORDER, 1));
-        add(scrollPane, BorderLayout.CENTER);
+        scrollPane.setBorder(JBUI.Borders.empty());
+        box.add(scrollPane, BorderLayout.CENTER);
+        add(box, BorderLayout.CENTER);
+    }
+
+    private static JButton createToolbarButton(javax.swing.Icon icon, String tooltipKey) {
+        JButton btn = new JButton(icon);
+        btn.setToolTipText(MybatisXBundle.message(tooltipKey));
+        btn.setFocusable(false);
+        btn.setBorderPainted(false);
+        btn.setContentAreaFilled(false);
+        btn.setMargin(JBUI.emptyInsets());
+        btn.setPreferredSize(new Dimension(JBUI.scale(24), JBUI.scale(24)));
+        return btn;
+    }
+
+    private void moveSelectedBy(int delta) {
+        int idx = findSelectedConditionalIndex();
+        if (idx < 0) {
+            return;
+        }
+        int target = idx + delta;
+        int conditionalCount = countConditional();
+        if (target < 0 || target >= conditionalCount) {
+            return;
+        }
+        moveActiveConditional(idx, target);
+        rebuildChainAndRefresh();
+    }
+
+    private int findSelectedConditionalIndex() {
+        if (selectedNode == null) {
+            return -1;
+        }
+        int conditionalCount = countConditional();
+        for (int i = 0; i < conditionalCount; i++) {
+            if (activeChain.get(i) == selectedNode) {
+                return i;
+            }
+        }
+        return -1;
+    }
+
+    private void updateMoveButtons() {
+        int idx = findSelectedConditionalIndex();
+        int conditionalCount = countConditional();
+        moveUpButton.setEnabled(idx > 0 && conditionalCount > 1);
+        moveDownButton.setEnabled(idx >= 0 && idx < conditionalCount - 1);
     }
 
     void updateCurrentRule(RuleEditDialog.RuleValues currentValues) {
@@ -176,7 +250,27 @@ final class RulePredicateFlowPanel extends JPanel {
         }
 
         evaluateSimulation();
+        ensureValidSelection();
         renderCards();
+        updateMoveButtons();
+    }
+
+    private void ensureValidSelection() {
+        if (selectedNode != null && activeChain.contains(selectedNode) && !isFallback(selectedNode.values)) {
+            return;
+        }
+        selectedNode = null;
+        for (FlowNode node : activeChain) {
+            if (!isFallback(node.values)) {
+                if (node.current) {
+                    selectedNode = node;
+                    return;
+                }
+                if (selectedNode == null) {
+                    selectedNode = node;
+                }
+            }
+        }
     }
 
     private void syncFallbackOrderIntoAllNodes(String targetType,
@@ -245,24 +339,20 @@ final class RulePredicateFlowPanel extends JPanel {
         int conditionalCount = countConditional();
         for (int i = 0; i < activeChain.size(); i++) {
             if (i > 0) {
-                cardsContainer.add(createConnector(i == dragTargetIdx && dragSourceIdx >= 0));
-            } else if (dragTargetIdx == 0 && dragSourceIdx >= 0) {
-                cardsContainer.add(createDropIndicator());
+                cardsContainer.add(createConnector(false));
             }
 
             FlowNode node = activeChain.get(i);
             boolean fallback = isFallback(node.values);
             boolean matched = i == matchedActiveIdx;
+            boolean selected = node == selectedNode;
             String keyword = fallback
                 ? MybatisXBundle.message("typeMapping.flow.elseFallback")
                 : (i == 0 ? "if" : "else if");
 
-            JPanel card = createNodeCard(node, i, keyword, fallback, matched, conditionalCount > 1);
+            JPanel card = createNodeCard(node, i, keyword, fallback, matched, selected, conditionalCount > 1);
             activeCardComponents.add(card);
             cardsContainer.add(card);
-        }
-        if (dragSourceIdx >= 0 && dragTargetIdx == conditionalCount && conditionalCount == activeChain.size()) {
-            cardsContainer.add(createDropIndicator());
         }
 
         cardsContainer.revalidate();
@@ -274,19 +364,22 @@ final class RulePredicateFlowPanel extends JPanel {
                                   String keyword,
                                   boolean fallback,
                                   boolean matched,
+                                  boolean selected,
                                   boolean canDragConditional) {
         JPanel card = new JPanel(new BorderLayout(8, 0));
         card.setMaximumSize(new Dimension(Integer.MAX_VALUE, JBUI.scale(42)));
         card.setAlignmentX(Component.CENTER_ALIGNMENT);
 
-        Color borderColor = matched ? MATCH_BORDER : (node.current ? ACCENT_BORDER : CARD_BORDER);
-        int thickness = (matched || node.current) ? 2 : 1;
+        Color borderColor = matched ? MATCH_BORDER : ((selected || node.current) ? ACCENT_BORDER : CARD_BORDER);
+        int thickness = (matched || selected || node.current) ? 2 : 1;
         Border outer = BorderFactory.createLineBorder(borderColor, thickness, true);
         Border inner = JBUI.Borders.empty(5, 8);
         card.setBorder(BorderFactory.createCompoundBorder(outer, inner));
 
         if (matched) {
             card.setBackground(MATCH_BG);
+        } else if (selected) {
+            card.setBackground(SELECTED_BG);
         } else if (node.current) {
             card.setBackground(CURRENT_BG);
         } else if (fallback) {
@@ -299,7 +392,6 @@ final class RulePredicateFlowPanel extends JPanel {
         left.setOpaque(false);
         if (!fallback && canDragConditional) {
             JBLabel dragIcon = new JBLabel(AllIcons.General.Drag);
-            dragIcon.setToolTipText(MybatisXBundle.message("typeMapping.flow.dragTooltip"));
             left.add(dragIcon);
         } else if (fallback) {
             JBLabel lockIcon = new JBLabel(AllIcons.Nodes.Padlock);
@@ -346,33 +438,47 @@ final class RulePredicateFlowPanel extends JPanel {
         card.add(left, BorderLayout.CENTER);
         card.add(right, BorderLayout.EAST);
 
-        if (!fallback && canDragConditional) {
-            card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-            MouseAdapter dragHandler = new MouseAdapter() {
+        if (!fallback) {
+            card.setCursor(Cursor.getPredefinedCursor(canDragConditional ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
+            if (canDragConditional) {
+                card.setToolTipText(MybatisXBundle.message("typeMapping.flow.dragTooltip"));
+            }
+            MouseAdapter interactionHandler = new MouseAdapter() {
                 @Override
                 public void mousePressed(MouseEvent e) {
-                    dragSourceIdx = activeIdx;
-                    dragTargetIdx = activeIdx;
-                    card.setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
+                    if (!SwingUtilities.isLeftMouseButton(e)) {
+                        return;
+                    }
+                    selectedNode = node;
+                    updateMoveButtons();
+                    if (canDragConditional) {
+                        dragSourceIdx = activeIdx;
+                        dragTargetIdx = activeIdx;
+                        card.setCursor(Cursor.getPredefinedCursor(Cursor.MOVE_CURSOR));
+                    }
+                    cardsContainer.repaint();
                 }
 
                 @Override
                 public void mouseDragged(MouseEvent e) {
-                    if (dragSourceIdx < 0) {
+                    if (!canDragConditional || dragSourceIdx < 0) {
                         return;
                     }
-                    Point ptInContainer = javax.swing.SwingUtilities.convertPoint(card, e.getPoint(), cardsContainer);
+                    Point ptInContainer = SwingUtilities.convertPoint(card, e.getPoint(), cardsContainer);
                     int nextTarget = computeTargetIndex(ptInContainer.y);
                     if (nextTarget != dragTargetIdx) {
                         dragTargetIdx = nextTarget;
-                        renderCards();
+                        cardsContainer.repaint();
                     }
                 }
 
                 @Override
                 public void mouseReleased(MouseEvent e) {
-                    card.setCursor(Cursor.getPredefinedCursor(Cursor.HAND_CURSOR));
-                    if (dragSourceIdx >= 0 && dragTargetIdx >= 0) {
+                    if (!SwingUtilities.isLeftMouseButton(e)) {
+                        return;
+                    }
+                    card.setCursor(Cursor.getPredefinedCursor(canDragConditional ? Cursor.HAND_CURSOR : Cursor.DEFAULT_CURSOR));
+                    if (canDragConditional && dragSourceIdx >= 0 && dragTargetIdx >= 0) {
                         int insertIdx = dragTargetIdx > dragSourceIdx ? dragTargetIdx - 1 : dragTargetIdx;
                         int conditionalMax = countConditional() - 1;
                         insertIdx = Math.max(0, Math.min(insertIdx, conditionalMax));
@@ -385,10 +491,33 @@ final class RulePredicateFlowPanel extends JPanel {
                     rebuildChainAndRefresh();
                 }
             };
-            card.addMouseListener(dragHandler);
-            card.addMouseMotionListener(dragHandler);
+            card.addMouseListener(interactionHandler);
+            card.addMouseMotionListener(interactionHandler);
         }
         return card;
+    }
+
+    private void paintDropIndicator(Graphics g) {
+        if (dragSourceIdx < 0 || dragTargetIdx < 0 || activeCardComponents.isEmpty()) {
+            return;
+        }
+        int conditionalCount = countConditional();
+        int idx = Math.max(0, Math.min(dragTargetIdx, conditionalCount));
+        int y;
+        if (idx == 0) {
+            y = Math.max(2, activeCardComponents.get(0).getY() - 2);
+        } else if (idx >= activeCardComponents.size()) {
+            Component last = activeCardComponents.get(activeCardComponents.size() - 1);
+            y = last.getY() + last.getHeight() + 2;
+        } else {
+            Component prev = activeCardComponents.get(idx - 1);
+            Component next = activeCardComponents.get(idx);
+            y = (prev.getY() + prev.getHeight() + next.getY()) / 2;
+        }
+        Graphics2D g2 = (Graphics2D) g.create();
+        g2.setColor(ACCENT_BORDER);
+        g2.fillRect(JBUI.scale(4), y - JBUI.scale(2), cardsContainer.getWidth() - JBUI.scale(8), JBUI.scale(3));
+        g2.dispose();
     }
 
     private int computeTargetIndex(int yInContainer) {
