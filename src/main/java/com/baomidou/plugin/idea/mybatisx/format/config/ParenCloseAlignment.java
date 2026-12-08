@@ -6,7 +6,7 @@ import java.util.Locale;
  * Alignment policy for closing parentheses of multiline subqueries (and INSERT forced-newline tuples).
  */
 public enum ParenCloseAlignment {
-    /** Closing {@code )} on its own line aligned with the current block indent (subquery clause indent for subqueries, outer clause indent for INSERT tuples). */
+    /** Closing {@code )} on its own line aligned with the left edge of the line that contains the opening {@code (}. */
     LINE_START,
     /** Closing {@code )} aligned vertically with the opening {@code (}. */
     WITH_OPENING;

@@ -44,7 +44,6 @@ public class SqlFormatterEngineTest {
 
         FormatResult res = facade.formatSql(raw);
         String out = res.getFormattedText();
-
         assertTrue(out.contains("SELECT u.id,"));
         // Dotted identifier 'u.order' must preserve lowercase instead of becoming u.ORDER
         assertTrue(out.contains("u.order,"));
@@ -73,7 +72,6 @@ public class SqlFormatterEngineTest {
 
         FormatResult res = facade.formatSql(raw);
         String out = res.getFormattedText();
-
         assertTrue(out.contains("    SELECT id                             AS user_id"));
         assertTrue(out.contains("         , COALESCE(nick_name, full_name) AS display_name"));
         assertTrue(out.contains("         , created_at                     AS ts"));
@@ -286,7 +284,7 @@ public class SqlFormatterEngineTest {
                 </insert>
             </mapper>""";
 
-        // Default ParenCloseAlignment.LINE_START: outer INSERT/VALUES closing ')' aligns with outer clause indent
+        // ParenCloseAlignment.LINE_START: outer INSERT/VALUES closing ')' aligns with the line that contains '('
         SqlFormatterFacade lineStartFacade = new SqlFormatterFacade(cfg);
         String expectedLineStartXml = """
             <mapper namespace="com.example.UserMapper">
@@ -392,16 +390,14 @@ public class SqlFormatterEngineTest {
         lineStartCfg.getStyle().getAlignment().setParenClose(ParenCloseAlignment.LINE_START);
         SqlFormatterFacade lineStartFacade = new SqlFormatterFacade(lineStartCfg);
         String lineStartOut = lineStartFacade.formatSql(raw).getFormattedText();
-        int subSelect = lineStartOut.indexOf("SELECT id");
-        int subWhere = lineStartOut.indexOf("WHERE container_no");
+        int fromOpen = lineStartOut.indexOf("FROM");
         int closeParen = lineStartOut.indexOf(") a");
-        assertTrue(subSelect >= 0 && subWhere > subSelect && closeParen > subWhere);
-        assertEquals(columnAt(lineStartOut, subSelect), columnAt(lineStartOut, closeParen));
-        assertEquals(columnAt(lineStartOut, subWhere), columnAt(lineStartOut, closeParen));
+        assertTrue(fromOpen >= 0 && closeParen > fromOpen);
+        assertEquals(columnAt(lineStartOut, fromOpen), columnAt(lineStartOut, closeParen));
         assertIdempotent(lineStartFacade, raw);
 
         // Subquery inside INSERT VALUES (FORCE_NEWLINE + LINE_START):
-        // subquery indents past ', (', ')' aligns with subquery SELECT/WHERE, while outer VALUES ')' stays aligned with VALUES
+        // ')' aligns with the ', (' line start; outer VALUES ')' stays aligned with VALUES
         SqlFormatterConfig insertSubCfg = SqlFormatterConfig.defaults().setDialect("mysql");
         insertSubCfg.getStyle().getNewlines().setInsertWidthMode(InsertWidthMode.FORCE_NEWLINE);
         insertSubCfg.getStyle().getAlignment().setParenClose(ParenCloseAlignment.LINE_START);
@@ -412,13 +408,11 @@ public class SqlFormatterEngineTest {
         String insertSubOut = insertSubFacade.formatSql(insertSubSql).getFormattedText();
         int valuesKw = insertSubOut.indexOf("VALUES");
         int commaOpen = insertSubOut.indexOf(", (");
-        int innerWhere = insertSubOut.indexOf("WHERE d.id");
-        int innerClose = insertSubOut.indexOf("\n            )\n");
+        int nowComma = insertSubOut.indexOf(", NOW()");
+        int innerCloseParenIdx = insertSubOut.lastIndexOf(')', nowComma);
         int outerClose = insertSubOut.lastIndexOf(')');
-        assertTrue(valuesKw >= 0 && commaOpen > valuesKw && innerWhere > commaOpen && innerClose > innerWhere && outerClose > innerClose);
-        int innerCloseParenIdx = innerClose + "\n            ".length();
-        assertTrue(columnAt(insertSubOut, innerWhere) > columnAt(insertSubOut, commaOpen) + 2);
-        assertEquals(columnAt(insertSubOut, innerWhere), columnAt(insertSubOut, innerCloseParenIdx));
+        assertTrue(valuesKw >= 0 && commaOpen > valuesKw && innerCloseParenIdx > commaOpen && outerClose > innerCloseParenIdx);
+        assertEquals(columnAt(insertSubOut, commaOpen), columnAt(insertSubOut, innerCloseParenIdx));
         assertEquals(columnAt(insertSubOut, valuesKw), columnAt(insertSubOut, outerClose));
         assertIdempotent(insertSubFacade, insertSubSql);
 
@@ -439,7 +433,7 @@ public class SqlFormatterEngineTest {
             + "\t\tFROM t_dept d2\n"
             + "\t\tWHERE d2.active = 1\n"
             + "\t\t\tOR d2.level > 2\n"
-            + "\t\t)";
+            + "\t)";
         assertEquals(expectedAndSub, andSubOut);
         assertIdempotent(tabAndFacade, andSubSql);
 
@@ -455,7 +449,7 @@ public class SqlFormatterEngineTest {
         assertEquals(columnAt(projSubOut, leadCommaLine) + 4, columnAt(projSubOut, projSubSelect));
         assertIdempotent(leadCommaFacade, projSubSql);
 
-        // KeywordAlignment.RIGHT + LINE_START: subquery indents past outer AND/LEFT JOIN and ')' aligns with subquery baseIndent
+        // KeywordAlignment.RIGHT + LINE_START: ')' aligns with the line that contains the opening '('
         SqlFormatterConfig rightCfg = SqlFormatterConfig.defaults().setDialect("mysql");
         rightCfg.getStyle().getAlignment()
             .setKeywords(KeywordAlignment.RIGHT)
@@ -464,12 +458,15 @@ public class SqlFormatterEngineTest {
         String rightSql = "select u.id from t_user u left join t_org o1 on u.org_id = o1.id "
             + "where u.status = 1 and u.dept_id in (select d.id from t_dept d left join t_org o on d.org_id = o.id where d.active = 1)";
         String rightOut = rightFacade.formatSql(rightSql).getFormattedText();
-        int outerAnd = rightOut.indexOf("AND u.dept_id");
-        int subLeftJoin = rightOut.indexOf("LEFT JOIN t_org o ");
+        int inOpen = rightOut.indexOf("IN (");
         int rightClose = rightOut.lastIndexOf(')');
-        assertTrue(outerAnd >= 0 && subLeftJoin > outerAnd && rightClose > subLeftJoin);
-        assertTrue(columnAt(rightOut, subLeftJoin) > columnAt(rightOut, outerAnd));
-        assertEquals(columnAt(rightOut, subLeftJoin), columnAt(rightOut, rightClose));
+        assertTrue(inOpen >= 0 && rightClose > inOpen);
+        int inLineBegin = rightOut.lastIndexOf('\n', inOpen) + 1;
+        int inLineContent = inLineBegin;
+        while (inLineContent < rightOut.length() && Character.isWhitespace(rightOut.charAt(inLineContent))) {
+            inLineContent++;
+        }
+        assertEquals(columnAt(rightOut, inLineContent), columnAt(rightOut, rightClose));
         assertIdempotent(rightFacade, rightSql);
 
         SqlFormatterConfig withOpeningCfg = SqlFormatterConfig.defaults().setDialect("mysql");

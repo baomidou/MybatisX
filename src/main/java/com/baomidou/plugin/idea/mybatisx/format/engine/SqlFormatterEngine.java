@@ -451,18 +451,18 @@ public final class SqlFormatterEngine {
                     boolean alignWithOpening = config.getParenCloseAlignment() == ParenCloseAlignment.WITH_OPENING
                         && openLineIndex >= 0;
                     LineKind closeKind = alignWithOpening ? LineKind.INSERT_ALIGNED_PAREN : LineKind.CONTINUATION;
-                    // For subqueries under LINE_START, align ')' with the subquery's own block indent (SELECT/WHERE column)
-                    int closeIndentLevel = alignWithOpening ? parentScope.baseIndent : closedScope.baseIndent;
+                    LogicalLine openParenLine = closedScope.openLine;
+                    int closeIndentLevel = alignWithOpening
+                        ? parentScope.baseIndent
+                        : openParenLine != null ? openParenLine.baseIndentLevel : parentScope.baseIndent;
                     if (!currentLine.isEmpty()) {
                         currentLine = new LogicalLine(parentScope.id, closeIndentLevel, closeKind, parentScope.currentClause, null, null);
                         lines.add(currentLine);
                     } else {
                         currentLine = replaceEmptyLine(lines, new LogicalLine(parentScope.id, closeIndentLevel, closeKind, parentScope.currentClause, null, null));
                     }
-                    if (alignWithOpening) {
+                    if (openLineIndex >= 0) {
                         currentLine.subqueryOpenLineIndex = openLineIndex;
-                    } else {
-                        currentLine.closeSubqueryScopeId = closedScope.id;
                     }
                     currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.RPAREN, ")", false, false));
                 } else if (forceAlignClose) {
@@ -1124,6 +1124,15 @@ public final class SqlFormatterEngine {
                 continue;
             }
 
+            if (isStandaloneCloseParen(body)
+                && line.kind == LineKind.CONTINUATION
+                && line.subqueryOpenLineIndex >= 0) {
+                appendCloseParenAtOpenLineStart(
+                    sb, line, lines, bodyStrings, config, scopeRiverWidth, indentUnit, body
+                );
+                continue;
+            }
+
             int parenAlignOffset = resolveParenAlignOffset(
                 line, lines, bodyStrings, config, scopeRiverWidth, indentUnit
             );
@@ -1263,6 +1272,39 @@ public final class SqlFormatterEngine {
     private static boolean isStandaloneCloseParen(String body) {
         String t = body.trim();
         return t.equals(")") || t.startsWith(") ") || t.startsWith("),") || t.startsWith(");");
+    }
+
+    private static void appendCloseParenAtOpenLineStart(StringBuilder sb,
+                                                        LogicalLine closeLine,
+                                                        List<LogicalLine> lines,
+                                                        List<String> bodyStrings,
+                                                        ResolvedFormatConfig config,
+                                                        java.util.Map<Integer, Integer> scopeRiverWidth,
+                                                        String indentUnit,
+                                                        String body) {
+        if (closeLine.subqueryOpenLineIndex < 0 || closeLine.subqueryOpenLineIndex >= lines.size()) {
+            sb.append(indentUnit.repeat(Math.max(0, closeLine.baseIndentLevel))).append(body);
+            return;
+        }
+        LogicalLine openLine = lines.get(closeLine.subqueryOpenLineIndex);
+        String openBody = bodyStrings.get(closeLine.subqueryOpenLineIndex);
+        StringBuilder openRendered = new StringBuilder();
+        KeywordAlignment kwAlign = config.getKeywordAlignment();
+        String openBaseIndent = indentUnit.repeat(Math.max(0, openLine.baseIndentLevel));
+        if (kwAlign == KeywordAlignment.NONE) {
+            renderStandardLine(openRendered, openBaseIndent, indentUnit, openLine, openBody, INSERT_PAREN_ALIGN_OFFSET);
+        } else {
+            int riverWidth = scopeRiverWidth.getOrDefault(openLine.scopeId, 0);
+            renderRiverAlignedLine(
+                openRendered, openBaseIndent, indentUnit, kwAlign, riverWidth, openLine, openBody, INSERT_PAREN_ALIGN_OFFSET
+            );
+        }
+        String openText = openRendered.toString();
+        int contentStart = 0;
+        while (contentStart < openText.length() && Character.isWhitespace(openText.charAt(contentStart))) {
+            contentStart++;
+        }
+        sb.append(openText, 0, contentStart).append(body.trim());
     }
 
     private static void applyAliasAlignment(List<LogicalLine> lines, List<String> bodyStrings) {
