@@ -6,6 +6,7 @@ import com.baomidou.plugin.idea.mybatisx.format.config.ConfigLoader;
 import com.baomidou.plugin.idea.mybatisx.format.config.InsertWidthMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.ParenCloseAlignment;
+import com.baomidou.plugin.idea.mybatisx.format.config.ParenOpenAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.OperatorPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SemicolonMode;
@@ -416,7 +417,8 @@ public class SqlFormatterEngineTest {
         assertEquals(columnAt(insertSubOut, valuesKw), columnAt(insertSubOut, outerClose));
         assertIdempotent(insertSubFacade, insertSubSql);
 
-        // Subquery under AND/OR condition (including useTabs=true): subquery indents +1 past the AND line, not aligned with AND
+        // Subquery under AND/OR condition (including useTabs=true):
+        // Under default ParenOpenAlignment.NEWLINE_INDENT, subquery indents +4 cols from '(' visual col (21 + 4 = 25)
         SqlFormatterConfig tabAndCfg = SqlFormatterConfig.defaults().setDialect("mysql");
         tabAndCfg.getStyle().setUseTabs(true);
         SqlFormatterFacade tabAndFacade = new SqlFormatterFacade(tabAndCfg);
@@ -429,24 +431,25 @@ public class SqlFormatterEngineTest {
             + "WHERE u.status = 1\n"
             + "\tAND u.age >= 18\n"
             + "\tAND u.dept_id IN (\n"
-            + "\t\tSELECT d2.id\n"
-            + "\t\tFROM t_dept d2\n"
-            + "\t\tWHERE d2.active = 1\n"
-            + "\t\t\tOR d2.level > 2\n"
+            + "\t                     SELECT d2.id\n"
+            + "\t                     FROM t_dept d2\n"
+            + "\t                     WHERE d2.active = 1\n"
+            + "\t                         OR d2.level > 2\n"
             + "\t)";
         assertEquals(expectedAndSub, andSubOut);
         assertIdempotent(tabAndFacade, andSubSql);
 
-        // Subquery in SELECT projection continuation / leading comma indents +1 past the column line
+        // Subquery in SELECT projection continuation / leading comma indents from '(' column
         SqlFormatterConfig leadCommaCfg = SqlFormatterConfig.defaults().setDialect("mysql");
         leadCommaCfg.getStyle().getNewlines().setCommaPosition(CommaPosition.BEFORE);
         SqlFormatterFacade leadCommaFacade = new SqlFormatterFacade(leadCommaCfg);
         String projSubSql = "select u.id, (select count(*) from t_order o where o.user_id = u.id) as order_cnt from t_user u";
         String projSubOut = leadCommaFacade.formatSql(projSubSql).getFormattedText();
-        int leadCommaLine = projSubOut.indexOf(", (");
+        int leadCommaOpen = projSubOut.indexOf(", (");
         int projSubSelect = projSubOut.indexOf("SELECT COUNT(*)");
-        assertTrue(leadCommaLine >= 0 && projSubSelect > leadCommaLine);
-        assertEquals(columnAt(projSubOut, leadCommaLine) + 4, columnAt(projSubOut, projSubSelect));
+        assertTrue(leadCommaOpen >= 0 && projSubSelect > leadCommaOpen);
+        // '(' is at leadCommaOpen + 2, so NEWLINE_INDENT places SELECT at (leadCommaOpen + 2) + 4
+        assertEquals(columnAt(projSubOut, leadCommaOpen) + 2 + 4, columnAt(projSubOut, projSubSelect));
         assertIdempotent(leadCommaFacade, projSubSql);
 
         // KeywordAlignment.RIGHT + LINE_START: ')' aligns with the line that contains the opening '('
@@ -477,7 +480,159 @@ public class SqlFormatterEngineTest {
         int alignedClose = withOpeningOut.indexOf(") a");
         int openParenIndex = alignedFromOpen + "FROM ".length();
         assertEquals(columnAt(withOpeningOut, openParenIndex), columnAt(withOpeningOut, alignedClose));
+        int alignedSubSelect = withOpeningOut.indexOf("SELECT id");
+        assertEquals(columnAt(withOpeningOut, openParenIndex) + 4, columnAt(withOpeningOut, alignedSubSelect));
 
         assertIdempotent(withOpeningFacade, raw);
+    }
+
+    @Test
+    public void testMultiLevelNestedSubqueriesAndParenOpenModes() {
+        String deepSql = "select u.id from t_user u where u.status = 1 "
+            + "and u.dept_id in (select d.id from t_dept d where d.org_id in "
+            + "(select o.id from t_org o where o.tenant_id in "
+            + "(select t.id from t_tenant t where t.group_id in "
+            + "(select g.id from t_group g where g.active = 1))))";
+
+        // Mode 1: AFTER_OPENING + WITH_OPENING across 4 nested subquery layers
+        SqlFormatterConfig afterOpeningCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        afterOpeningCfg.getStyle().getAlignment()
+            .setParenOpen(ParenOpenAlignment.AFTER_OPENING)
+            .setParenClose(ParenCloseAlignment.WITH_OPENING);
+        SqlFormatterFacade afterFacade = new SqlFormatterFacade(afterOpeningCfg);
+        String afterOut = afterFacade.formatSql(deepSql).getFormattedText();
+        String expectedAfter = ""
+            + "SELECT u.id\n"
+            + "FROM t_user u\n"
+            + "WHERE u.status = 1\n"
+            + "    AND u.dept_id IN (SELECT d.id\n"
+            + "                      FROM t_dept d\n"
+            + "                      WHERE d.org_id IN (SELECT o.id\n"
+            + "                                         FROM t_org o\n"
+            + "                                         WHERE o.tenant_id IN (SELECT t.id\n"
+            + "                                                               FROM t_tenant t\n"
+            + "                                                               WHERE t.group_id IN (SELECT g.id\n"
+            + "                                                                                    FROM t_group g\n"
+            + "                                                                                    WHERE g.active = 1\n"
+            + "                                                                                   )\n"
+            + "                                                              )\n"
+            + "                                        )\n"
+            + "                     )";
+        assertEquals(expectedAfter, afterOut);
+        assertIdempotent(afterFacade, deepSql);
+
+        // Mode 1 + LINE_START
+        afterOpeningCfg.getStyle().getAlignment().setParenClose(ParenCloseAlignment.LINE_START);
+        SqlFormatterFacade afterLineStartFacade = new SqlFormatterFacade(afterOpeningCfg);
+        String afterLineStartOut = afterLineStartFacade.formatSql(deepSql).getFormattedText();
+        int p1OpenLine = afterLineStartOut.indexOf("AND u.dept_id IN (");
+        int p2OpenLine = afterLineStartOut.indexOf("WHERE d.org_id IN (");
+        int p3OpenLine = afterLineStartOut.indexOf("WHERE o.tenant_id IN (");
+        int p4OpenLine = afterLineStartOut.indexOf("WHERE t.group_id IN (");
+        String[] afterLines = afterLineStartOut.split("\n");
+        assertEquals(columnAt(afterLineStartOut, p4OpenLine), columnAt(afterLineStartOut, afterLineStartOut.indexOf(")", p4OpenLine)));
+        assertEquals(columnAt(afterLineStartOut, p1OpenLine), columnAt(afterLineStartOut, afterLineStartOut.lastIndexOf(')')));
+        assertTrue(afterLines[afterLines.length - 4].trim().equals(")"));
+        assertIdempotent(afterLineStartFacade, deepSql);
+
+        // Mode 2: NEWLINE_INDENT + WITH_OPENING across 4 nested subquery layers
+        SqlFormatterConfig newlineIndentCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        newlineIndentCfg.getStyle().getAlignment()
+            .setParenOpen(ParenOpenAlignment.NEWLINE_INDENT)
+            .setParenClose(ParenCloseAlignment.WITH_OPENING);
+        SqlFormatterFacade newlineFacade = new SqlFormatterFacade(newlineIndentCfg);
+        String newlineOut = newlineFacade.formatSql(deepSql).getFormattedText();
+        String expectedNewline = ""
+            + "SELECT u.id\n"
+            + "FROM t_user u\n"
+            + "WHERE u.status = 1\n"
+            + "    AND u.dept_id IN (\n"
+            + "                         SELECT d.id\n"
+            + "                         FROM t_dept d\n"
+            + "                         WHERE d.org_id IN (\n"
+            + "                                               SELECT o.id\n"
+            + "                                               FROM t_org o\n"
+            + "                                               WHERE o.tenant_id IN (\n"
+            + "                                                                        SELECT t.id\n"
+            + "                                                                        FROM t_tenant t\n"
+            + "                                                                        WHERE t.group_id IN (\n"
+            + "                                                                                                SELECT g.id\n"
+            + "                                                                                                FROM t_group g\n"
+            + "                                                                                                WHERE g.active = 1\n"
+            + "                                                                                            )\n"
+            + "                                                                    )\n"
+            + "                                           )\n"
+            + "                     )";
+        assertEquals(expectedNewline, newlineOut);
+        assertIdempotent(newlineFacade, deepSql);
+
+        // Mode 1 + KeywordAlignment.RIGHT with LEFT JOIN inside subquery (padding inside '(' so river aligns)
+        SqlFormatterConfig rightAfterCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        rightAfterCfg.getStyle().getAlignment()
+            .setKeywords(KeywordAlignment.RIGHT)
+            .setParenOpen(ParenOpenAlignment.AFTER_OPENING)
+            .setParenClose(ParenCloseAlignment.WITH_OPENING);
+        SqlFormatterFacade rightAfterFacade = new SqlFormatterFacade(rightAfterCfg);
+        String rightNestedSql = "select u.id from t_user u where u.dept_id in "
+            + "(select d.id from t_dept d left join t_org o on d.org_id = o.id where d.active = 1)";
+        String rightAfterOut = rightAfterFacade.formatSql(rightNestedSql).getFormattedText();
+        int outerParen = rightAfterOut.indexOf("IN (");
+        int innerLeftJoin = rightAfterOut.indexOf("LEFT JOIN t_org o");
+        int innerWhere = rightAfterOut.indexOf("WHERE d.active = 1");
+        int rightAfterClose = rightAfterOut.lastIndexOf(')');
+        assertTrue(outerParen >= 0 && innerLeftJoin > outerParen && innerWhere > innerLeftJoin);
+        assertEquals(columnAt(rightAfterOut, outerParen + 3) + 1, columnAt(rightAfterOut, innerLeftJoin));
+        assertEquals(columnAt(rightAfterOut, rightAfterOut.indexOf("SELECT d.id")) + "SELECT".length(),
+            columnAt(rightAfterOut, innerWhere) + "WHERE".length());
+        assertEquals(columnAt(rightAfterOut, outerParen + 3), columnAt(rightAfterOut, rightAfterClose));
+        assertIdempotent(rightAfterFacade, rightNestedSql);
+
+        // Chained subqueries on same line + literal '(' in string must not disturb '(' column tracking
+        String edgeSql = "select (select d.id from (select o.id from t_org o where o.active = 1) o) as sub_id "
+            + "from t_user u where u.tag = '(' and u.id in (select b.user_id from t_box b where b.status = 1)";
+        String edgeAfter = afterFacade.formatSql(edgeSql).getFormattedText();
+        int tagInParen = edgeAfter.indexOf("AND u.id IN (");
+        int boxFrom = edgeAfter.indexOf("FROM t_box b");
+        assertTrue(tagInParen >= 0 && boxFrom > tagInParen);
+        assertEquals(columnAt(edgeAfter, tagInParen + "AND u.id IN ".length()) + 1, columnAt(edgeAfter, boxFrom));
+        assertIdempotent(afterFacade, edgeSql);
+        assertIdempotent(newlineFacade, edgeSql);
+
+        // Multiline parenthesized boolean block exceeding maxLineLength aligns to '('
+        String boolParenSql = "select id from t_user where (status = 1 and deleted = 0 and tenant_id = 100 and dept_id = 200 and role_code = 'SUPER_ADMIN')";
+        String boolAfter = afterFacade.formatSql(boolParenSql).getFormattedText();
+        int boolOpenCol = columnAt(boolAfter, boolAfter.indexOf("WHERE (") + "WHERE ".length());
+        int boolAndCol = columnAt(boolAfter, boolAfter.indexOf("AND deleted = 0"));
+        assertEquals(boolOpenCol + 1, boolAndCol);
+        assertEquals(boolOpenCol, columnAt(boolAfter, boolAfter.lastIndexOf(')')));
+        assertIdempotent(afterFacade, boolParenSql);
+
+        String boolNewline = newlineFacade.formatSql(boolParenSql).getFormattedText();
+        int boolNlOpenCol = columnAt(boolNewline, boolNewline.indexOf("WHERE (") + "WHERE ".length());
+        int boolNlStatusCol = columnAt(boolNewline, boolNewline.indexOf("status = 1"));
+        int boolNlAndCol = columnAt(boolNewline, boolNewline.indexOf("AND deleted = 0"));
+        assertEquals(boolNlOpenCol + 4, boolNlStatusCol);
+        assertEquals(boolNlOpenCol + 4, boolNlAndCol);
+        assertEquals(boolNlOpenCol, columnAt(boolNewline, boolNewline.lastIndexOf(')')));
+        assertIdempotent(newlineFacade, boolParenSql);
+
+        // Long IN (...) list wrapping aligns wrapped rows with '(' under both AFTER_OPENING and NEWLINE_INDENT
+        String longInSql = "select id from t_user where code in ('CODE_0001', 'CODE_0002', 'CODE_0003', "
+            + "'CODE_0004', 'CODE_0005', 'CODE_0006', 'CODE_0007', 'CODE_0008', 'CODE_0009', 'CODE_0010')";
+        String longInAfter = afterFacade.formatSql(longInSql).getFormattedText();
+        int inAfterOpenCol = columnAt(longInAfter, longInAfter.indexOf("IN (") + "IN ".length());
+        int inAfterWrappedCol = columnAt(longInAfter, longInAfter.indexOf("'CODE_0007'"));
+        assertEquals(inAfterOpenCol + 1, inAfterWrappedCol);
+        assertEquals(inAfterOpenCol, columnAt(longInAfter, longInAfter.lastIndexOf(')')));
+        assertIdempotent(afterFacade, longInSql);
+
+        String longInNl = newlineFacade.formatSql(longInSql).getFormattedText();
+        int inNlOpenCol = columnAt(longInNl, longInNl.indexOf("IN (") + "IN ".length());
+        int inNlRow1Col = columnAt(longInNl, longInNl.indexOf("'CODE_0001'"));
+        int inNlRow2Col = columnAt(longInNl, longInNl.indexOf("'CODE_0007'"));
+        assertEquals(inNlOpenCol + 4, inNlRow1Col);
+        assertEquals(inNlOpenCol + 4, inNlRow2Col);
+        assertEquals(inNlOpenCol, columnAt(longInNl, longInNl.lastIndexOf(')')));
+        assertIdempotent(newlineFacade, longInSql);
     }
 }

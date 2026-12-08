@@ -180,6 +180,7 @@ public class SqlFormatterConfig {
         KeywordAlignment keywordAlignment = pick(a == null ? null : a.getKeywords(), baseline.keywordAlignment);
         boolean alignAliases = pick(a == null ? null : a.getAliases(), baseline.alignAliases);
         boolean alignOperators = pick(a == null ? null : a.getOperators(), baseline.alignOperators);
+        ParenOpenAlignment parenOpenAlignment = pick(a == null ? null : a.getParenOpen(), baseline.parenOpenAlignment);
         ParenCloseAlignment parenCloseAlignment = pick(a == null ? null : a.getParenClose(), baseline.parenCloseAlignment);
 
         SemicolonMode semicolon = pick(effectiveStyle.getSemicolon(), baseline.semicolon);
@@ -187,6 +188,7 @@ public class SqlFormatterConfig {
         MybatisConfig mb = this.mybatis == null ? new MybatisConfig() : this.mybatis;
         boolean preservePlaceholders = pick(mb.getPreservePlaceholders(), true);
         boolean formatDynamicTags = pick(mb.getFormatDynamicTags(), true);
+        DynamicTagAlignment dynamicTagAlignment = pick(mb.getDynamicTagAlignment(), DynamicTagAlignment.LEFTMOST);
         boolean formatAnnotationSql = pick(mb.getFormatAnnotationSql(), true);
         AnnotationSqlStyle annotationSqlStyle = pick(mb.getAnnotationSqlStyle(), AnnotationSqlStyle.PRESERVE);
 
@@ -222,10 +224,12 @@ public class SqlFormatterConfig {
             keywordAlignment,
             alignAliases,
             alignOperators,
+            parenOpenAlignment,
             parenCloseAlignment,
             semicolon,
             preservePlaceholders,
             formatDynamicTags,
+            dynamicTagAlignment,
             formatAnnotationSql,
             annotationSqlStyle
         );
@@ -293,11 +297,13 @@ public class SqlFormatterConfig {
         sb.append("    keywords: ").append(resolved.getKeywordAlignment().name().toLowerCase(Locale.ROOT)).append('\n');
         sb.append("    aliases: ").append(resolved.isAlignAliases()).append('\n');
         sb.append("    operators: ").append(resolved.isAlignOperators()).append('\n');
+        sb.append("    parenOpen: ").append(resolved.getParenOpenAlignment().name().toLowerCase(Locale.ROOT)).append('\n');
         sb.append("    parenClose: ").append(resolved.getParenCloseAlignment().name().toLowerCase(Locale.ROOT)).append('\n');
         sb.append("  semicolon: ").append(resolved.getSemicolon().name().toLowerCase(Locale.ROOT)).append('\n');
         sb.append("mybatis:\n");
         sb.append("  preservePlaceholders: ").append(resolved.isPreservePlaceholders()).append('\n');
         sb.append("  formatDynamicTags: ").append(resolved.isFormatDynamicTags()).append('\n');
+        sb.append("  dynamicTagAlignment: ").append(resolved.getDynamicTagAlignment().name().toLowerCase(Locale.ROOT)).append('\n');
         sb.append("  formatAnnotationSql: ").append(resolved.isFormatAnnotationSql()).append('\n');
         sb.append("  annotationSqlStyle: ").append(resolved.getAnnotationSqlStyle().name().toLowerCase(Locale.ROOT)).append('\n');
         return sb.toString();
@@ -348,6 +354,7 @@ public class SqlFormatterConfig {
         final KeywordAlignment keywordAlignment;
         final boolean alignAliases;
         final boolean alignOperators;
+        final ParenOpenAlignment parenOpenAlignment;
         final ParenCloseAlignment parenCloseAlignment;
         final SemicolonMode semicolon;
 
@@ -360,6 +367,7 @@ public class SqlFormatterConfig {
                          boolean joinOnNewLine, OperatorPosition logicalOperator,
                          boolean subqueryNewline, KeywordAlignment keywordAlignment,
                          boolean alignAliases, boolean alignOperators,
+                         ParenOpenAlignment parenOpenAlignment,
                          ParenCloseAlignment parenCloseAlignment,
                          SemicolonMode semicolon) {
             this.indentSize = indentSize;
@@ -381,6 +389,7 @@ public class SqlFormatterConfig {
             this.keywordAlignment = keywordAlignment;
             this.alignAliases = alignAliases;
             this.alignOperators = alignOperators;
+            this.parenOpenAlignment = parenOpenAlignment;
             this.parenCloseAlignment = parenCloseAlignment;
             this.semicolon = semicolon;
         }
@@ -392,21 +401,21 @@ public class SqlFormatterConfig {
                     CaseOption.UPPER, CaseOption.UPPER, CaseOption.UPPER, CaseOption.PRESERVE,
                     true, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 120, CommaPosition.AFTER,
                     true, false, OperatorPosition.AFTER, false,
-                    KeywordAlignment.NONE, false, false, ParenCloseAlignment.LINE_START, SemicolonMode.PRESERVE
+                    KeywordAlignment.NONE, false, false, ParenOpenAlignment.NEWLINE_INDENT, ParenCloseAlignment.LINE_START, SemicolonMode.PRESERVE
                 );
                 case ALIGNED -> new Baseline(
                     4, false, 100,
                     CaseOption.UPPER, CaseOption.UPPER, CaseOption.UPPER, CaseOption.PRESERVE,
                     true, SelectColumnsMode.ALWAYS, InsertWidthMode.ADAPTIVE, 100, CommaPosition.BEFORE,
                     true, true, OperatorPosition.BEFORE, true,
-                    KeywordAlignment.RIGHT, true, true, ParenCloseAlignment.LINE_START, SemicolonMode.PRESERVE
+                    KeywordAlignment.RIGHT, true, true, ParenOpenAlignment.NEWLINE_INDENT, ParenCloseAlignment.LINE_START, SemicolonMode.PRESERVE
                 );
                 case STANDARD -> new Baseline(
                     4, false, 100,
                     CaseOption.UPPER, CaseOption.UPPER, CaseOption.UPPER, CaseOption.PRESERVE,
                     true, SelectColumnsMode.ALWAYS, InsertWidthMode.ADAPTIVE, 100, CommaPosition.AFTER,
                     true, false, OperatorPosition.BEFORE, true,
-                    KeywordAlignment.NONE, false, false, ParenCloseAlignment.LINE_START, SemicolonMode.PRESERVE
+                    KeywordAlignment.NONE, false, false, ParenOpenAlignment.NEWLINE_INDENT, ParenCloseAlignment.LINE_START, SemicolonMode.PRESERVE
                 );
             };
         }
@@ -738,6 +747,7 @@ public class SqlFormatterConfig {
         private KeywordAlignment keywords;
         private Boolean aliases;
         private Boolean operators;
+        private ParenOpenAlignment parenOpen;
         private ParenCloseAlignment parenClose;
 
         public KeywordAlignment getKeywords() {
@@ -767,6 +777,15 @@ public class SqlFormatterConfig {
             return this;
         }
 
+        public ParenOpenAlignment getParenOpen() {
+            return parenOpen;
+        }
+
+        public AlignmentConfig setParenOpen(ParenOpenAlignment parenOpen) {
+            this.parenOpen = parenOpen;
+            return this;
+        }
+
         public ParenCloseAlignment getParenClose() {
             return parenClose;
         }
@@ -781,6 +800,7 @@ public class SqlFormatterConfig {
             if (override.keywords != null) this.keywords = override.keywords;
             if (override.aliases != null) this.aliases = override.aliases;
             if (override.operators != null) this.operators = override.operators;
+            if (override.parenOpen != null) this.parenOpen = override.parenOpen;
             if (override.parenClose != null) this.parenClose = override.parenClose;
         }
 
@@ -789,6 +809,7 @@ public class SqlFormatterConfig {
             copy.keywords = this.keywords;
             copy.aliases = this.aliases;
             copy.operators = this.operators;
+            copy.parenOpen = this.parenOpen;
             copy.parenClose = this.parenClose;
             return copy;
         }
@@ -797,6 +818,7 @@ public class SqlFormatterConfig {
     public static class MybatisConfig {
         private Boolean preservePlaceholders;
         private Boolean formatDynamicTags;
+        private DynamicTagAlignment dynamicTagAlignment;
         private Boolean formatAnnotationSql;
         private AnnotationSqlStyle annotationSqlStyle;
 
@@ -815,6 +837,15 @@ public class SqlFormatterConfig {
 
         public MybatisConfig setFormatDynamicTags(Boolean formatDynamicTags) {
             this.formatDynamicTags = formatDynamicTags;
+            return this;
+        }
+
+        public DynamicTagAlignment getDynamicTagAlignment() {
+            return dynamicTagAlignment;
+        }
+
+        public MybatisConfig setDynamicTagAlignment(DynamicTagAlignment dynamicTagAlignment) {
+            this.dynamicTagAlignment = dynamicTagAlignment;
             return this;
         }
 
@@ -840,6 +871,7 @@ public class SqlFormatterConfig {
             if (override == null) return;
             if (override.preservePlaceholders != null) this.preservePlaceholders = override.preservePlaceholders;
             if (override.formatDynamicTags != null) this.formatDynamicTags = override.formatDynamicTags;
+            if (override.dynamicTagAlignment != null) this.dynamicTagAlignment = override.dynamicTagAlignment;
             if (override.formatAnnotationSql != null) this.formatAnnotationSql = override.formatAnnotationSql;
             if (override.annotationSqlStyle != null) this.annotationSqlStyle = override.annotationSqlStyle;
         }
@@ -848,6 +880,7 @@ public class SqlFormatterConfig {
             MybatisConfig copy = new MybatisConfig();
             copy.preservePlaceholders = this.preservePlaceholders;
             copy.formatDynamicTags = this.formatDynamicTags;
+            copy.dynamicTagAlignment = this.dynamicTagAlignment;
             copy.formatAnnotationSql = this.formatAnnotationSql;
             copy.annotationSqlStyle = this.annotationSqlStyle;
             return copy;
@@ -880,10 +913,12 @@ public class SqlFormatterConfig {
         private final KeywordAlignment keywordAlignment;
         private final boolean alignAliases;
         private final boolean alignOperators;
+        private final ParenOpenAlignment parenOpenAlignment;
         private final ParenCloseAlignment parenCloseAlignment;
         private final SemicolonMode semicolon;
         private final boolean preservePlaceholders;
         private final boolean formatDynamicTags;
+        private final DynamicTagAlignment dynamicTagAlignment;
         private final boolean formatAnnotationSql;
         private final AnnotationSqlStyle annotationSqlStyle;
 
@@ -909,10 +944,12 @@ public class SqlFormatterConfig {
                                     KeywordAlignment keywordAlignment,
                                     boolean alignAliases,
                                     boolean alignOperators,
+                                    ParenOpenAlignment parenOpenAlignment,
                                     ParenCloseAlignment parenCloseAlignment,
                                     SemicolonMode semicolon,
                                     boolean preservePlaceholders,
                                     boolean formatDynamicTags,
+                                    DynamicTagAlignment dynamicTagAlignment,
                                     boolean formatAnnotationSql,
                                     AnnotationSqlStyle annotationSqlStyle) {
             this.dialect = dialect;
@@ -937,10 +974,12 @@ public class SqlFormatterConfig {
             this.keywordAlignment = keywordAlignment;
             this.alignAliases = alignAliases;
             this.alignOperators = alignOperators;
+            this.parenOpenAlignment = parenOpenAlignment;
             this.parenCloseAlignment = parenCloseAlignment;
             this.semicolon = semicolon;
             this.preservePlaceholders = preservePlaceholders;
             this.formatDynamicTags = formatDynamicTags;
+            this.dynamicTagAlignment = dynamicTagAlignment;
             this.formatAnnotationSql = formatAnnotationSql;
             this.annotationSqlStyle = annotationSqlStyle;
         }
@@ -1050,6 +1089,10 @@ public class SqlFormatterConfig {
             return alignOperators;
         }
 
+        public ParenOpenAlignment getParenOpenAlignment() {
+            return parenOpenAlignment;
+        }
+
         public ParenCloseAlignment getParenCloseAlignment() {
             return parenCloseAlignment;
         }
@@ -1064,6 +1107,10 @@ public class SqlFormatterConfig {
 
         public boolean isFormatDynamicTags() {
             return formatDynamicTags;
+        }
+
+        public DynamicTagAlignment getDynamicTagAlignment() {
+            return dynamicTagAlignment;
         }
 
         public boolean isFormatAnnotationSql() {

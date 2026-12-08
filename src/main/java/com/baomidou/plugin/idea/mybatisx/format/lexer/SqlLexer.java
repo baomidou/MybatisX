@@ -17,6 +17,8 @@ public final class SqlLexer {
     public static final String MARKER_PREFIX = "\u0000MB_";
     public static final String INLINE_MARKER_PREFIX = "\u0000MB_INLINE_";
     public static final String BLOCK_MARKER_PREFIX = "\u0000MB_BLOCK_";
+    public static final String TAG_OPEN_MARKER_PREFIX = "\u0000MB_TAG_OPEN_";
+    public static final String TAG_CLOSE_MARKER_PREFIX = "\u0000MB_TAG_CLOSE_";
     public static final String OP_MARKER_PREFIX = "\u0000MB_OP_";
     public static final String MARKER_SUFFIX = "\u0000";
 
@@ -155,8 +157,8 @@ public final class SqlLexer {
                 continue;
             }
 
-            SqlToken prev = i > 0 ? out.get(i - 1) : null;
-            SqlToken next = i + 1 < out.size() ? out.get(i + 1) : null;
+            SqlToken prev = prevSignificantToken(out, i);
+            SqlToken next = nextSignificantToken(out, i);
             String upper = tok.upperText();
 
             // Qualified names (e.g. u.order or db.select) are always identifiers
@@ -207,6 +209,34 @@ public final class SqlLexer {
             }
         }
         return out;
+    }
+
+    private static boolean isIgnoredForContext(SqlTokenType type) {
+        return type == SqlTokenType.MYBATIS_TAG_OPEN
+            || type == SqlTokenType.MYBATIS_TAG_CLOSE
+            || type == SqlTokenType.MYBATIS_BLOCK_TAG
+            || type == SqlTokenType.LINE_COMMENT
+            || type == SqlTokenType.BLOCK_COMMENT;
+    }
+
+    private static SqlToken prevSignificantToken(List<SqlToken> tokens, int idx) {
+        for (int j = idx - 1; j >= 0; j--) {
+            SqlToken t = tokens.get(j);
+            if (!isIgnoredForContext(t.getType())) {
+                return t;
+            }
+        }
+        return null;
+    }
+
+    private static SqlToken nextSignificantToken(List<SqlToken> tokens, int idx) {
+        for (int j = idx + 1; j < tokens.size(); j++) {
+            SqlToken t = tokens.get(j);
+            if (!isIgnoredForContext(t.getType())) {
+                return t;
+            }
+        }
+        return null;
     }
 
     private static final class Scanner {
@@ -409,6 +439,12 @@ public final class SqlLexer {
             pos = end + 1;
             if (tokenText.startsWith(INLINE_MARKER_PREFIX)) {
                 return new SqlToken(SqlTokenType.MYBATIS_INLINE_TAG, tokenText, blankLineBefore);
+            }
+            if (tokenText.startsWith(TAG_OPEN_MARKER_PREFIX)) {
+                return new SqlToken(SqlTokenType.MYBATIS_TAG_OPEN, tokenText, blankLineBefore);
+            }
+            if (tokenText.startsWith(TAG_CLOSE_MARKER_PREFIX)) {
+                return new SqlToken(SqlTokenType.MYBATIS_TAG_CLOSE, tokenText, blankLineBefore);
             }
             if (tokenText.startsWith(BLOCK_MARKER_PREFIX)) {
                 return new SqlToken(SqlTokenType.MYBATIS_BLOCK_TAG, tokenText, blankLineBefore);

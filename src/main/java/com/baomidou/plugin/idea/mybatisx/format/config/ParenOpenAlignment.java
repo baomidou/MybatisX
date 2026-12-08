@@ -1,0 +1,27 @@
+package com.baomidou.plugin.idea.mybatisx.format.config;
+
+import java.util.Locale;
+
+/**
+ * Alignment policy for content following an opening parenthesis {@code (}
+ * in multiline subqueries and parenthesized blocks.
+ */
+public enum ParenOpenAlignment {
+    /** Continue writing content immediately after {@code (} and align subsequent lines with that column. */
+    AFTER_OPENING,
+    /** Break onto a new line after {@code (} and indent relative to the {@code (} column. */
+    NEWLINE_INDENT;
+
+    public static ParenOpenAlignment fromString(String value, ParenOpenAlignment defaultValue) {
+        if (value == null || value.isBlank()) {
+            return defaultValue;
+        }
+        String normalized = value.trim().toUpperCase(Locale.ROOT);
+        for (ParenOpenAlignment alignment : values()) {
+            if (alignment.name().equals(normalized)) {
+                return alignment;
+            }
+        }
+        throw new ConfigValidationException("style.alignment.parenOpen", "Unsupported paren open alignment: " + value);
+    }
+}

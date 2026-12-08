@@ -253,6 +253,9 @@ public final class ConfigLoader {
         if (map.containsKey("operators")) {
             a.setOperators(asBoolean(map.get("operators"), "style.alignment.operators"));
         }
+        if (map.containsKey("parenOpen")) {
+            a.setParenOpen(ParenOpenAlignment.fromString(asString(map.get("parenOpen"), "style.alignment.parenOpen"), null));
+        }
         if (map.containsKey("parenClose")) {
             a.setParenClose(ParenCloseAlignment.fromString(asString(map.get("parenClose"), "style.alignment.parenClose"), null));
         }
@@ -266,6 +269,10 @@ public final class ConfigLoader {
         }
         if (map.containsKey("formatDynamicTags")) {
             m.setFormatDynamicTags(asBoolean(map.get("formatDynamicTags"), "mybatis.formatDynamicTags"));
+        }
+        if (map.containsKey("dynamicTagAlignment")) {
+            m.setDynamicTagAlignment(DynamicTagAlignment.fromString(
+                asString(map.get("dynamicTagAlignment"), "mybatis.dynamicTagAlignment"), null));
         }
         if (map.containsKey("formatAnnotationSql")) {
             m.setFormatAnnotationSql(asBoolean(map.get("formatAnnotationSql"), "mybatis.formatAnnotationSql"));

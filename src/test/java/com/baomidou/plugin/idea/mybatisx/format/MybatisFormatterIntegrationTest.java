@@ -2,7 +2,12 @@ package com.baomidou.plugin.idea.mybatisx.format;
 
 import com.baomidou.plugin.idea.mybatisx.format.cli.SqlFormatterCli;
 import com.baomidou.plugin.idea.mybatisx.format.config.ConfigLoader;
+import com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagAlignment;
+import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
+import com.baomidou.plugin.idea.mybatisx.format.config.ParenCloseAlignment;
+import com.baomidou.plugin.idea.mybatisx.format.config.ParenOpenAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig;
+import com.baomidou.plugin.idea.mybatisx.format.config.StylePreset;
 import com.baomidou.plugin.idea.mybatisx.format.engine.FormatResult;
 import org.junit.Rule;
 import org.junit.Test;
@@ -286,5 +291,168 @@ public class MybatisFormatterIntegrationTest {
         assertTrue(res.getFormattedText().contains("<if test=\"keyword != null\">"));
         assertTrue(res.getFormattedText().contains("<if test=\"age != null\">"));
         assertEquals(res.getFormattedText(), facade.formatMapperXml(res.getFormattedText(), "mysql").getFormattedText());
+    }
+
+    @Test
+    public void testUnifiedDynamicTagAndMainSqlAlignment() {
+        String xml = """
+            <mapper namespace="com.example.UnifiedTagMapper">
+                <select id="findUsers" resultType="com.example.User">
+                    select u.id as user_id,
+                    <if test="includeName">u.user_name as display_name,</if>
+                    u.status as status_code
+                    from t_user u
+                    left join t_dept d on u.dept_id = d.id
+                    <where>
+                        <if test="status != null">and u.status = #{status}</if>
+                        <if test="minAge != null">and u.age &gt;= #{minAge}</if>
+                        <choose>
+                            <when test="type == 1">and u.type = 1</when>
+                            <otherwise>and u.role_code &lt;&gt; 'GUEST'</otherwise>
+                        </choose>
+                        <if test="deptIds != null">
+                            and u.dept_id in (select d2.id from t_dept d2 where d2.active = 1
+                            <if test="orgId != null">and d2.org_id = #{orgId}</if>
+                            and d2.parent_id in
+                            <foreach collection="deptIds" item="item" open="(" close=")" separator=",">#{item}</foreach>)
+                        </if>
+                    </where>
+                    order by u.id desc
+                </select>
+                <update id="updateUser">
+                    update t_user
+                    <set>
+                        <if test="userName != null">user_name = #{userName},</if>
+                        <if test="deptId != null">, dept_id = #{deptId}</if>
+                        updated_at = now()
+                    </set>
+                    where id = #{id}
+                </update>
+                <select id="findByCodes" resultType="com.example.User">
+                    select id from t_user where code in (<foreach collection="codes" item="c" separator=",">#{c}</foreach>)
+                </select>
+            </mapper>
+            """;
+
+        // 1. ALIGNED preset + LEFTMOST tags (default) + AFTER_OPENING + WITH_OPENING
+        SqlFormatterConfig leftmostCfg = new SqlFormatterConfig();
+        leftmostCfg.getStyle().setPreset(StylePreset.ALIGNED);
+        leftmostCfg.getStyle().getAlignment()
+            .setParenOpen(ParenOpenAlignment.AFTER_OPENING)
+            .setParenClose(ParenCloseAlignment.WITH_OPENING);
+        leftmostCfg.getMybatis().setDynamicTagAlignment(DynamicTagAlignment.LEFTMOST);
+
+        SqlFormatterFacade leftmostFacade = new SqlFormatterFacade(leftmostCfg);
+        FormatResult leftmostRes = leftmostFacade.formatMapperXml(xml, "mysql");
+        assertFalse(leftmostRes.isDegraded());
+        String leftmostOut = leftmostRes.getFormattedText();
+
+        // All dynamic open/close tags are flush at column 0
+        for (String line : leftmostOut.split("\n")) {
+            String trimmed = line.trim();
+            if (trimmed.startsWith("<if ") || trimmed.equals("</if>")
+                || trimmed.equals("<where>") || trimmed.equals("</where>")
+                || trimmed.equals("<choose>") || trimmed.equals("</choose>")
+                || trimmed.startsWith("<when ") || trimmed.equals("</when>")
+                || trimmed.equals("<otherwise>") || trimmed.equals("</otherwise>")
+                || trimmed.startsWith("<foreach ") || trimmed.equals("</foreach>")
+                || trimmed.equals("<set>") || trimmed.equals("</set>")) {
+                assertTrue("Dynamic tag must be at col 0 in LEFTMOST mode: [" + line + "]", line.startsWith("<"));
+            }
+        }
+
+        // SQL inside <if> aligns with main SQL river & aliases & operators
+        int selectAliasCol = columnAt(leftmostOut, leftmostOut.indexOf("AS user_id"));
+        int ifAliasCol = columnAt(leftmostOut, leftmostOut.indexOf("AS display_name"));
+        int afterIfAliasCol = columnAt(leftmostOut, leftmostOut.indexOf("AS status_code"));
+        assertEquals(selectAliasCol, ifAliasCol);
+        assertEquals(selectAliasCol, afterIfAliasCol);
+
+        int mainWhereAndCol = columnAt(leftmostOut, leftmostOut.indexOf("AND u.status"));
+        int whenAndCol = columnAt(leftmostOut, leftmostOut.indexOf("AND u.type"));
+        int otherwiseAndCol = columnAt(leftmostOut, leftmostOut.indexOf("AND u.role_code"));
+        assertEquals(mainWhereAndCol, whenAndCol);
+        assertEquals(mainWhereAndCol, otherwiseAndCol);
+
+        int statusEqCol = columnAt(leftmostOut, leftmostOut.indexOf("= #{status}"));
+        int ageCmpCol = columnAt(leftmostOut, leftmostOut.indexOf("&gt;= #{minAge}"));
+        int roleCmpCol = columnAt(leftmostOut, leftmostOut.indexOf("&lt;&gt; 'GUEST'"));
+        assertEquals(statusEqCol, ageCmpCol);
+        assertEquals(statusEqCol, roleCmpCol);
+
+        // <if> inside subquery aligns to subquery's '(' scope, NOT outer <select> scope
+        int subWhereCol = columnAt(leftmostOut, leftmostOut.indexOf("WHERE d2.active"));
+        int subIfAndCol = columnAt(leftmostOut, leftmostOut.indexOf("AND d2.org_id"));
+        assertTrue(subIfAndCol > mainWhereAndCol);
+        assertEquals(subWhereCol + "WHERE".length(), subIfAndCol + "AND".length());
+
+        // <update><set> operators align across <if> tags
+        int setUserEq = columnAt(leftmostOut, leftmostOut.indexOf("= #{userName}"));
+        int setDeptEq = columnAt(leftmostOut, leftmostOut.indexOf("= #{deptId}"));
+        int setUpdatedEq = columnAt(leftmostOut, leftmostOut.indexOf("= NOW()"));
+        assertEquals(setUserEq, setDeptEq);
+        assertEquals(setUserEq, setUpdatedEq);
+
+        assertEquals(leftmostOut, leftmostFacade.formatMapperXml(leftmostOut, "mysql").getFormattedText());
+
+        // 2. WITH_SQL dynamic tag alignment + STANDARD preset + NEWLINE_INDENT
+        SqlFormatterConfig withSqlCfg = SqlFormatterConfig.defaults();
+        withSqlCfg.getStyle().getAlignment()
+            .setParenOpen(ParenOpenAlignment.NEWLINE_INDENT)
+            .setParenClose(ParenCloseAlignment.WITH_OPENING);
+        withSqlCfg.getMybatis().setDynamicTagAlignment(DynamicTagAlignment.WITH_SQL);
+
+        SqlFormatterFacade withSqlFacade = new SqlFormatterFacade(withSqlCfg);
+        FormatResult withSqlRes = withSqlFacade.formatMapperXml(xml, "mysql");
+        assertFalse(withSqlRes.isDegraded());
+        String withSqlOut = withSqlRes.getFormattedText();
+
+        // In WITH_SQL mode, <where> aligns with SELECT/FROM at 8 spaces, and <if> inside subquery aligns with subquery SELECT/WHERE
+        int selectCol = columnAt(withSqlOut, withSqlOut.indexOf("SELECT u.id"));
+        int whereTagCol = columnAt(withSqlOut, withSqlOut.indexOf("<where>"));
+        assertEquals(selectCol, whereTagCol);
+
+        int subSelectCol = columnAt(withSqlOut, withSqlOut.indexOf("SELECT d2.id"));
+        int subIfTagCol = columnAt(withSqlOut, withSqlOut.indexOf("<if test=\"orgId != null\">"));
+        assertEquals(subSelectCol, subIfTagCol);
+
+        // Explicit IN (<foreach>#{c}</foreach>) aligns #{c} past '('
+        int inCodesOpen = withSqlOut.indexOf("code IN (") + "code IN ".length();
+        int foreachItemCol = columnAt(withSqlOut, withSqlOut.indexOf("#{c}"));
+        assertEquals(columnAt(withSqlOut, inCodesOpen) + 4, foreachItemCol);
+
+        assertEquals(withSqlOut, withSqlFacade.formatMapperXml(withSqlOut, "mysql").getFormattedText());
+
+        // 3. Unbalanced parentheses spanning multiple <if> blocks still align as one unified subquery
+        String unbalancedXml = """
+            <mapper namespace="com.example.UnbalancedMapper">
+                <select id="findUnbalanced">
+                    select * from t_a where status = 1
+                    <if test="hasSub">and id in (select b.id from t_b b where b.x = 1</if>
+                    <if test="c != null">and b.y = #{c}</if>
+                    <if test="hasSub">)</if>
+                </select>
+            </mapper>
+            """;
+        String unbalancedOut = leftmostFacade.formatMapperXml(unbalancedXml, "mysql").getFormattedText();
+        int unbalOpenCol = columnAt(unbalancedOut, unbalancedOut.indexOf("IN (") + "IN ".length());
+        int unbalSelectCol = columnAt(unbalancedOut, unbalancedOut.indexOf("SELECT b.id"));
+        int unbalSubWhereIdx = unbalancedOut.indexOf("WHERE b.x = 1");
+        int unbalSubWhereCol = columnAt(unbalancedOut, unbalSubWhereIdx);
+        int unbalSubAndCol = columnAt(unbalancedOut, unbalancedOut.indexOf("AND b.y = #{c}"));
+        int unbalCloseCol = columnAt(unbalancedOut, unbalancedOut.lastIndexOf(')'));
+        assertEquals(unbalOpenCol + 1, unbalSelectCol);
+        assertEquals(unbalSelectCol + "SELECT".length(), unbalSubWhereCol + "WHERE".length());
+        assertEquals(unbalSubWhereCol + "WHERE".length(), unbalSubAndCol + "AND".length());
+        assertEquals(columnAt(unbalancedOut, unbalancedOut.indexOf("= 1", unbalSubWhereIdx)),
+            columnAt(unbalancedOut, unbalancedOut.indexOf("= #{c}")));
+        assertEquals(unbalOpenCol, unbalCloseCol);
+        assertEquals(unbalancedOut, leftmostFacade.formatMapperXml(unbalancedOut, "mysql").getFormattedText());
+    }
+
+    private static int columnAt(String text, int index) {
+        assertTrue("Expected substring index >= 0", index >= 0);
+        int lastNewline = text.lastIndexOf('\n', index);
+        return index - (lastNewline + 1);
     }
 }

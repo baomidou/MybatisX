@@ -1,14 +1,17 @@
 package com.baomidou.plugin.idea.mybatisx.format.mybatis;
 
+import com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig.ResolvedFormatConfig;
-import com.baomidou.plugin.idea.mybatisx.format.config.StylePreset;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
 import com.baomidou.plugin.idea.mybatisx.format.engine.FormatResult;
 import com.baomidou.plugin.idea.mybatisx.format.engine.SqlFormatterEngine;
 import com.baomidou.plugin.idea.mybatisx.format.engine.SqlFormatterEngine.FragmentClauseHint;
+import com.baomidou.plugin.idea.mybatisx.format.engine.SqlFormatterEngine.TagDescriptor;
+import com.baomidou.plugin.idea.mybatisx.format.engine.SqlFormatterEngine.TagSemantic;
 import com.baomidou.plugin.idea.mybatisx.format.lexer.SqlLexer;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -31,6 +34,9 @@ public final class MybatisSqlFormatter {
     );
 
     private static final Pattern TRAILING_WS_AT_EOL = Pattern.compile("[ \\t]+$");
+    private static final Pattern XML_ATTR_PATTERN_PREFIX = Pattern.compile("(?i)(?:^|\\s)prefix\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')");
+    private static final Pattern XML_ATTR_PATTERN_OPEN = Pattern.compile("(?i)(?:^|\\s)open\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')");
+    private static final Pattern XML_ATTR_PATTERN_CLOSE = Pattern.compile("(?i)(?:^|\\s)close\\s*=\\s*(?:\"([^\"]*)\"|'([^']*)')");
 
     private final MybatisXmlScanner scanner = new MybatisXmlScanner();
     private final SqlFormatterEngine sqlEngine = new SqlFormatterEngine();
@@ -227,55 +233,82 @@ public final class MybatisSqlFormatter {
         if (children.isEmpty()) {
             return new FragmentContext("", false);
         }
-        String indentUnit = config.indentUnit();
-        String baseIndent = indentUnit.repeat(Math.max(0, baseIndentLevel));
+        // Replace dynamic tags & CDATA sections with deterministic synthetic markers in ONE unified SQL buffer
+        // so that SQL inside <if>/<where>/<set>/<foreach>/<choose>/<trim> aligns seamlessly with the main SQL.
+        SyntheticStreamBuilder stream = new SyntheticStreamBuilder();
+        boolean degraded = appendNodesToStream(
+            children, baseIndentLevel, config, dialect, warnings, adaptiveInsertWidth, stream
+        );
+
+        FormatResult sqlRes = sqlEngine.formatWithDynamicPlaceholders(
+            stream.syntheticSql.toString(),
+            config,
+            dialect,
+            baseIndentLevel,
+            clauseHint,
+            adaptiveInsertWidth,
+            stream.tagDescriptors
+        );
+        warnings.addAll(sqlRes.getWarnings());
+        if (sqlRes.isDegraded()) {
+            degraded = true;
+        }
+        String rendered = sqlRes.getFormattedText();
+        // Expand remaining block/inline/operator markers back to XML
+        rendered = expandMarkers(rendered, stream.markerReplacements);
+        return new FragmentContext(rendered, degraded);
+    }
+
+    private static final class SyntheticStreamBuilder {
+        final StringBuilder syntheticSql = new StringBuilder();
+        final Map<String, String> markerReplacements = new LinkedHashMap<>();
+        final Map<String, TagDescriptor> tagDescriptors = new HashMap<>();
+        int inlineSeq;
+        int blockSeq;
+        int tagSeq;
+        int opSeq;
+    }
+
+    private boolean appendNodesToStream(List<MybatisXmlNode> children,
+                                        int baseIndentLevel,
+                                        ResolvedFormatConfig config,
+                                        SqlDialect dialect,
+                                        List<String> warnings,
+                                        Integer adaptiveInsertWidth,
+                                        SyntheticStreamBuilder stream) {
         boolean degraded = false;
-
-        // Replace dynamic tags & CDATA sections with deterministic synthetic markers in the SQL buffer
-        StringBuilder syntheticSql = new StringBuilder();
-        Map<String, String> markerReplacements = new LinkedHashMap<>();
-        int inlineSeq = 0;
-        int blockSeq = 0;
-        int opSeq = 0;
-
         for (MybatisXmlNode child : children) {
             switch (child.getKind()) {
-                case TEXT -> syntheticSql.append(child.getRawText());
+                case TEXT -> stream.syntheticSql.append(child.getRawText());
                 case XML_COMMENT -> {
-                    String marker = SqlLexer.BLOCK_MARKER_PREFIX + (blockSeq++) + SqlLexer.MARKER_SUFFIX;
-                    markerReplacements.put(marker, child.getRawText().trim());
-                    ensureSurroundingNewlines(syntheticSql, marker);
+                    String marker = SqlLexer.BLOCK_MARKER_PREFIX + (stream.blockSeq++) + SqlLexer.MARKER_SUFFIX;
+                    stream.markerReplacements.put(marker, child.getRawText().trim());
+                    ensureSurroundingNewlines(stream.syntheticSql, marker);
                 }
                 case CDATA_SECTION -> {
                     String inner = extractCdataInner(child.getRawText());
                     String trimmedInner = inner.trim();
                     if (INLINE_COMPACT_COMPARATORS.contains(trimmedInner)) {
-                        String marker = SqlLexer.OP_MARKER_PREFIX + (opSeq++) + SqlLexer.MARKER_SUFFIX;
-                        markerReplacements.put(marker, "<![CDATA[ " + trimmedInner + " ]]>");
-                        ensureSpaceSeparator(syntheticSql, marker);
+                        String marker = SqlLexer.OP_MARKER_PREFIX + (stream.opSeq++) + SqlLexer.MARKER_SUFFIX;
+                        stream.markerReplacements.put(marker, "<![CDATA[ " + trimmedInner + " ]]>");
+                        ensureSpaceSeparator(stream.syntheticSql, marker);
                     } else if (!config.isFormatDynamicTags()) {
-                        String marker = SqlLexer.BLOCK_MARKER_PREFIX + (blockSeq++) + SqlLexer.MARKER_SUFFIX;
-                        markerReplacements.put(marker, child.getRawText().trim());
-                        ensureSurroundingNewlines(syntheticSql, marker);
+                        String marker = SqlLexer.BLOCK_MARKER_PREFIX + (stream.blockSeq++) + SqlLexer.MARKER_SUFFIX;
+                        stream.markerReplacements.put(marker, child.getRawText().trim());
+                        ensureSurroundingNewlines(stream.syntheticSql, marker);
+                    } else if (trimmedInner.isEmpty()) {
+                        String marker = SqlLexer.BLOCK_MARKER_PREFIX + (stream.blockSeq++) + SqlLexer.MARKER_SUFFIX;
+                        stream.markerReplacements.put(marker, "<![CDATA[]]>");
+                        stream.tagDescriptors.put(marker, new TagDescriptor("cdata", TagSemantic.CDATA, "<![CDATA[]]>", false, false, true));
+                        ensureSurroundingNewlines(stream.syntheticSql, marker);
                     } else {
-                        FormatResult cdataRes = sqlEngine.formatWithDynamicPlaceholders(
-                            inner, config, dialect, baseIndentLevel + 1, FragmentClauseHint.NONE, adaptiveInsertWidth
-                        );
-                        warnings.addAll(cdataRes.getWarnings());
-                        if (cdataRes.isDegraded()) {
-                            degraded = true;
-                        }
-                        String formattedCdata;
-                        if (cdataRes.getFormattedText().isEmpty()) {
-                            formattedCdata = "<![CDATA[]]>";
-                        } else if (!cdataRes.getFormattedText().contains("\n") && cdataRes.getFormattedText().trim().length() <= 60) {
-                            formattedCdata = "<![CDATA[ " + cdataRes.getFormattedText().trim() + " ]]>";
-                        } else {
-                            formattedCdata = "<![CDATA[\n" + cdataRes.getFormattedText() + "\n" + baseIndent + "]]>";
-                        }
-                        String marker = SqlLexer.BLOCK_MARKER_PREFIX + (blockSeq++) + SqlLexer.MARKER_SUFFIX;
-                        markerReplacements.put(marker, formattedCdata);
-                        ensureSurroundingNewlines(syntheticSql, marker);
+                        String openMarker = SqlLexer.TAG_OPEN_MARKER_PREFIX + (stream.tagSeq++) + SqlLexer.MARKER_SUFFIX;
+                        String closeMarker = SqlLexer.TAG_CLOSE_MARKER_PREFIX + (stream.tagSeq++) + SqlLexer.MARKER_SUFFIX;
+                        stream.tagDescriptors.put(openMarker, new TagDescriptor("cdata", TagSemantic.CDATA, "<![CDATA[", false, false, true));
+                        stream.tagDescriptors.put(closeMarker, new TagDescriptor("cdata", TagSemantic.CDATA, "]]>", false, false, true));
+                        ensureSurroundingNewlines(stream.syntheticSql, openMarker);
+                        stream.syntheticSql.append(inner);
+                        ensureSurroundingNewlines(stream.syntheticSql, closeMarker);
                     }
                 }
                 case DYNAMIC_ELEMENT -> {
@@ -283,58 +316,181 @@ public final class MybatisSqlFormatter {
                     if (!config.isFormatDynamicTags()) {
                         String rawElem = reconstructRawElement(child);
                         String marker = "include".equals(tagLower)
-                            ? SqlLexer.INLINE_MARKER_PREFIX + (inlineSeq++) + SqlLexer.MARKER_SUFFIX
-                            : SqlLexer.BLOCK_MARKER_PREFIX + (blockSeq++) + SqlLexer.MARKER_SUFFIX;
-                        markerReplacements.put(marker, rawElem);
+                            ? SqlLexer.INLINE_MARKER_PREFIX + (stream.inlineSeq++) + SqlLexer.MARKER_SUFFIX
+                            : SqlLexer.BLOCK_MARKER_PREFIX + (stream.blockSeq++) + SqlLexer.MARKER_SUFFIX;
+                        stream.markerReplacements.put(marker, rawElem);
                         if ("include".equals(tagLower)) {
-                            ensureSpaceSeparator(syntheticSql, marker);
+                            ensureSpaceSeparator(stream.syntheticSql, marker);
                         } else {
-                            ensureSurroundingNewlines(syntheticSql, marker);
+                            ensureSurroundingNewlines(stream.syntheticSql, marker);
                         }
                         continue;
                     }
 
-                    if ("include".equals(tagLower) && child.isSelfClosing()) {
-                        String marker = SqlLexer.INLINE_MARKER_PREFIX + (inlineSeq++) + SqlLexer.MARKER_SUFFIX;
-                        markerReplacements.put(marker, normalizeTagWhitespace(child.getOpenTag()));
-                        ensureSpaceSeparator(syntheticSql, marker);
+                    if ("include".equals(tagLower)) {
+                        String marker = SqlLexer.INLINE_MARKER_PREFIX + (stream.inlineSeq++) + SqlLexer.MARKER_SUFFIX;
+                        String text = child.isSelfClosing()
+                            ? normalizeTagWhitespace(child.getOpenTag())
+                            : reconstructRawElement(child);
+                        stream.markerReplacements.put(marker, text);
+                        ensureSpaceSeparator(stream.syntheticSql, marker);
                         continue;
                     }
 
                     if ("bind".equals(tagLower) && child.isSelfClosing()) {
-                        String marker = SqlLexer.BLOCK_MARKER_PREFIX + (blockSeq++) + SqlLexer.MARKER_SUFFIX;
-                        markerReplacements.put(marker, normalizeTagWhitespace(child.getOpenTag()));
-                        ensureSurroundingNewlines(syntheticSql, marker);
+                        String marker = SqlLexer.BLOCK_MARKER_PREFIX + (stream.blockSeq++) + SqlLexer.MARKER_SUFFIX;
+                        String openTag = normalizeTagWhitespace(child.getOpenTag());
+                        stream.markerReplacements.put(marker, openTag);
+                        stream.tagDescriptors.put(marker, new TagDescriptor("bind", TagSemantic.IF, openTag, false, false, true));
+                        ensureSurroundingNewlines(stream.syntheticSql, marker);
                         continue;
                     }
 
-                    boolean precedingValues = inInsertContext && containsKeywordIgnoreCase(syntheticSql.toString(), "VALUES");
-                    RenderedElement elem = renderDynamicElement(
-                        child, baseIndentLevel, config, dialect, warnings, inInsertContext, precedingValues, adaptiveInsertWidth
-                    );
-                    if (elem.degraded) {
+                    if ("selectkey".equals(tagLower)) {
+                        RenderedElement elem = renderSelectKeyElement(
+                            child, baseIndentLevel, config, dialect, warnings, adaptiveInsertWidth
+                        );
+                        if (elem.degraded) {
+                            degraded = true;
+                        }
+                        String marker = SqlLexer.BLOCK_MARKER_PREFIX + (stream.blockSeq++) + SqlLexer.MARKER_SUFFIX;
+                        stream.markerReplacements.put(marker, elem.renderedWithoutLeadingIndent);
+                        stream.tagDescriptors.put(marker, new TagDescriptor("selectKey", TagSemantic.IF, elem.renderedWithoutLeadingIndent, false, false, true));
+                        ensureSurroundingNewlines(stream.syntheticSql, marker);
+                        continue;
+                    }
+
+                    String openTag = normalizeTagWhitespace(child.getOpenTag());
+                    if (child.isSelfClosing()) {
+                        String marker = SqlLexer.BLOCK_MARKER_PREFIX + (stream.blockSeq++) + SqlLexer.MARKER_SUFFIX;
+                        stream.markerReplacements.put(marker, openTag);
+                        stream.tagDescriptors.put(marker, new TagDescriptor(tagLower, TagSemantic.IF, openTag, false, false, true));
+                        ensureSurroundingNewlines(stream.syntheticSql, marker);
+                        continue;
+                    }
+
+                    String closeTag = child.getCloseTag().trim();
+                    if (hasOnlyBlankText(child.getChildren())) {
+                        String combined = openTag + closeTag;
+                        String marker = SqlLexer.BLOCK_MARKER_PREFIX + (stream.blockSeq++) + SqlLexer.MARKER_SUFFIX;
+                        stream.markerReplacements.put(marker, combined);
+                        stream.tagDescriptors.put(marker, new TagDescriptor(tagLower, TagSemantic.IF, combined, false, false, true));
+                        ensureSurroundingNewlines(stream.syntheticSql, marker);
+                        continue;
+                    }
+
+                    TagSemantic semantic = classifyDynamicTagSemantic(tagLower, openTag);
+                    String openAttr = extractXmlAttribute(XML_ATTR_PATTERN_OPEN, openTag);
+                    String closeAttr = extractXmlAttribute(XML_ATTR_PATTERN_CLOSE, openTag);
+                    String prefixAttr = extractXmlAttribute(XML_ATTR_PATTERN_PREFIX, openTag);
+                    boolean hasOpenParenAttr = (openAttr != null && openAttr.contains("("))
+                        || ("trim".equals(tagLower) && prefixAttr != null && prefixAttr.trim().endsWith("("));
+                    boolean hasCloseParenAttr = (closeAttr != null && closeAttr.contains(")"))
+                        || ("trim".equals(tagLower) && "(".equals(prefixAttr != null ? prefixAttr.trim() : null));
+
+                    String openMarker = SqlLexer.TAG_OPEN_MARKER_PREFIX + (stream.tagSeq++) + SqlLexer.MARKER_SUFFIX;
+                    String closeMarker = SqlLexer.TAG_CLOSE_MARKER_PREFIX + (stream.tagSeq++) + SqlLexer.MARKER_SUFFIX;
+                    stream.tagDescriptors.put(openMarker, new TagDescriptor(tagLower, semantic, openTag, hasOpenParenAttr, hasCloseParenAttr, true));
+                    stream.tagDescriptors.put(closeMarker, new TagDescriptor(tagLower, semantic, closeTag, hasOpenParenAttr, hasCloseParenAttr, true));
+
+                    ensureSurroundingNewlines(stream.syntheticSql, openMarker);
+                    List<MybatisXmlNode> childNodes = "choose".equals(tagLower)
+                        ? filterChooseChildren(child.getChildren())
+                        : child.getChildren();
+                    if (appendNodesToStream(childNodes, baseIndentLevel, config, dialect, warnings, adaptiveInsertWidth, stream)) {
                         degraded = true;
                     }
-                    String marker = SqlLexer.BLOCK_MARKER_PREFIX + (blockSeq++) + SqlLexer.MARKER_SUFFIX;
-                    markerReplacements.put(marker, elem.renderedWithoutLeadingIndent);
-                    ensureSurroundingNewlines(syntheticSql, marker);
+                    ensureSurroundingNewlines(stream.syntheticSql, closeMarker);
                 }
                 default -> {
                 }
             }
         }
+        return degraded;
+    }
 
-        FormatResult sqlRes = sqlEngine.formatWithDynamicPlaceholders(
-            syntheticSql.toString(), config, dialect, baseIndentLevel, clauseHint, adaptiveInsertWidth
-        );
-        warnings.addAll(sqlRes.getWarnings());
-        if (sqlRes.isDegraded()) {
-            degraded = true;
+    private RenderedElement renderSelectKeyElement(MybatisXmlNode elem,
+                                                   int indentLevel,
+                                                   ResolvedFormatConfig config,
+                                                   SqlDialect dialect,
+                                                   List<String> warnings,
+                                                   Integer adaptiveInsertWidth) {
+        String indentUnit = config.indentUnit();
+        String openTag = normalizeTagWhitespace(elem.getOpenTag());
+        if (elem.isSelfClosing()) {
+            return new RenderedElement(openTag, false);
         }
-        String rendered = sqlRes.getFormattedText();
-        // Expand markers back to XML tags (with proper indentation for multiline blocks)
-        rendered = expandMarkers(rendered, markerReplacements);
-        return new FragmentContext(rendered, degraded);
+        String closeTag = elem.getCloseTag().trim();
+        int innerIndentLevel = config.getDynamicTagAlignment() == DynamicTagAlignment.LEFTMOST
+            ? indentLevel
+            : indentLevel + 1;
+        FragmentContext inner = formatChildren(
+            elem.getChildren(), innerIndentLevel, config, dialect, warnings, FragmentClauseHint.NONE, false, adaptiveInsertWidth
+        );
+        if (inner.formattedBody.isEmpty()) {
+            return new RenderedElement(openTag + closeTag, inner.degraded);
+        }
+        String closeIndent = config.getDynamicTagAlignment() == DynamicTagAlignment.LEFTMOST
+            ? ""
+            : indentUnit.repeat(Math.max(0, indentLevel));
+        String rendered = openTag + "\n" + inner.formattedBody + "\n" + closeIndent + closeTag;
+        return new RenderedElement(rendered, inner.degraded);
+    }
+
+    private static List<MybatisXmlNode> filterChooseChildren(List<MybatisXmlNode> children) {
+        List<MybatisXmlNode> filtered = new ArrayList<>(children.size());
+        for (MybatisXmlNode child : children) {
+            if (child.getKind() == MybatisXmlNode.Kind.TEXT && child.getRawText().isBlank()) {
+                continue;
+            }
+            filtered.add(child);
+        }
+        return filtered;
+    }
+
+    private static boolean hasOnlyBlankText(List<MybatisXmlNode> children) {
+        for (MybatisXmlNode child : children) {
+            if (child.getKind() != MybatisXmlNode.Kind.TEXT || !child.getRawText().isBlank()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static TagSemantic classifyDynamicTagSemantic(String tagLower, String openTag) {
+        return switch (tagLower) {
+            case "where" -> TagSemantic.WHERE;
+            case "set" -> TagSemantic.SET;
+            case "choose" -> TagSemantic.CHOOSE;
+            case "when", "otherwise" -> TagSemantic.BRANCH;
+            case "foreach" -> TagSemantic.FOREACH;
+            case "trim" -> {
+                String prefix = extractXmlAttribute(XML_ATTR_PATTERN_PREFIX, openTag);
+                String trimmed = prefix == null ? "" : prefix.trim().toUpperCase(Locale.ROOT);
+                if (trimmed.equals("WHERE") || trimmed.startsWith("WHERE ")) {
+                    yield TagSemantic.WHERE;
+                }
+                if (trimmed.equals("SET") || trimmed.startsWith("SET ")) {
+                    yield TagSemantic.SET;
+                }
+                if (trimmed.equals("(")) {
+                    yield TagSemantic.TRIM_PAREN;
+                }
+                yield TagSemantic.IF;
+            }
+            default -> TagSemantic.IF;
+        };
+    }
+
+    private static String extractXmlAttribute(Pattern pattern, String openTag) {
+        if (openTag == null || openTag.isEmpty()) {
+            return null;
+        }
+        Matcher matcher = pattern.matcher(openTag);
+        if (matcher.find()) {
+            return matcher.group(1) != null ? matcher.group(1) : matcher.group(2);
+        }
+        return null;
     }
 
     private static final class RenderedElement {
@@ -345,85 +501,6 @@ public final class MybatisSqlFormatter {
             this.renderedWithoutLeadingIndent = renderedWithoutLeadingIndent;
             this.degraded = degraded;
         }
-    }
-
-    private RenderedElement renderDynamicElement(MybatisXmlNode elem,
-                                                 int indentLevel,
-                                                 ResolvedFormatConfig config,
-                                                 SqlDialect dialect,
-                                                 List<String> warnings,
-                                                 boolean inInsertContext,
-                                                 boolean precedingValues,
-                                                 Integer adaptiveInsertWidth) {
-        String indentUnit = config.indentUnit();
-        String currentIndent = indentUnit.repeat(Math.max(0, indentLevel));
-        String openTag = normalizeTagWhitespace(elem.getOpenTag());
-
-        if (elem.isSelfClosing()) {
-            return new RenderedElement(openTag, false);
-        }
-
-        String tagLower = elem.getTagName().toLowerCase(Locale.ROOT);
-        String closeTag = elem.getCloseTag().trim();
-
-        if ("choose".equals(tagLower)) {
-            StringBuilder sb = new StringBuilder(openTag);
-            boolean degraded = false;
-            String childIndent = indentUnit.repeat(indentLevel + 1);
-            for (MybatisXmlNode child : elem.getChildren()) {
-                if (child.getKind() == MybatisXmlNode.Kind.TEXT && child.getRawText().isBlank()) {
-                    continue;
-                }
-                if (child.getKind() == MybatisXmlNode.Kind.DYNAMIC_ELEMENT) {
-                    RenderedElement sub = renderDynamicElement(
-                        child, indentLevel + 1, config, dialect, warnings, inInsertContext, precedingValues, adaptiveInsertWidth
-                    );
-                    if (sub.degraded) degraded = true;
-                    sb.append('\n').append(childIndent).append(sub.renderedWithoutLeadingIndent);
-                } else if (child.getKind() == MybatisXmlNode.Kind.XML_COMMENT) {
-                    sb.append('\n').append(childIndent).append(child.getRawText().trim());
-                }
-            }
-            sb.append('\n').append(currentIndent).append(closeTag);
-            return new RenderedElement(sb.toString(), degraded);
-        }
-
-        FragmentClauseHint innerHint = "where".equals(tagLower)
-            ? FragmentClauseHint.WHERE
-            : ("set".equals(tagLower)
-                ? FragmentClauseHint.SET
-                : (inInsertContext && "foreach".equals(tagLower)
-                    ? (precedingValues ? FragmentClauseHint.VALUES : FragmentClauseHint.INSERT)
-                    : FragmentClauseHint.NONE));
-        FragmentContext inner = formatChildren(
-            elem.getChildren(), indentLevel + 1, config, dialect, warnings, innerHint, inInsertContext, adaptiveInsertWidth
-        );
-        if (inner.formattedBody.isEmpty()) {
-            return new RenderedElement(openTag + closeTag, inner.degraded);
-        }
-
-        // Compact single-line optimization for simple leaf tags in COMPACT preset
-        boolean isLeafElement = elem.getChildren().stream()
-            .noneMatch(c -> c.getKind() == MybatisXmlNode.Kind.DYNAMIC_ELEMENT || c.getKind() == MybatisXmlNode.Kind.XML_COMMENT);
-        if (config.getPreset() == StylePreset.COMPACT
-            && isLeafElement
-            && !inner.formattedBody.contains("\n")
-            && !"where".equals(tagLower)
-            && !"set".equals(tagLower)) {
-            String singleBody = inner.formattedBody.trim();
-            int totalLineLen = currentIndent.length() + openTag.length() + singleBody.length() + closeTag.length();
-            if (totalLineLen <= config.getMaxLineLength()) {
-                return new RenderedElement(openTag + singleBody + closeTag, inner.degraded);
-            }
-        }
-
-        StringBuilder sb = new StringBuilder(openTag)
-            .append('\n')
-            .append(inner.formattedBody)
-            .append('\n')
-            .append(currentIndent)
-            .append(closeTag);
-        return new RenderedElement(sb.toString(), inner.degraded);
     }
 
     private static String expandMarkers(String rendered, Map<String, String> markerReplacements) {

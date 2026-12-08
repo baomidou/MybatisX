@@ -1,9 +1,11 @@
 package com.baomidou.plugin.idea.mybatisx.format.engine;
 
 import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
+import com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.InsertWidthMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.ParenCloseAlignment;
+import com.baomidou.plugin.idea.mybatisx.format.config.ParenOpenAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.OperatorPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SemicolonMode;
@@ -15,9 +17,13 @@ import com.baomidou.plugin.idea.mybatisx.format.lexer.SqlTokenType;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Deque;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -70,6 +76,31 @@ public final class SqlFormatterEngine {
         VALUES
     }
 
+    public enum TagSemantic {
+        WHERE,
+        SET,
+        TRIM_PAREN,
+        CHOOSE,
+        BRANCH,
+        FOREACH,
+        IF,
+        CDATA
+    }
+
+    public record TagDescriptor(String tagName,
+                                TagSemantic semantic,
+                                String renderedText,
+                                boolean hasOpenParenAttr,
+                                boolean hasCloseParenAttr,
+                                boolean dynamicTag) {
+    }
+
+    private enum ScopeKind {
+        ROOT,
+        SUBQUERY,
+        PAREN_BLOCK
+    }
+
     private enum ClauseKind {
         NONE,
         WITH,
@@ -98,6 +129,7 @@ public final class SqlFormatterEngine {
         LEADING_COMMA,
         LEADING_LOGICAL,
         INSERT_ALIGNED_PAREN,
+        DYNAMIC_TAG,
         BLOCK_MARKER
     }
 
@@ -116,23 +148,29 @@ public final class SqlFormatterEngine {
     }
 
     private static final class LogicalLine {
+        final ScopeState scope;
         final int scopeId;
         int baseIndentLevel;
+        int relativeIndentLevel;
+        int foreachIndentLevel;
         final LineKind kind;
         final ClauseKind clause;
         final String leadingKeyword;
         final String leadingComma;
         final List<RenderedToken> bodyTokens = new ArrayList<>();
         int initialParenDepth;
-        int subqueryOpenLineIndex = -1;
-        int closeSubqueryScopeId = -1;
+        boolean attachToOpenParen;
+        ScopeState closeScope;
+        int tagIndentExtra;
         boolean forceBreakAfter;
         String postCommentSuffix;
 
-        LogicalLine(int scopeId, int baseIndentLevel, LineKind kind, ClauseKind clause,
-                    String leadingKeyword, String leadingComma) {
-            this.scopeId = scopeId;
+        LogicalLine(ScopeState scope, int baseIndentLevel, int relativeIndentLevel, LineKind kind,
+                    ClauseKind clause, String leadingKeyword, String leadingComma) {
+            this.scope = scope;
+            this.scopeId = scope.id;
             this.baseIndentLevel = baseIndentLevel;
+            this.relativeIndentLevel = relativeIndentLevel;
             this.kind = kind;
             this.clause = clause;
             this.leadingKeyword = leadingKeyword;
@@ -146,24 +184,62 @@ public final class SqlFormatterEngine {
         }
     }
 
+    private static final class ChooseSnapshot {
+        final ClauseKind entryClause;
+        final boolean selectExpandColumns;
+        final boolean betweenPendingAnd;
+        final boolean afterJoinOn;
+
+        ChooseSnapshot(ClauseKind entryClause, boolean selectExpandColumns,
+                       boolean betweenPendingAnd, boolean afterJoinOn) {
+            this.entryClause = entryClause;
+            this.selectExpandColumns = selectExpandColumns;
+            this.betweenPendingAnd = betweenPendingAnd;
+            this.afterJoinOn = afterJoinOn;
+        }
+    }
+
     private static final class ScopeState {
         final int id;
+        final ScopeKind kind;
+        final ScopeState parentScope;
         int baseIndent;
         final int parenDepthAtEntry;
-        final LogicalLine openLine;
-        final int openLineScopeId;
+        LogicalLine openLine;
+        int openParenTokenIdx;
+        int openParenOrdinal;
+        boolean eligibleForAttach;
+        boolean firstSqlLineCreated;
         ClauseKind currentClause = ClauseKind.NONE;
         boolean selectExpandColumns;
         boolean betweenPendingAnd;
         int caseDepth;
         boolean afterJoinOn;
+        final Deque<Integer> foreachIndentStack = new ArrayDeque<>();
+        final Deque<ChooseSnapshot> chooseStack = new ArrayDeque<>();
+        int estimatedBaseVisualCol;
+        int resolvedBaseVisualCol;
+        int resolvedLeadingTabCount;
 
-        ScopeState(int id, int baseIndent, int parenDepthAtEntry, LogicalLine openLine, int openLineScopeId) {
+        ScopeState(int id, ScopeKind kind, ScopeState parentScope, int baseIndent, int parenDepthAtEntry,
+                   LogicalLine openLine, int openParenTokenIdx, int openParenOrdinal, boolean eligibleForAttach) {
             this.id = id;
+            this.kind = kind;
+            this.parentScope = parentScope;
             this.baseIndent = baseIndent;
             this.parenDepthAtEntry = parenDepthAtEntry;
             this.openLine = openLine;
-            this.openLineScopeId = openLineScopeId;
+            this.openParenTokenIdx = openParenTokenIdx;
+            this.openParenOrdinal = openParenOrdinal;
+            this.eligibleForAttach = eligibleForAttach;
+        }
+
+        int currentForeachExtraIndent() {
+            int sum = 0;
+            for (int v : foreachIndentStack) {
+                sum += v;
+            }
+            return sum;
         }
     }
 
@@ -202,6 +278,19 @@ public final class SqlFormatterEngine {
                                                       int initialIndentLevel,
                                                       FragmentClauseHint clauseHint,
                                                       Integer adaptiveInsertWidth) {
+        return formatWithDynamicPlaceholders(
+            sql, config, dialect, initialIndentLevel, clauseHint, adaptiveInsertWidth, Collections.emptyMap()
+        );
+    }
+
+    public FormatResult formatWithDynamicPlaceholders(String sql,
+                                                      ResolvedFormatConfig config,
+                                                      SqlDialect dialect,
+                                                      int initialIndentLevel,
+                                                      FragmentClauseHint clauseHint,
+                                                      Integer adaptiveInsertWidth,
+                                                      Map<String, TagDescriptor> tagDescriptors) {
+        Map<String, TagDescriptor> effectiveTags = tagDescriptors == null ? Collections.emptyMap() : tagDescriptors;
         List<String> warnings = new ArrayList<>();
         if (dialect.isFallbackUsed() && dialect.getFallbackWarning() != null) {
             warnings.add(dialect.getFallbackWarning());
@@ -227,7 +316,9 @@ public final class SqlFormatterEngine {
             if (slice.tokens.isEmpty()) {
                 continue;
             }
-            String formattedStmt = formatSingleStatement(slice.tokens, config, dialect, initialIndentLevel, clauseHint, adaptiveInsertWidth);
+            String formattedStmt = formatSingleStatement(
+                slice.tokens, config, dialect, initialIndentLevel, clauseHint, adaptiveInsertWidth, effectiveTags
+            );
             if (formattedStmt.isEmpty()) {
                 continue;
             }
@@ -317,31 +408,33 @@ public final class SqlFormatterEngine {
                                          SqlDialect dialect,
                                          int initialIndentLevel,
                                          FragmentClauseHint clauseHint,
-                                         Integer adaptiveInsertWidth) {
+                                         Integer adaptiveInsertWidth,
+                                         Map<String, TagDescriptor> tagDescriptors) {
         List<ScopeState> allScopes = new ArrayList<>();
-        List<LogicalLine> lines = buildLogicalLines(tokens, config, initialIndentLevel, clauseHint, allScopes);
+        List<LogicalLine> lines = buildLogicalLines(tokens, config, initialIndentLevel, clauseHint, allScopes, tagDescriptors);
         if (lines.isEmpty()) {
             return "";
         }
-        if (config.getKeywordAlignment() != KeywordAlignment.NONE) {
-            adjustRiverSubqueryIndents(lines, allScopes, config);
-        }
+        estimateScopeBaseColumns(lines, allScopes, config);
         int insertMaxLen = config.resolveEffectiveInsertWidth(adaptiveInsertWidth);
         if (config.getMaxLineLength() > 0 || insertMaxLen > 0) {
-            lines = wrapLongLines(lines, config, insertMaxLen);
+            lines = wrapLongLines(lines, allScopes, config, insertMaxLen);
         }
-        return renderLines(lines, config);
+        return renderLines(lines, allScopes, config);
     }
 
     private List<LogicalLine> buildLogicalLines(List<SqlToken> tokens,
                                                 ResolvedFormatConfig config,
                                                 int initialIndentLevel,
                                                 FragmentClauseHint clauseHint,
-                                                List<ScopeState> allScopes) {
+                                                List<ScopeState> allScopes,
+                                                Map<String, TagDescriptor> tagDescriptors) {
         List<LogicalLine> lines = new ArrayList<>();
         Deque<ScopeState> scopes = new ArrayDeque<>();
         int nextScopeId = 1;
-        ScopeState rootScope = new ScopeState(nextScopeId++, initialIndentLevel, 0, null, -1);
+        ScopeState rootScope = new ScopeState(
+            nextScopeId++, ScopeKind.ROOT, null, initialIndentLevel, 0, null, -1, -1, false
+        );
         allScopes.add(rootScope);
         if (clauseHint == FragmentClauseHint.WHERE) {
             rootScope.currentClause = ClauseKind.WHERE;
@@ -354,30 +447,130 @@ public final class SqlFormatterEngine {
         }
         scopes.push(rootScope);
 
-        Deque<Integer> subqueryParenDepths = new ArrayDeque<>();
-        Deque<Integer> subqueryOpenLineIndices = new ArrayDeque<>();
+        Deque<Integer> managedParenDepths = new ArrayDeque<>();
         int parenDepth = 0;
-        LogicalLine currentLine = new LogicalLine(rootScope.id, rootScope.baseIndent, LineKind.NORMAL, rootScope.currentClause, null, null);
+        LogicalLine currentLine = new LogicalLine(
+            rootScope, rootScope.baseIndent, 0, LineKind.NORMAL, rootScope.currentClause, null, null
+        );
         lines.add(currentLine);
 
         for (int i = 0; i < tokens.size(); i++) {
             SqlToken tok = tokens.get(i);
             SqlToken prev = i > 0 ? tokens.get(i - 1) : null;
             SqlToken next = i + 1 < tokens.size() ? tokens.get(i + 1) : null;
+            boolean prevIsTagBoundary = isTagBoundaryToken(prev);
+            boolean nextIsTagBoundary = isTagBoundaryToken(next);
+            SqlToken prevSql = prevNonTagToken(tokens, i);
             ScopeState scope = scopes.peek();
             String upper = tok.upperText();
 
-            // 1. Block dynamic MyBatis markers occupy their own structural line when standalone
-            if (tok.getType() == SqlTokenType.MYBATIS_BLOCK_TAG) {
-                if (!currentLine.isEmpty()) {
-                    currentLine = new LogicalLine(scope.id, scope.baseIndent, LineKind.BLOCK_MARKER, scope.currentClause, null, null);
-                    lines.add(currentLine);
-                } else {
-                    currentLine = replaceEmptyLine(lines, new LogicalLine(scope.id, scope.baseIndent, LineKind.BLOCK_MARKER, scope.currentClause, null, null));
+            // 1. Dynamic MyBatis open/close tags & block markers
+            if (tok.getType() == SqlTokenType.MYBATIS_TAG_OPEN) {
+                TagDescriptor desc = tagDescriptors.get(tok.getText());
+                TagSemantic semantic = desc != null ? desc.semantic() : TagSemantic.IF;
+                int tagExtra = 0;
+                int pushForeachIndent = 0;
+                if (semantic == TagSemantic.FOREACH) {
+                    boolean isInConditionContext = scope.currentClause != ClauseKind.INSERT
+                        && scope.currentClause != ClauseKind.VALUES
+                        && !isImmediateParenBlockEntry(scope, lines, currentLine);
+                    boolean prevEndedWithIn = lineEndsWithInKeyword(currentLine);
+                    boolean prevWasLogical = currentLine.kind == LineKind.LEADING_LOGICAL;
+                    if (isInConditionContext && (prevEndedWithIn || (desc != null && desc.hasOpenParenAttr()))) {
+                        if (prevWasLogical || currentLine.relativeIndentLevel > 0) {
+                            tagExtra = 1;
+                            pushForeachIndent = 1;
+                        } else if (prevEndedWithIn) {
+                            pushForeachIndent = 1;
+                        }
+                    }
                 }
+                scope.firstSqlLineCreated = true;
+                LogicalLine tagLine = new LogicalLine(
+                    scope, scope.baseIndent, 0, LineKind.DYNAMIC_TAG, scope.currentClause, null, null
+                );
+                tagLine.tagIndentExtra = tagExtra;
+                String renderedTag = desc != null ? desc.renderedText() : tok.getText();
+                tagLine.bodyTokens.add(new RenderedToken(SqlTokenType.MYBATIS_TAG_OPEN, renderedTag, false, false));
+                currentLine = currentLine.isEmpty() ? replaceEmptyLine(lines, tagLine) : appendLine(lines, tagLine);
+
+                // Update scope state according to tag semantics
+                switch (semantic) {
+                    case WHERE -> {
+                        scope.currentClause = ClauseKind.WHERE;
+                        scope.afterJoinOn = false;
+                        scope.betweenPendingAnd = false;
+                        scope.foreachIndentStack.push(0);
+                    }
+                    case SET -> {
+                        scope.currentClause = ClauseKind.SET;
+                        scope.afterJoinOn = false;
+                        scope.betweenPendingAnd = false;
+                        scope.foreachIndentStack.push(0);
+                    }
+                    case CHOOSE -> {
+                        scope.chooseStack.push(new ChooseSnapshot(
+                            scope.currentClause, scope.selectExpandColumns, scope.betweenPendingAnd, scope.afterJoinOn
+                        ));
+                        scope.foreachIndentStack.push(0);
+                    }
+                    case BRANCH -> {
+                        if (!scope.chooseStack.isEmpty()) {
+                            ChooseSnapshot snap = scope.chooseStack.peek();
+                            scope.currentClause = snap.entryClause;
+                            scope.selectExpandColumns = snap.selectExpandColumns;
+                            scope.betweenPendingAnd = snap.betweenPendingAnd;
+                            scope.afterJoinOn = snap.afterJoinOn;
+                        }
+                        scope.foreachIndentStack.push(0);
+                    }
+                    case FOREACH -> scope.foreachIndentStack.push(pushForeachIndent);
+                    default -> scope.foreachIndentStack.push(0);
+                }
+
+                if (next != null) {
+                    currentLine = newContinuationLine(scope);
+                    lines.add(currentLine);
+                }
+                continue;
+            }
+
+            if (tok.getType() == SqlTokenType.MYBATIS_TAG_CLOSE) {
+                TagDescriptor desc = tagDescriptors.get(tok.getText());
+                TagSemantic semantic = desc != null ? desc.semantic() : TagSemantic.IF;
+                if (!scope.foreachIndentStack.isEmpty()) {
+                    scope.foreachIndentStack.pop();
+                }
+                if (semantic == TagSemantic.CHOOSE && !scope.chooseStack.isEmpty()) {
+                    ChooseSnapshot snap = scope.chooseStack.pop();
+                    if (snap.entryClause != ClauseKind.NONE) {
+                        scope.currentClause = snap.entryClause;
+                    }
+                }
+                scope.firstSqlLineCreated = true;
+                LogicalLine tagLine = new LogicalLine(
+                    scope, scope.baseIndent, 0, LineKind.DYNAMIC_TAG, scope.currentClause, null, null
+                );
+                String renderedTag = desc != null ? desc.renderedText() : tok.getText();
+                tagLine.bodyTokens.add(new RenderedToken(SqlTokenType.MYBATIS_TAG_CLOSE, renderedTag, false, false));
+                currentLine = currentLine.isEmpty() ? replaceEmptyLine(lines, tagLine) : appendLine(lines, tagLine);
+                if (next != null) {
+                    currentLine = newContinuationLine(scope);
+                    lines.add(currentLine);
+                }
+                continue;
+            }
+
+            if (tok.getType() == SqlTokenType.MYBATIS_BLOCK_TAG) {
+                TagDescriptor desc = tagDescriptors.get(tok.getText());
+                boolean isDynTag = desc != null && desc.dynamicTag();
+                LineKind blkKind = isDynTag ? LineKind.DYNAMIC_TAG : LineKind.BLOCK_MARKER;
+                scope.firstSqlLineCreated = true;
+                LogicalLine blkLine = new LogicalLine(scope, scope.baseIndent, 0, blkKind, scope.currentClause, null, null);
+                currentLine = currentLine.isEmpty() ? replaceEmptyLine(lines, blkLine) : appendLine(lines, blkLine);
                 currentLine.bodyTokens.add(new RenderedToken(tok.getType(), tok.getText(), false, false));
                 if (next != null) {
-                    currentLine = new LogicalLine(scope.id, scope.baseIndent, LineKind.CONTINUATION, scope.currentClause, null, null);
+                    currentLine = newContinuationLine(scope);
                     lines.add(currentLine);
                 }
                 continue;
@@ -386,84 +579,99 @@ public final class SqlFormatterEngine {
             // 2. Comments
             if (tok.getType() == SqlTokenType.LINE_COMMENT) {
                 if (currentLine.isEmpty()) {
-                    currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.LINE_COMMENT, tok.getText(), false, false));
-                    currentLine.forceBreakAfter = true;
-                } else {
-                    // Attach inline comment or break onto next line
-                    currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.LINE_COMMENT, tok.getText(), false, false));
-                    currentLine.forceBreakAfter = true;
+                    scope.firstSqlLineCreated = true;
                 }
+                currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.LINE_COMMENT, tok.getText(), false, false));
+                currentLine.forceBreakAfter = true;
                 if (next != null) {
-                    currentLine = new LogicalLine(scope.id, scope.baseIndent, LineKind.CONTINUATION, scope.currentClause, null, null);
+                    currentLine = newContinuationLine(scope);
                     lines.add(currentLine);
                 }
                 continue;
             }
 
             if (tok.getType() == SqlTokenType.BLOCK_COMMENT) {
+                markFirstSqlLineIfEmpty(scope, currentLine);
                 currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.BLOCK_COMMENT, tok.getText(), false, false));
                 continue;
             }
 
-            // 3. Parentheses & Subquery scopes
+            // 3. Parentheses, Subquery & Multiline ParenBlock scopes
             if (tok.getType() == SqlTokenType.LPAREN) {
                 boolean isSubquery = config.isSubqueryNewline() && isSubqueryStart(tokens, i);
                 if (!isSubquery && isForceNewlineInsertOuterParen(scope, parenDepth, config)) {
                     boolean emptyParens = next != null && next.getType() == SqlTokenType.RPAREN;
                     LogicalLine parenLine = new LogicalLine(
-                        scope.id, scope.baseIndent, LineKind.INSERT_ALIGNED_PAREN, scope.currentClause, null, null
+                        scope, scope.baseIndent, 0, LineKind.INSERT_ALIGNED_PAREN, scope.currentClause, null, null
                     );
                     currentLine = currentLine.isEmpty() ? replaceEmptyLine(lines, parenLine) : appendLine(lines, parenLine);
                     currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.LPAREN, "(", false, emptyParens));
                     parenDepth++;
                     continue;
                 }
+                boolean isParenBlock = !isSubquery && shouldOpenParenBlock(tokens, i, currentLine, scope, parenDepth, config);
+                boolean openNewScope = isSubquery || isParenBlock;
                 boolean attachLeft = shouldAttachLparen(prev);
-                currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.LPAREN, "(", attachLeft, !isSubquery));
+                markFirstSqlLineIfEmpty(scope, currentLine);
+                int openTokenIdx = currentLine.bodyTokens.size();
+                int openOrdinal = countLparens(currentLine.bodyTokens);
+                currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.LPAREN, "(", attachLeft, !openNewScope));
                 parenDepth++;
-                if (isSubquery) {
-                    subqueryParenDepths.push(parenDepth);
-                    subqueryOpenLineIndices.push(lines.indexOf(currentLine));
-                    int subBaseIndent = computeSubqueryBaseIndent(currentLine, scope, config);
-                    ScopeState subScope = new ScopeState(nextScopeId++, subBaseIndent, parenDepth, currentLine, scope.id);
-                    allScopes.add(subScope);
-                    scopes.push(subScope);
-                    currentLine = new LogicalLine(subScope.id, subScope.baseIndent, LineKind.NORMAL, ClauseKind.NONE, null, null);
+                if (openNewScope) {
+                    managedParenDepths.push(parenDepth);
+                    boolean eligibleForAttach = config.getParenOpenAlignment() == ParenOpenAlignment.AFTER_OPENING
+                        && !hasCommentImmediatelyAfterParen(tokens, i);
+                    ScopeKind childKind = isSubquery ? ScopeKind.SUBQUERY : ScopeKind.PAREN_BLOCK;
+                    ScopeState childScope = new ScopeState(
+                        nextScopeId++,
+                        childKind,
+                        scope,
+                        scope.baseIndent + 1,
+                        parenDepth,
+                        currentLine,
+                        openTokenIdx,
+                        openOrdinal,
+                        eligibleForAttach
+                    );
+                    if (childKind == ScopeKind.PAREN_BLOCK) {
+                        childScope.currentClause = scope.currentClause;
+                        childScope.betweenPendingAnd = scope.betweenPendingAnd;
+                        childScope.afterJoinOn = scope.afterJoinOn;
+                    }
+                    allScopes.add(childScope);
+                    scopes.push(childScope);
+                    currentLine = new LogicalLine(
+                        childScope,
+                        childScope.baseIndent,
+                        0,
+                        LineKind.NORMAL,
+                        childKind == ScopeKind.SUBQUERY ? ClauseKind.NONE : childScope.currentClause,
+                        null,
+                        null
+                    );
                     lines.add(currentLine);
                 }
                 continue;
             }
 
             if (tok.getType() == SqlTokenType.RPAREN) {
-                boolean closingSubquery = !subqueryParenDepths.isEmpty() && subqueryParenDepths.peek() == parenDepth;
-                boolean forceAlignClose = !closingSubquery && isForceNewlineInsertInnerParen(scope, parenDepth, config);
+                boolean closingManagedScope = !managedParenDepths.isEmpty() && managedParenDepths.peek() == parenDepth;
+                boolean forceAlignClose = !closingManagedScope && isForceNewlineInsertInnerParen(scope, parenDepth, config);
                 if (parenDepth > 0) {
                     parenDepth--;
                 }
-                if (closingSubquery) {
-                    subqueryParenDepths.pop();
-                    int openLineIndex = subqueryOpenLineIndices.isEmpty() ? -1 : subqueryOpenLineIndices.pop();
+                if (closingManagedScope) {
+                    managedParenDepths.pop();
                     ScopeState closedScope = scopes.peek();
                     if (scopes.size() > 1) {
                         scopes.pop();
                     }
                     ScopeState parentScope = scopes.peek();
-                    boolean alignWithOpening = config.getParenCloseAlignment() == ParenCloseAlignment.WITH_OPENING
-                        && openLineIndex >= 0;
-                    LineKind closeKind = alignWithOpening ? LineKind.INSERT_ALIGNED_PAREN : LineKind.CONTINUATION;
-                    LogicalLine openParenLine = closedScope.openLine;
-                    int closeIndentLevel = alignWithOpening
-                        ? parentScope.baseIndent
-                        : openParenLine != null ? openParenLine.baseIndentLevel : parentScope.baseIndent;
-                    if (!currentLine.isEmpty()) {
-                        currentLine = new LogicalLine(parentScope.id, closeIndentLevel, closeKind, parentScope.currentClause, null, null);
-                        lines.add(currentLine);
-                    } else {
-                        currentLine = replaceEmptyLine(lines, new LogicalLine(parentScope.id, closeIndentLevel, closeKind, parentScope.currentClause, null, null));
-                    }
-                    if (openLineIndex >= 0) {
-                        currentLine.subqueryOpenLineIndex = openLineIndex;
-                    }
+                    LogicalLine closeLine = new LogicalLine(
+                        parentScope, parentScope.baseIndent, 0, LineKind.CONTINUATION, parentScope.currentClause, null, null
+                    );
+                    closeLine.closeScope = closedScope;
+                    currentLine = currentLine.isEmpty() ? replaceEmptyLine(lines, closeLine) : appendLine(lines, closeLine);
                     currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.RPAREN, ")", false, false));
                 } else if (forceAlignClose) {
                     if (prev == null || prev.getType() != SqlTokenType.LPAREN) {
@@ -471,7 +679,7 @@ public final class SqlFormatterEngine {
                             ? LineKind.INSERT_ALIGNED_PAREN
                             : LineKind.CONTINUATION;
                         currentLine = new LogicalLine(
-                            scope.id, scope.baseIndent, closeKind, scope.currentClause, null, null
+                            scope, scope.baseIndent, 0, closeKind, scope.currentClause, null, null
                         );
                         lines.add(currentLine);
                     }
@@ -491,6 +699,7 @@ public final class SqlFormatterEngine {
                 // CASE ... END depth tracking
                 if ("CASE".equals(upper)) {
                     scope.caseDepth++;
+                    markFirstSqlLineIfEmpty(scope, currentLine);
                     currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
                     continue;
                 }
@@ -508,7 +717,7 @@ public final class SqlFormatterEngine {
                 }
 
                 // Major clauses (SELECT, FROM, WHERE, GROUP BY, ORDER BY, SET, VALUES, UNION, ...)
-                if (atScopeTopLevel && scope.caseDepth == 0 && MAJOR_CLAUSES.contains(upper)) {
+                if (atScopeTopLevel && scope.kind != ScopeKind.PAREN_BLOCK && scope.caseDepth == 0 && MAJOR_CLAUSES.contains(upper)) {
                     ClauseKind newClause = classifyClause(upper);
                     scope.currentClause = newClause;
                     scope.afterJoinOn = false;
@@ -521,7 +730,7 @@ public final class SqlFormatterEngine {
                     boolean breakMajor = config.isMajorClauses() && !currentLine.isEmpty();
                     if (breakMajor || currentLine.isEmpty()) {
                         LogicalLine clauseLine = new LogicalLine(
-                            scope.id, scope.baseIndent, LineKind.NORMAL, newClause, casedKw, null
+                            scope, scope.baseIndent, 0, LineKind.NORMAL, newClause, casedKw, null
                         );
                         if (currentLine.isEmpty()) {
                             currentLine = replaceEmptyLine(lines, clauseLine);
@@ -529,6 +738,7 @@ public final class SqlFormatterEngine {
                             currentLine = clauseLine;
                             lines.add(currentLine);
                         }
+                        markFirstSqlLine(scope, currentLine);
                     } else {
                         currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
                     }
@@ -536,19 +746,21 @@ public final class SqlFormatterEngine {
                 }
 
                 // JOIN clauses
-                if (atScopeTopLevel && scope.caseDepth == 0 && JOIN_CLAUSES.contains(upper)) {
+                if (atScopeTopLevel && scope.kind != ScopeKind.PAREN_BLOCK && scope.caseDepth == 0 && JOIN_CLAUSES.contains(upper)) {
                     scope.currentClause = ClauseKind.JOIN;
                     scope.afterJoinOn = false;
                     scope.betweenPendingAnd = false;
                     if (config.isJoinBreak() && !currentLine.isEmpty()) {
                         currentLine = new LogicalLine(
-                            scope.id, scope.baseIndent, LineKind.NORMAL, ClauseKind.JOIN, casedKw, null
+                            scope, scope.baseIndent, 0, LineKind.NORMAL, ClauseKind.JOIN, casedKw, null
                         );
                         lines.add(currentLine);
+                        markFirstSqlLine(scope, currentLine);
                     } else if (currentLine.isEmpty()) {
                         currentLine = replaceEmptyLine(lines, new LogicalLine(
-                            scope.id, scope.baseIndent, LineKind.NORMAL, ClauseKind.JOIN, casedKw, null
+                            scope, scope.baseIndent, 0, LineKind.NORMAL, ClauseKind.JOIN, casedKw, null
                         ));
+                        markFirstSqlLine(scope, currentLine);
                     } else {
                         currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
                     }
@@ -556,14 +768,16 @@ public final class SqlFormatterEngine {
                 }
 
                 // ON after JOIN
-                if (atScopeTopLevel && scope.caseDepth == 0 && "ON".equals(upper) && scope.currentClause == ClauseKind.JOIN) {
+                if (atScopeTopLevel && scope.kind != ScopeKind.PAREN_BLOCK && scope.caseDepth == 0
+                    && "ON".equals(upper) && scope.currentClause == ClauseKind.JOIN) {
                     scope.currentClause = ClauseKind.ON;
                     scope.afterJoinOn = true;
                     if (config.isJoinOnNewLine() && !currentLine.isEmpty()) {
                         currentLine = new LogicalLine(
-                            scope.id, scope.baseIndent, LineKind.NORMAL, ClauseKind.ON, casedKw, null
+                            scope, scope.baseIndent, 0, LineKind.NORMAL, ClauseKind.ON, casedKw, null
                         );
                         lines.add(currentLine);
+                        markFirstSqlLine(scope, currentLine);
                     } else {
                         currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
                     }
@@ -572,10 +786,11 @@ public final class SqlFormatterEngine {
 
                 // Logical operators (AND / OR)
                 if (atScopeTopLevel && scope.caseDepth == 0 && ("AND".equals(upper) || "OR".equals(upper))) {
-                    if (i == 0 && currentLine.isEmpty() && scope.currentClause == ClauseKind.NONE) {
-                        // Leading AND/OR inside a MyBatis <if>/<when> fragment stays flush at fragment base indent,
+                    if (prevSql == null && currentLine.isEmpty() && scope.currentClause == ClauseKind.NONE) {
+                        // Leading AND/OR inside a standalone fragment stays flush at fragment base indent,
                         // and activates WHERE mode for any subsequent AND/OR in the same fragment.
                         scope.currentClause = ClauseKind.WHERE;
+                        markFirstSqlLineIfEmpty(scope, currentLine);
                         currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
                         continue;
                     }
@@ -589,22 +804,26 @@ public final class SqlFormatterEngine {
                         || scope.currentClause == ClauseKind.ON
                         || scope.currentClause == ClauseKind.QUALIFY) {
                         if (config.getLogicalOperator() == OperatorPosition.BEFORE) {
+                            int foreachExtra = scope.kind == ScopeKind.PAREN_BLOCK ? 0 : scope.currentForeachExtraIndent();
+                            int relIndent = scope.kind == ScopeKind.PAREN_BLOCK ? 0 : 1 + foreachExtra;
+                            LogicalLine logicalLine = new LogicalLine(
+                                scope, scope.baseIndent, relIndent, LineKind.LEADING_LOGICAL, scope.currentClause, casedKw, null
+                            );
+                            logicalLine.foreachIndentLevel = foreachExtra;
                             if (currentLine.isEmpty()) {
-                                currentLine = replaceEmptyLine(lines, new LogicalLine(
-                                    scope.id, scope.baseIndent, LineKind.LEADING_LOGICAL, scope.currentClause, casedKw, null
-                                ));
+                                currentLine = replaceEmptyLine(lines, logicalLine);
                             } else {
-                                currentLine = new LogicalLine(
-                                    scope.id, scope.baseIndent, LineKind.LEADING_LOGICAL, scope.currentClause, casedKw, null
-                                );
-                                lines.add(currentLine);
+                                currentLine = appendLine(lines, logicalLine);
                             }
+                            markFirstSqlLine(scope, currentLine);
                         } else {
+                            markFirstSqlLineIfEmpty(scope, currentLine);
                             currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
-                            if (next != null && next.getType() != SqlTokenType.LINE_COMMENT) {
-                                currentLine = new LogicalLine(
-                                    scope.id, scope.baseIndent, LineKind.CONTINUATION, scope.currentClause, null, null
-                                );
+                            if (next != null
+                                && next.getType() != SqlTokenType.LINE_COMMENT
+                                && !nextIsTagBoundary
+                                && !(prevIsTagBoundary && currentLine.bodyTokens.size() == 1)) {
+                                currentLine = newContinuationLine(scope);
                                 lines.add(currentLine);
                             }
                         }
@@ -612,6 +831,7 @@ public final class SqlFormatterEngine {
                     }
                 }
 
+                markFirstSqlLineIfEmpty(scope, currentLine);
                 currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
                 continue;
             }
@@ -620,32 +840,38 @@ public final class SqlFormatterEngine {
             if (tok.getType() == SqlTokenType.COMMA) {
                 if (isForceNewlineInsertInnerParen(scope, parenDepth, config) && scope.caseDepth == 0 && next != null) {
                     currentLine = new LogicalLine(
-                        scope.id, scope.baseIndent, LineKind.INSERT_ALIGNED_PAREN, scope.currentClause, null, ","
+                        scope, scope.baseIndent, 0, LineKind.INSERT_ALIGNED_PAREN, scope.currentClause, null, ","
                     );
                     lines.add(currentLine);
                     continue;
                 }
                 boolean shouldBreakComma = shouldBreakOnComma(scope, atScopeTopLevel, next, config);
                 if (!shouldBreakComma) {
-                    currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.COMMA, ",", true, false));
+                    markFirstSqlLineIfEmpty(scope, currentLine);
+                    currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.COMMA, ",", !currentLine.isEmpty(), false));
                     continue;
                 }
                 if (config.getCommaPosition() == CommaPosition.AFTER) {
-                    currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.COMMA, ",", true, false));
-                    if (next != null && next.getType() != SqlTokenType.LINE_COMMENT) {
-                        currentLine = new LogicalLine(
-                            scope.id, scope.baseIndent, LineKind.CONTINUATION, scope.currentClause, null, null
-                        );
+                    markFirstSqlLineIfEmpty(scope, currentLine);
+                    boolean leadingCommaAfterTag = currentLine.isEmpty() && prevIsTagBoundary;
+                    currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.COMMA, ",", !leadingCommaAfterTag, false));
+                    if (next != null && next.getType() != SqlTokenType.LINE_COMMENT && !nextIsTagBoundary && !leadingCommaAfterTag) {
+                        currentLine = newContinuationLine(scope);
                         lines.add(currentLine);
                     }
                 } else {
-                    if (next != null) {
-                        currentLine = new LogicalLine(
-                            scope.id, scope.baseIndent, LineKind.LEADING_COMMA, scope.currentClause, null, ","
+                    if (next != null && !nextIsTagBoundary) {
+                        int foreachExtra = scope.kind == ScopeKind.PAREN_BLOCK ? 0 : scope.currentForeachExtraIndent();
+                        int relIndent = scope.kind == ScopeKind.PAREN_BLOCK ? 0 : 1 + foreachExtra;
+                        LogicalLine commaLine = new LogicalLine(
+                            scope, scope.baseIndent, relIndent, LineKind.LEADING_COMMA, scope.currentClause, null, ","
                         );
-                        lines.add(currentLine);
+                        commaLine.foreachIndentLevel = foreachExtra;
+                        currentLine = currentLine.isEmpty() ? replaceEmptyLine(lines, commaLine) : appendLine(lines, commaLine);
+                        markFirstSqlLine(scope, currentLine);
                     } else {
-                        currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.COMMA, ",", true, false));
+                        markFirstSqlLineIfEmpty(scope, currentLine);
+                        currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.COMMA, ",", !currentLine.isEmpty(), false));
                     }
                 }
                 continue;
@@ -667,10 +893,11 @@ public final class SqlFormatterEngine {
 
             // 7. Operators (handle unary +/- and Postgres ::)
             if (tok.getType() == SqlTokenType.OPERATOR) {
+                markFirstSqlLineIfEmpty(scope, currentLine);
                 String opText = tok.getText();
                 if (NO_SPACE_AROUND_OPERATORS.contains(opText)) {
                     currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.OPERATOR, opText, true, true));
-                } else if (("+" .equals(opText) || "-".equals(opText)) && isUnaryOperator(prev)) {
+                } else if (("+" .equals(opText) || "-".equals(opText)) && isUnaryOperator(prevSql)) {
                     currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.OPERATOR, opText, false, true));
                 } else {
                     currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.OPERATOR, opText, false, false));
@@ -679,6 +906,7 @@ public final class SqlFormatterEngine {
             }
 
             // 8. Functions, DataTypes, Identifiers, Literals, Placeholders
+            markFirstSqlLineIfEmpty(scope, currentLine);
             String formattedText = switch (tok.getType()) {
                 case FUNCTION -> config.getFunctionCase().apply(tok.getText());
                 case DATA_TYPE -> config.getDataTypeCase().apply(tok.getText());
@@ -698,68 +926,164 @@ public final class SqlFormatterEngine {
         return cleaned;
     }
 
-    private static int computeSubqueryBaseIndent(LogicalLine openLine, ScopeState parentScope, ResolvedFormatConfig config) {
-        int indentWidth = Math.max(1, config.indentDisplayWidth());
-        if (openLine.kind == LineKind.INSERT_ALIGNED_PAREN) {
-            int parenOffset = INSERT_PAREN_ALIGN_OFFSET
-                + (openLine.leadingComma != null && !openLine.leadingComma.isEmpty() ? 2 : 0);
-            return openLine.baseIndentLevel + (parenOffset / indentWidth) + 1;
+    private static void markFirstSqlLineIfEmpty(ScopeState scope, LogicalLine line) {
+        if (!scope.firstSqlLineCreated && line.isEmpty() && line.kind != LineKind.DYNAMIC_TAG && line.kind != LineKind.BLOCK_MARKER) {
+            markFirstSqlLine(scope, line);
         }
-        int openLineEffectiveIndent = openLine.baseIndentLevel;
-        if (config.getKeywordAlignment() == KeywordAlignment.NONE) {
-            boolean extraIndent = openLine.kind == LineKind.LEADING_LOGICAL
-                || openLine.kind == LineKind.LEADING_COMMA
-                || (openLine.kind == LineKind.CONTINUATION && openLine.clause != ClauseKind.NONE);
-            if (extraIndent) {
-                openLineEffectiveIndent++;
-            }
-        }
-        return Math.max(parentScope.baseIndent, openLineEffectiveIndent) + 1;
     }
 
-    private static void adjustRiverSubqueryIndents(List<LogicalLine> lines,
-                                                   List<ScopeState> allScopes,
-                                                   ResolvedFormatConfig config) {
-        java.util.Map<Integer, Integer> scopeRiverWidth = computeScopeRiverWidths(lines, config);
-        int indentWidth = Math.max(1, config.indentDisplayWidth());
-        KeywordAlignment align = config.getKeywordAlignment();
-        for (ScopeState subScope : allScopes) {
-            if (subScope.openLine == null) {
-                continue;
-            }
-            LogicalLine openLine = subScope.openLine;
-            int riverWidth = scopeRiverWidth.getOrDefault(subScope.openLineScopeId, 0);
-            int targetBaseIndent;
-            if (openLine.kind == LineKind.INSERT_ALIGNED_PAREN) {
-                int offset = (riverWidth > 0 ? riverWidth + 1 : INSERT_PAREN_ALIGN_OFFSET)
-                    + (openLine.leadingComma != null && !openLine.leadingComma.isEmpty() ? 2 : 0);
-                targetBaseIndent = openLine.baseIndentLevel + (offset / indentWidth) + 1;
-            } else if (riverWidth > 0) {
-                boolean hasLeadKw = openLine.leadingKeyword != null && !openLine.leadingKeyword.isEmpty();
-                boolean hasLeadComma = openLine.leadingComma != null && !openLine.leadingComma.isEmpty();
-                if (!hasLeadKw && !hasLeadComma) {
-                    targetBaseIndent = openLine.baseIndentLevel + ((riverWidth + 1) / indentWidth) + 1;
-                } else if (align == KeywordAlignment.RIGHT) {
-                    int pad = hasLeadKw
-                        ? Math.max(0, riverWidth - openLine.leadingKeyword.length())
-                        : Math.max(0, riverWidth - 1);
-                    targetBaseIndent = openLine.baseIndentLevel + (pad / indentWidth) + 1;
-                } else {
-                    targetBaseIndent = openLine.baseIndentLevel + 1;
-                }
-            } else {
-                targetBaseIndent = openLine.baseIndentLevel + 1;
-            }
-            int delta = targetBaseIndent - subScope.baseIndent;
-            if (delta != 0) {
-                subScope.baseIndent = targetBaseIndent;
-                for (LogicalLine line : lines) {
-                    if (line.scopeId == subScope.id || line.closeSubqueryScopeId == subScope.id) {
-                        line.baseIndentLevel += delta;
-                    }
-                }
+    private static void markFirstSqlLine(ScopeState scope, LogicalLine line) {
+        if (!scope.firstSqlLineCreated) {
+            scope.firstSqlLineCreated = true;
+            if (scope.eligibleForAttach && line.kind != LineKind.DYNAMIC_TAG && line.kind != LineKind.BLOCK_MARKER) {
+                line.attachToOpenParen = true;
             }
         }
+    }
+
+    private static LogicalLine newContinuationLine(ScopeState scope) {
+        int foreachExtra = scope.kind == ScopeKind.PAREN_BLOCK ? 0 : scope.currentForeachExtraIndent();
+        int rel = scope.kind == ScopeKind.PAREN_BLOCK
+            ? 0
+            : ((scope.currentClause != ClauseKind.NONE ? 1 : 0) + foreachExtra);
+        LogicalLine line = new LogicalLine(scope, scope.baseIndent, rel, LineKind.CONTINUATION, scope.currentClause, null, null);
+        line.foreachIndentLevel = foreachExtra;
+        return line;
+    }
+
+    private static boolean isTagBoundaryToken(SqlToken tok) {
+        if (tok == null) {
+            return false;
+        }
+        SqlTokenType t = tok.getType();
+        return t == SqlTokenType.MYBATIS_TAG_OPEN || t == SqlTokenType.MYBATIS_TAG_CLOSE || t == SqlTokenType.MYBATIS_BLOCK_TAG;
+    }
+
+    private static SqlToken prevNonTagToken(List<SqlToken> tokens, int idx) {
+        for (int j = idx - 1; j >= 0; j--) {
+            SqlToken t = tokens.get(j);
+            if (!isTagBoundaryToken(t) && t.getType() != SqlTokenType.LINE_COMMENT && t.getType() != SqlTokenType.BLOCK_COMMENT) {
+                return t;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isImmediateParenBlockEntry(ScopeState scope, List<LogicalLine> lines, LogicalLine currentLine) {
+        if (scope.kind != ScopeKind.PAREN_BLOCK) {
+            return false;
+        }
+        return currentLine.isEmpty() && !scope.firstSqlLineCreated;
+    }
+
+    private static boolean lineEndsWithInKeyword(LogicalLine line) {
+        if (line == null || line.bodyTokens.isEmpty()) {
+            return false;
+        }
+        for (int i = line.bodyTokens.size() - 1; i >= 0; i--) {
+            RenderedToken t = line.bodyTokens.get(i);
+            if (t.type == SqlTokenType.LINE_COMMENT || t.type == SqlTokenType.BLOCK_COMMENT) {
+                continue;
+            }
+            if (t.type == SqlTokenType.KEYWORD) {
+                String up = t.text.toUpperCase(Locale.ROOT);
+                return "IN".equals(up) || "NOT IN".equals(up);
+            }
+            return false;
+        }
+        return false;
+    }
+
+    private static int countLparens(List<RenderedToken> tokens) {
+        int count = 0;
+        for (RenderedToken t : tokens) {
+            if (t.type == SqlTokenType.LPAREN) {
+                count++;
+            }
+        }
+        return count;
+    }
+
+    private static boolean hasCommentImmediatelyAfterParen(List<SqlToken> tokens, int lparenIndex) {
+        if (lparenIndex + 1 >= tokens.size()) {
+            return false;
+        }
+        SqlTokenType nextType = tokens.get(lparenIndex + 1).getType();
+        return nextType == SqlTokenType.LINE_COMMENT || nextType == SqlTokenType.BLOCK_COMMENT;
+    }
+
+    private static boolean shouldOpenParenBlock(List<SqlToken> tokens,
+                                                int lparenIndex,
+                                                LogicalLine currentLine,
+                                                ScopeState scope,
+                                                int parenDepth,
+                                                ResolvedFormatConfig config) {
+        // Do not alter outer INSERT/VALUES column/value tuples (governed by InsertWidthMode)
+        if ((scope.currentClause == ClauseKind.INSERT || scope.currentClause == ClauseKind.VALUES)
+            && parenDepth == scope.parenDepthAtEntry) {
+            return false;
+        }
+        // Only at scope top level or nested inside parens without attaching to function/data-type calls
+        SqlToken prev = lparenIndex > 0 ? tokens.get(lparenIndex - 1) : null;
+        boolean isFunctionOrType = prev != null
+            && (prev.getType() == SqlTokenType.FUNCTION || prev.getType() == SqlTokenType.DATA_TYPE);
+
+        int depth = 1;
+        int matchIdx = -1;
+        boolean hasTagOrLineComment = false;
+        boolean hasSplittableTokenAtDepth1 = false;
+        boolean hasInnerSubquery = false;
+        int innerLen = 0;
+        for (int j = lparenIndex + 1; j < tokens.size(); j++) {
+            SqlToken t = tokens.get(j);
+            if (t.getType() == SqlTokenType.LPAREN) {
+                if (depth == 1 && config.isSubqueryNewline() && isSubqueryStart(tokens, j)) {
+                    hasInnerSubquery = true;
+                }
+                depth++;
+            } else if (t.getType() == SqlTokenType.RPAREN) {
+                depth--;
+                if (depth == 0) {
+                    matchIdx = j;
+                    break;
+                }
+            } else if (t.getType() == SqlTokenType.MYBATIS_TAG_OPEN
+                || t.getType() == SqlTokenType.MYBATIS_TAG_CLOSE
+                || t.getType() == SqlTokenType.MYBATIS_BLOCK_TAG
+                || t.getType() == SqlTokenType.LINE_COMMENT) {
+                hasTagOrLineComment = true;
+            } else if (depth == 1) {
+                if (t.getType() == SqlTokenType.COMMA) {
+                    hasSplittableTokenAtDepth1 = true;
+                } else if (t.getType() == SqlTokenType.KEYWORD
+                    && ("AND".equals(t.upperText()) || "OR".equals(t.upperText())
+                    || "UNION".equals(t.upperText()) || "UNION ALL".equals(t.upperText())
+                    || "INTERSECT".equals(t.upperText()) || "EXCEPT".equals(t.upperText()))) {
+                    hasSplittableTokenAtDepth1 = true;
+                }
+            }
+            innerLen += t.getText().length() + 1;
+        }
+        if (matchIdx < 0) {
+            return false;
+        }
+        if (hasTagOrLineComment) {
+            return true;
+        }
+        if (isFunctionOrType) {
+            return false;
+        }
+        if (hasInnerSubquery && hasSplittableTokenAtDepth1) {
+            return true;
+        }
+        if (!hasSplittableTokenAtDepth1 || config.getMaxLineLength() <= 0) {
+            return false;
+        }
+        int prefixEstimate = currentLine.baseIndentLevel * config.indentDisplayWidth()
+            + (currentLine.leadingKeyword != null ? currentLine.leadingKeyword.length() + 1 : 0)
+            + joinBodyTokens(currentLine.bodyTokens).length()
+            + 2;
+        return prefixEstimate + innerLen > config.getMaxLineLength();
     }
 
     private static LogicalLine appendLine(List<LogicalLine> lines, LogicalLine line) {
@@ -816,7 +1140,10 @@ public final class SqlFormatterEngine {
     private static boolean isSubqueryStart(List<SqlToken> tokens, int lparenIndex) {
         for (int j = lparenIndex + 1; j < tokens.size(); j++) {
             SqlToken t = tokens.get(j);
-            if (t.getType() == SqlTokenType.LINE_COMMENT || t.getType() == SqlTokenType.BLOCK_COMMENT) {
+            if (t.getType() == SqlTokenType.LINE_COMMENT
+                || t.getType() == SqlTokenType.BLOCK_COMMENT
+                || t.getType() == SqlTokenType.MYBATIS_TAG_OPEN
+                || t.getType() == SqlTokenType.MYBATIS_TAG_CLOSE) {
                 continue;
             }
             return t.getType() == SqlTokenType.KEYWORD && QUERY_START_CLAUSES.contains(t.upperText());
@@ -838,11 +1165,13 @@ public final class SqlFormatterEngine {
         int estimatedLength = "SELECT ".length() + baseDepth * config.indentDisplayWidth();
         for (int i = selectIdx + 1; i < tokens.size(); i++) {
             SqlToken t = tokens.get(i);
-            if (t.getType() == SqlTokenType.LINE_COMMENT) {
+            if (t.getType() == SqlTokenType.LINE_COMMENT
+                || t.getType() == SqlTokenType.MYBATIS_BLOCK_TAG
+                || t.getType() == SqlTokenType.MYBATIS_TAG_OPEN) {
                 return true;
             }
-            if (t.getType() == SqlTokenType.MYBATIS_BLOCK_TAG) {
-                return true;
+            if (t.getType() == SqlTokenType.MYBATIS_TAG_CLOSE) {
+                continue;
             }
             if (t.getType() == SqlTokenType.LPAREN) {
                 depth++;
@@ -869,6 +1198,9 @@ public final class SqlFormatterEngine {
 
     private static boolean shouldBreakOnComma(ScopeState scope, boolean atScopeTopLevel, SqlToken next, ResolvedFormatConfig config) {
         if (next == null) {
+            return false;
+        }
+        if (scope.kind == ScopeKind.PAREN_BLOCK) {
             return false;
         }
         if (!atScopeTopLevel || scope.caseDepth > 0) {
@@ -903,18 +1235,26 @@ public final class SqlFormatterEngine {
         };
     }
 
-    private List<LogicalLine> wrapLongLines(List<LogicalLine> lines, ResolvedFormatConfig config, int insertMaxLen) {
-        java.util.Map<Integer, Integer> scopeRiverWidth = computeScopeRiverWidths(lines, config);
-        return wrapLongLinesInternal(lines, config, insertMaxLen, scopeRiverWidth);
+    private void estimateScopeBaseColumns(List<LogicalLine> lines, List<ScopeState> allScopes, ResolvedFormatConfig config) {
+        renderLinesInternal(lines, allScopes, config, false);
+    }
+
+    private List<LogicalLine> wrapLongLines(List<LogicalLine> lines,
+                                            List<ScopeState> allScopes,
+                                            ResolvedFormatConfig config,
+                                            int insertMaxLen) {
+        Map<Integer, Integer> scopeRiverWidth = computeScopeRiverWidths(lines, config);
+        return wrapLongLinesInternal(lines, allScopes, config, insertMaxLen, scopeRiverWidth);
     }
 
     private List<LogicalLine> wrapLongLinesInternal(List<LogicalLine> lines,
+                                                    List<ScopeState> allScopes,
                                                     ResolvedFormatConfig config,
                                                     int insertMaxLen,
-                                                    java.util.Map<Integer, Integer> scopeRiverWidth) {
+                                                    Map<Integer, Integer> scopeRiverWidth) {
         List<LogicalLine> result = new ArrayList<>(lines.size());
         for (LogicalLine line : lines) {
-            if (line.kind == LineKind.BLOCK_MARKER || line.bodyTokens.size() <= 3) {
+            if (line.kind == LineKind.BLOCK_MARKER || line.kind == LineKind.DYNAMIC_TAG || line.bodyTokens.size() <= 3) {
                 result.add(line);
                 continue;
             }
@@ -940,29 +1280,50 @@ public final class SqlFormatterEngine {
                 && splitIdx > 1
                 && line.bodyTokens.get(splitIdx - 1).type == SqlTokenType.COMMA;
 
-            LogicalLine head = new LogicalLine(line.scopeId, line.baseIndentLevel, line.kind, line.clause, line.leadingKeyword, line.leadingComma);
+            LogicalLine head = new LogicalLine(
+                line.scope, line.baseIndentLevel, line.relativeIndentLevel, line.kind, line.clause, line.leadingKeyword, line.leadingComma
+            );
+            head.foreachIndentLevel = line.foreachIndentLevel;
             head.initialParenDepth = line.initialParenDepth;
+            head.attachToOpenParen = line.attachToOpenParen;
+            head.closeScope = line.closeScope;
             head.bodyTokens.addAll(line.bodyTokens.subList(0, leadingCommaSplit ? splitIdx - 1 : splitIdx));
             result.add(head);
 
+            int tailRelIndent = line.scope.kind == ScopeKind.PAREN_BLOCK ? 0 : 1 + line.foreachIndentLevel;
             LogicalLine tail = new LogicalLine(
-                line.scopeId,
+                line.scope,
                 line.baseIndentLevel,
+                tailRelIndent,
                 leadingCommaSplit ? LineKind.LEADING_COMMA : LineKind.CONTINUATION,
                 line.clause,
                 null,
                 leadingCommaSplit ? "," : null
             );
+            tail.foreachIndentLevel = line.foreachIndentLevel;
             tail.initialParenDepth = computeParenDepthAt(line.bodyTokens, line.initialParenDepth, splitIdx);
             tail.bodyTokens.addAll(line.bodyTokens.subList(splitIdx, line.bodyTokens.size()));
+
+            for (ScopeState s : allScopes) {
+                if (s.openLine == line) {
+                    if (s.openParenTokenIdx < head.bodyTokens.size()) {
+                        s.openLine = head;
+                    } else {
+                        s.openLine = tail;
+                        s.openParenTokenIdx = Math.max(0, s.openParenTokenIdx - splitIdx);
+                        s.openParenOrdinal = countLparens(tail.bodyTokens.subList(0, Math.min(s.openParenTokenIdx, tail.bodyTokens.size())));
+                    }
+                }
+            }
+
             // Recursively wrap tail if still too long
-            result.addAll(wrapLongLinesInternal(List.of(tail), config, insertMaxLen, scopeRiverWidth));
+            result.addAll(wrapLongLinesInternal(List.of(tail), allScopes, config, insertMaxLen, scopeRiverWidth));
         }
         return result;
     }
 
-    private static java.util.Map<Integer, Integer> computeScopeRiverWidths(List<LogicalLine> lines, ResolvedFormatConfig config) {
-        java.util.Map<Integer, Integer> scopeRiverWidth = new java.util.HashMap<>();
+    private static Map<Integer, Integer> computeScopeRiverWidths(List<LogicalLine> lines, ResolvedFormatConfig config) {
+        Map<Integer, Integer> scopeRiverWidth = new HashMap<>();
         if (config.getKeywordAlignment() != KeywordAlignment.NONE) {
             for (LogicalLine line : lines) {
                 if (line.leadingKeyword != null && !line.leadingKeyword.isEmpty()) {
@@ -975,37 +1336,29 @@ public final class SqlFormatterEngine {
 
     private static int computeRenderedPrefixLength(LogicalLine line,
                                                    ResolvedFormatConfig config,
-                                                   java.util.Map<Integer, Integer> scopeRiverWidth) {
-        int baseLen = line.baseIndentLevel * config.indentDisplayWidth();
+                                                   Map<Integer, Integer> scopeRiverWidth) {
+        int baseLen = line.scope.resolvedBaseVisualCol;
         int indentWidth = config.indentDisplayWidth();
         KeywordAlignment align = config.getKeywordAlignment();
-        if (align != KeywordAlignment.NONE) {
-            int riverWidth = scopeRiverWidth.getOrDefault(line.scopeId, 0);
-            if (riverWidth > 0) {
-                if ((line.leadingKeyword != null && !line.leadingKeyword.isEmpty())
-                    || (line.leadingComma != null && !line.leadingComma.isEmpty())) {
-                    return baseLen + riverWidth + 1;
-                }
-                return baseLen + riverWidth + 1;
-            }
-        }
         if (line.kind == LineKind.INSERT_ALIGNED_PAREN) {
             int offset = (align != KeywordAlignment.NONE && scopeRiverWidth.getOrDefault(line.scopeId, 0) > 0)
                 ? scopeRiverWidth.get(line.scopeId) + 1
                 : INSERT_PAREN_ALIGN_OFFSET;
             return baseLen + offset + (line.leadingComma != null && !line.leadingComma.isEmpty() ? 2 : 0);
         }
+        if (align != KeywordAlignment.NONE) {
+            int riverWidth = scopeRiverWidth.getOrDefault(line.scopeId, 0);
+            if (riverWidth > 0) {
+                return baseLen + riverWidth + 1 + line.foreachIndentLevel * indentWidth;
+            }
+        }
         if (line.leadingKeyword != null && !line.leadingKeyword.isEmpty()) {
-            int extra = line.kind == LineKind.LEADING_LOGICAL ? indentWidth : 0;
-            return baseLen + extra + line.leadingKeyword.length() + 1;
+            return baseLen + line.relativeIndentLevel * indentWidth + line.leadingKeyword.length() + 1;
         }
         if (line.leadingComma != null && !line.leadingComma.isEmpty()) {
-            return baseLen + indentWidth + 2;
+            return baseLen + line.relativeIndentLevel * indentWidth + 2;
         }
-        if (line.kind == LineKind.CONTINUATION && line.clause != ClauseKind.NONE) {
-            return baseLen + indentWidth;
-        }
-        return baseLen;
+        return baseLen + line.relativeIndentLevel * indentWidth;
     }
 
     private static int computeParenDepthAt(List<RenderedToken> tokens, int initialDepth, int endExclusive) {
@@ -1083,19 +1436,19 @@ public final class SqlFormatterEngine {
         return -1;
     }
 
-    private String renderLines(List<LogicalLine> lines, ResolvedFormatConfig config) {
-        String indentUnit = config.indentUnit();
+    private String renderLines(List<LogicalLine> lines, List<ScopeState> allScopes, ResolvedFormatConfig config) {
+        return renderLinesInternal(lines, allScopes, config, true);
+    }
+
+    private String renderLinesInternal(List<LogicalLine> lines,
+                                       List<ScopeState> allScopes,
+                                       ResolvedFormatConfig config,
+                                       boolean applyAlignments) {
+        int indentWidth = Math.max(1, config.indentDisplayWidth());
         KeywordAlignment kwAlign = config.getKeywordAlignment();
 
         // Precompute river width per scopeId for LEFT / RIGHT keyword alignment
-        java.util.Map<Integer, Integer> scopeRiverWidth = new java.util.HashMap<>();
-        if (kwAlign != KeywordAlignment.NONE) {
-            for (LogicalLine line : lines) {
-                if (line.leadingKeyword != null && !line.leadingKeyword.isEmpty()) {
-                    scopeRiverWidth.merge(line.scopeId, line.leadingKeyword.length(), Math::max);
-                }
-            }
-        }
+        Map<Integer, Integer> scopeRiverWidth = computeScopeRiverWidths(lines, config);
 
         // Precompute rendered body strings so alignment passes operate identically on first and subsequent runs
         List<String> bodyStrings = new ArrayList<>(lines.size());
@@ -1103,134 +1456,193 @@ public final class SqlFormatterEngine {
             bodyStrings.add(joinBodyTokens(line.bodyTokens));
         }
 
-        if (config.isAlignAliases()) {
-            applyAliasAlignment(lines, bodyStrings);
-        }
-        if (config.isAlignOperators()) {
-            applyOperatorAlignment(lines, bodyStrings);
+        if (applyAlignments) {
+            if (config.isAlignAliases()) {
+                applyAliasAlignment(lines, bodyStrings);
+            }
+            if (config.isAlignOperators()) {
+                applyOperatorAlignment(lines, bodyStrings);
+            }
         }
 
-        StringBuilder sb = new StringBuilder();
+        // Index child scopes by the LogicalLine that opens them
+        Map<LogicalLine, List<ScopeState>> scopesOpenedOnLine = new IdentityHashMap<>();
+        for (ScopeState s : allScopes) {
+            if (s.kind == ScopeKind.ROOT) {
+                s.resolvedBaseVisualCol = Math.max(0, s.baseIndent) * indentWidth;
+                s.resolvedLeadingTabCount = config.isUseTabs() ? Math.max(0, s.baseIndent) : 0;
+            } else if (s.openLine != null) {
+                scopesOpenedOnLine.computeIfAbsent(s.openLine, k -> new ArrayList<>()).add(s);
+            }
+        }
+
+        Map<ScopeState, Integer> openParenVisualCol = new IdentityHashMap<>();
+        Map<ScopeState, Integer> openLineStartVisualCol = new IdentityHashMap<>();
+        Map<ScopeState, Integer> openLineTabCounts = new IdentityHashMap<>();
+
+        List<StringBuilder> physicalLines = new ArrayList<>(lines.size());
         for (int i = 0; i < lines.size(); i++) {
-            if (i > 0) {
-                sb.append('\n');
-            }
             LogicalLine line = lines.get(i);
-            String baseIndent = indentUnit.repeat(Math.max(0, line.baseIndentLevel));
+            ScopeState scope = line.scope;
             String body = bodyStrings.get(i);
+            int riverWidth = scopeRiverWidth.getOrDefault(line.scopeId, 0);
 
-            if (line.kind == LineKind.BLOCK_MARKER) {
-                sb.append(baseIndent).append(body);
-                continue;
-            }
+            StringBuilder targetPhysLine;
+            int bodyStartCharIdxOnPhysLine;
 
-            if (isStandaloneCloseParen(body)
-                && line.kind == LineKind.CONTINUATION
-                && line.subqueryOpenLineIndex >= 0) {
-                appendCloseParenAtOpenLineStart(
-                    sb, line, lines, bodyStrings, config, scopeRiverWidth, indentUnit, body
+            if (line.attachToOpenParen && !physicalLines.isEmpty() && scope.openLine != null) {
+                targetPhysLine = physicalLines.get(physicalLines.size() - 1);
+                bodyStartCharIdxOnPhysLine = appendAttachedLineContent(
+                    targetPhysLine, line, body, kwAlign, riverWidth
                 );
-                continue;
+            } else {
+                targetPhysLine = new StringBuilder();
+                physicalLines.add(targetPhysLine);
+
+                if (line.kind == LineKind.DYNAMIC_TAG) {
+                    if (config.getDynamicTagAlignment() == DynamicTagAlignment.LEFTMOST) {
+                        bodyStartCharIdxOnPhysLine = 0;
+                        targetPhysLine.append(body);
+                    } else {
+                        int tagCol = scope.resolvedBaseVisualCol + line.tagIndentExtra * indentWidth;
+                        targetPhysLine.append(buildVisualIndent(tagCol, scope, config));
+                        bodyStartCharIdxOnPhysLine = targetPhysLine.length();
+                        targetPhysLine.append(body);
+                    }
+                } else if (line.kind == LineKind.BLOCK_MARKER) {
+                    targetPhysLine.append(buildVisualIndent(scope.resolvedBaseVisualCol, scope, config));
+                    bodyStartCharIdxOnPhysLine = targetPhysLine.length();
+                    targetPhysLine.append(body);
+                } else if (line.closeScope != null) {
+                    ScopeState closed = line.closeScope;
+                    int targetCol = config.getParenCloseAlignment() == ParenCloseAlignment.WITH_OPENING
+                        ? openParenVisualCol.getOrDefault(closed, scope.resolvedBaseVisualCol)
+                        : openLineStartVisualCol.getOrDefault(closed, scope.resolvedBaseVisualCol);
+                    int maxTabs = openLineTabCounts.getOrDefault(closed, scope.resolvedLeadingTabCount);
+                    targetPhysLine.append(buildVisualIndentWithTabLimit(targetCol, maxTabs, config));
+                    bodyStartCharIdxOnPhysLine = targetPhysLine.length();
+                    targetPhysLine.append(body);
+                } else if (line.kind == LineKind.INSERT_ALIGNED_PAREN) {
+                    int parenAlignOffset = (kwAlign != KeywordAlignment.NONE && riverWidth > 0)
+                        ? riverWidth + 1
+                        : INSERT_PAREN_ALIGN_OFFSET;
+                    targetPhysLine.append(buildVisualIndent(scope.resolvedBaseVisualCol, scope, config));
+                    targetPhysLine.append(" ".repeat(parenAlignOffset));
+                    if (line.leadingComma != null && !line.leadingComma.isEmpty()) {
+                        targetPhysLine.append(line.leadingComma);
+                        if (!body.isEmpty()) {
+                            targetPhysLine.append(' ');
+                        }
+                    }
+                    bodyStartCharIdxOnPhysLine = targetPhysLine.length();
+                    targetPhysLine.append(body);
+                } else if (kwAlign == KeywordAlignment.NONE || riverWidth <= 0) {
+                    bodyStartCharIdxOnPhysLine = appendStandardLine(
+                        targetPhysLine, scope, line, body, indentWidth, config
+                    );
+                } else {
+                    bodyStartCharIdxOnPhysLine = appendRiverAlignedLine(
+                        targetPhysLine, scope, kwAlign, riverWidth, line, body, indentWidth, config
+                    );
+                }
             }
 
-            int parenAlignOffset = resolveParenAlignOffset(
-                line, lines, bodyStrings, config, scopeRiverWidth, indentUnit
-            );
-            if (kwAlign == KeywordAlignment.NONE) {
-                renderStandardLine(sb, baseIndent, indentUnit, line, body, parenAlignOffset);
-            } else {
-                int riverWidth = scopeRiverWidth.getOrDefault(line.scopeId, 0);
-                renderRiverAlignedLine(sb, baseIndent, indentUnit, kwAlign, riverWidth, line, body, parenAlignOffset);
+            List<ScopeState> openedHere = scopesOpenedOnLine.get(line);
+            if (openedHere != null) {
+                String physText = targetPhysLine.toString();
+                int lineLeftCol = firstNonWhitespaceVisualCol(physText, indentWidth);
+                int lineTabs = config.isUseTabs() ? countLeadingTabs(physText) : 0;
+                for (ScopeState child : openedHere) {
+                    int tokenCharInBody = findTokenCharOffsetInBody(line.bodyTokens, body, child.openParenTokenIdx);
+                    int parenCharIdx = tokenCharInBody >= 0
+                        ? bodyStartCharIdxOnPhysLine + tokenCharInBody
+                        : physText.indexOf('(');
+                    int parenCol = parenCharIdx >= 0
+                        ? visualColumnAtCharIndex(physText, parenCharIdx, indentWidth)
+                        : lineLeftCol;
+                    openParenVisualCol.put(child, parenCol);
+                    openLineStartVisualCol.put(child, lineLeftCol);
+                    openLineTabCounts.put(child, lineTabs);
+                    child.resolvedBaseVisualCol = config.getParenOpenAlignment() == ParenOpenAlignment.AFTER_OPENING
+                        ? parenCol + 1
+                        : parenCol + indentWidth;
+                    child.resolvedLeadingTabCount = lineTabs;
+                }
             }
         }
-        return sb.toString();
+
+        if (!applyAlignments) {
+            return "";
+        }
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < physicalLines.size(); i++) {
+            if (i > 0) {
+                out.append('\n');
+            }
+            out.append(physicalLines.get(i));
+        }
+        return out.toString();
     }
 
-    private static int resolveParenAlignOffset(LogicalLine line,
-                                               List<LogicalLine> lines,
-                                               List<String> bodyStrings,
-                                               ResolvedFormatConfig config,
-                                               java.util.Map<Integer, Integer> scopeRiverWidth,
-                                               String indentUnit) {
-        if (line.kind != LineKind.INSERT_ALIGNED_PAREN) {
-            return INSERT_PAREN_ALIGN_OFFSET;
-        }
-        if (line.subqueryOpenLineIndex >= 0 && line.subqueryOpenLineIndex < lines.size()) {
-            LogicalLine openLine = lines.get(line.subqueryOpenLineIndex);
-            String openBody = bodyStrings.get(line.subqueryOpenLineIndex);
-            KeywordAlignment kwAlign = config.getKeywordAlignment();
-            StringBuilder openRendered = new StringBuilder();
-            String openBaseIndent = indentUnit.repeat(Math.max(0, openLine.baseIndentLevel));
-            if (kwAlign == KeywordAlignment.NONE) {
-                renderStandardLine(openRendered, openBaseIndent, indentUnit, openLine, openBody, INSERT_PAREN_ALIGN_OFFSET);
-            } else {
-                int riverWidth = scopeRiverWidth.getOrDefault(openLine.scopeId, 0);
-                renderRiverAlignedLine(
-                    openRendered, openBaseIndent, indentUnit, kwAlign, riverWidth, openLine, openBody, INSERT_PAREN_ALIGN_OFFSET
-                );
-            }
-            int parenCol = openRendered.toString().indexOf('(');
-            if (parenCol >= 0) {
-                String closeBaseIndent = indentUnit.repeat(Math.max(0, line.baseIndentLevel));
-                return Math.max(0, parenCol - closeBaseIndent.length());
-            }
-        }
-        if (config.getKeywordAlignment() != KeywordAlignment.NONE
-            && scopeRiverWidth.getOrDefault(line.scopeId, 0) > 0) {
-            return scopeRiverWidth.get(line.scopeId) + 1;
-        }
-        return INSERT_PAREN_ALIGN_OFFSET;
-    }
-
-    private static void renderStandardLine(StringBuilder sb,
-                                           String baseIndent,
-                                           String indentUnit,
-                                           LogicalLine line,
-                                           String body,
-                                           int parenAlignOffset) {
-        sb.append(baseIndent);
-        if (line.kind == LineKind.INSERT_ALIGNED_PAREN) {
-            appendInsertAlignedParenBody(sb, parenAlignOffset, line, body);
-            return;
-        }
+    private static int appendAttachedLineContent(StringBuilder sb,
+                                                 LogicalLine line,
+                                                 String body,
+                                                 KeywordAlignment kwAlign,
+                                                 int riverWidth) {
         if (line.leadingKeyword != null && !line.leadingKeyword.isEmpty()) {
-            if (line.kind == LineKind.LEADING_LOGICAL) {
-                sb.append(indentUnit);
+            if (kwAlign == KeywordAlignment.RIGHT && riverWidth > 0) {
+                int pad = Math.max(0, riverWidth - line.leadingKeyword.length());
+                sb.append(" ".repeat(pad)).append(line.leadingKeyword);
+            } else if (kwAlign == KeywordAlignment.LEFT && riverWidth > 0) {
+                int pad = Math.max(0, riverWidth - line.leadingKeyword.length());
+                sb.append(line.leadingKeyword).append(" ".repeat(pad));
+            } else {
+                sb.append(line.leadingKeyword);
             }
+            if (!body.isEmpty()) {
+                sb.append(' ');
+            }
+        } else if (kwAlign != KeywordAlignment.NONE && riverWidth > 0) {
+            sb.append(" ".repeat(riverWidth + 1));
+        }
+        int bodyStart = sb.length();
+        sb.append(body);
+        return bodyStart;
+    }
+
+    private static int appendStandardLine(StringBuilder sb,
+                                          ScopeState scope,
+                                          LogicalLine line,
+                                          String body,
+                                          int indentWidth,
+                                          ResolvedFormatConfig config) {
+        int targetCol = scope.resolvedBaseVisualCol + line.relativeIndentLevel * indentWidth;
+        sb.append(buildVisualIndent(targetCol, scope, config));
+        if (line.leadingKeyword != null && !line.leadingKeyword.isEmpty()) {
             sb.append(line.leadingKeyword);
             if (!body.isEmpty()) {
-                sb.append(' ').append(body);
+                sb.append(' ');
             }
         } else if (line.leadingComma != null && !line.leadingComma.isEmpty()) {
-            sb.append(indentUnit).append(line.leadingComma);
+            sb.append(line.leadingComma);
             if (!body.isEmpty()) {
-                sb.append(' ').append(body);
+                sb.append(' ');
             }
-        } else {
-            if (line.kind == LineKind.CONTINUATION && line.clause != ClauseKind.NONE && !isStandaloneCloseParen(body)) {
-                sb.append(indentUnit);
-            }
-            sb.append(body);
         }
+        int bodyStart = sb.length();
+        sb.append(body);
+        return bodyStart;
     }
 
-    private static void renderRiverAlignedLine(StringBuilder sb,
-                                               String baseIndent,
-                                               String indentUnit,
-                                               KeywordAlignment align,
-                                               int riverWidth,
-                                               LogicalLine line,
-                                               String body,
-                                               int parenAlignOffset) {
-        sb.append(baseIndent);
-        if (riverWidth <= 0) {
-            renderStandardLine(sb, "", indentUnit, line, body, parenAlignOffset);
-            return;
-        }
-        if (line.kind == LineKind.INSERT_ALIGNED_PAREN) {
-            appendInsertAlignedParenBody(sb, parenAlignOffset, line, body);
-            return;
-        }
+    private static int appendRiverAlignedLine(StringBuilder sb,
+                                              ScopeState scope,
+                                              KeywordAlignment align,
+                                              int riverWidth,
+                                              LogicalLine line,
+                                              String body,
+                                              int indentWidth,
+                                              ResolvedFormatConfig config) {
+        sb.append(buildVisualIndent(scope.resolvedBaseVisualCol, scope, config));
         if (line.leadingKeyword != null && !line.leadingKeyword.isEmpty()) {
             int pad = Math.max(0, riverWidth - line.leadingKeyword.length());
             if (align == KeywordAlignment.RIGHT) {
@@ -1239,93 +1651,151 @@ public final class SqlFormatterEngine {
                 sb.append(line.leadingKeyword).append(" ".repeat(pad));
             }
             if (!body.isEmpty()) {
-                sb.append(' ').append(body);
+                sb.append(' ');
             }
         } else if (line.leadingComma != null && !line.leadingComma.isEmpty()) {
-            // Align leading comma with the body column (riverWidth + 1)
             int prefixPad = Math.max(0, riverWidth - 1);
             sb.append(" ".repeat(prefixPad)).append(line.leadingComma);
             if (!body.isEmpty()) {
-                sb.append(' ').append(body);
+                sb.append(' ');
             }
         } else {
-            if (isStandaloneCloseParen(body)) {
-                sb.append(body);
+            int extraBodyIndent = line.foreachIndentLevel * indentWidth;
+            sb.append(" ".repeat(riverWidth + 1 + extraBodyIndent));
+        }
+        int bodyStart = sb.length();
+        sb.append(body);
+        return bodyStart;
+    }
+
+    private static String buildVisualIndent(int targetVisualCol, ScopeState scope, ResolvedFormatConfig config) {
+        if (targetVisualCol <= 0) {
+            return "";
+        }
+        if (!config.isUseTabs()) {
+            return " ".repeat(targetVisualCol);
+        }
+        int tabWidth = Math.max(1, config.indentDisplayWidth());
+        int maxTabs = scope.kind == ScopeKind.ROOT
+            ? targetVisualCol / tabWidth
+            : scope.resolvedLeadingTabCount;
+        return buildVisualIndentWithTabLimit(targetVisualCol, maxTabs, config);
+    }
+
+    private static String buildVisualIndentWithTabLimit(int targetVisualCol, int maxTabs, ResolvedFormatConfig config) {
+        if (targetVisualCol <= 0) {
+            return "";
+        }
+        if (!config.isUseTabs()) {
+            return " ".repeat(targetVisualCol);
+        }
+        int tabWidth = Math.max(1, config.indentDisplayWidth());
+        int tabs = Math.max(0, Math.min(maxTabs, targetVisualCol / tabWidth));
+        int spaces = Math.max(0, targetVisualCol - tabs * tabWidth);
+        return "\t".repeat(tabs) + " ".repeat(spaces);
+    }
+
+    private static int countLeadingTabs(String text) {
+        int count = 0;
+        for (int i = 0; i < text.length(); i++) {
+            if (text.charAt(i) == '\t') {
+                count++;
             } else {
-                sb.append(" ".repeat(riverWidth + 1)).append(body);
+                break;
             }
         }
+        return count;
     }
 
-    private static void appendInsertAlignedParenBody(StringBuilder sb, int offset, LogicalLine line, String body) {
-        sb.append(" ".repeat(offset));
-        if (line.leadingComma != null && !line.leadingComma.isEmpty()) {
-            sb.append(line.leadingComma);
-            if (!body.isEmpty()) {
-                sb.append(' ').append(body);
+    private static int firstNonWhitespaceVisualCol(String text, int tabWidth) {
+        int col = 0;
+        for (int i = 0; i < text.length(); i++) {
+            char c = text.charAt(i);
+            if (c == '\t') {
+                col += tabWidth;
+            } else if (Character.isWhitespace(c)) {
+                col++;
+            } else {
+                break;
             }
-        } else {
-            sb.append(body);
         }
+        return col;
     }
 
-    private static boolean isStandaloneCloseParen(String body) {
-        String t = body.trim();
-        return t.equals(")") || t.startsWith(") ") || t.startsWith("),") || t.startsWith(");");
+    private static int visualColumnAtCharIndex(String text, int charEndExclusive, int tabWidth) {
+        int col = 0;
+        int limit = Math.min(charEndExclusive, text.length());
+        for (int i = 0; i < limit; i++) {
+            if (text.charAt(i) == '\t') {
+                col += tabWidth;
+            } else {
+                col++;
+            }
+        }
+        return col;
     }
 
-    private static void appendCloseParenAtOpenLineStart(StringBuilder sb,
-                                                        LogicalLine closeLine,
-                                                        List<LogicalLine> lines,
-                                                        List<String> bodyStrings,
-                                                        ResolvedFormatConfig config,
-                                                        java.util.Map<Integer, Integer> scopeRiverWidth,
-                                                        String indentUnit,
-                                                        String body) {
-        if (closeLine.subqueryOpenLineIndex < 0 || closeLine.subqueryOpenLineIndex >= lines.size()) {
-            sb.append(indentUnit.repeat(Math.max(0, closeLine.baseIndentLevel))).append(body);
-            return;
+    private static int findTokenCharOffsetInBody(List<RenderedToken> tokens, String alignedBody, int targetIdx) {
+        if (targetIdx < 0 || targetIdx >= tokens.size()) {
+            return -1;
         }
-        LogicalLine openLine = lines.get(closeLine.subqueryOpenLineIndex);
-        String openBody = bodyStrings.get(closeLine.subqueryOpenLineIndex);
-        StringBuilder openRendered = new StringBuilder();
-        KeywordAlignment kwAlign = config.getKeywordAlignment();
-        String openBaseIndent = indentUnit.repeat(Math.max(0, openLine.baseIndentLevel));
-        if (kwAlign == KeywordAlignment.NONE) {
-            renderStandardLine(openRendered, openBaseIndent, indentUnit, openLine, openBody, INSERT_PAREN_ALIGN_OFFSET);
-        } else {
-            int riverWidth = scopeRiverWidth.getOrDefault(openLine.scopeId, 0);
-            renderRiverAlignedLine(
-                openRendered, openBaseIndent, indentUnit, kwAlign, riverWidth, openLine, openBody, INSERT_PAREN_ALIGN_OFFSET
-            );
+        int pos = 0;
+        for (int i = 0; i <= targetIdx; i++) {
+            String tokText = tokens.get(i).text;
+            int found = alignedBody.indexOf(tokText, pos);
+            if (found < 0) {
+                return -1;
+            }
+            if (i == targetIdx) {
+                return found;
+            }
+            pos = found + tokText.length();
         }
-        String openText = openRendered.toString();
-        int contentStart = 0;
-        while (contentStart < openText.length() && Character.isWhitespace(openText.charAt(contentStart))) {
-            contentStart++;
-        }
-        sb.append(openText, 0, contentStart).append(body.trim());
+        return -1;
     }
 
     private static void applyAliasAlignment(List<LogicalLine> lines, List<String> bodyStrings) {
         int i = 0;
         while (i < lines.size()) {
-            if (lines.get(i).clause != ClauseKind.SELECT) {
+            LogicalLine current = lines.get(i);
+            if (current.kind == LineKind.DYNAMIC_TAG || current.kind == LineKind.BLOCK_MARKER || current.clause != ClauseKind.SELECT) {
                 i++;
                 continue;
             }
-            int scopeId = lines.get(i).scopeId;
-            int start = i;
-            while (i < lines.size() && lines.get(i).clause == ClauseKind.SELECT && lines.get(i).scopeId == scopeId) {
-                i++;
+            int scopeId = current.scopeId;
+            List<Integer> groupIndices = new ArrayList<>();
+            int scan = i;
+            while (scan < lines.size()) {
+                LogicalLine l = lines.get(scan);
+                if (l.kind == LineKind.DYNAMIC_TAG || l.kind == LineKind.BLOCK_MARKER) {
+                    scan++;
+                    continue;
+                }
+                if (l.scopeId == scopeId) {
+                    if (l.clause != ClauseKind.SELECT) {
+                        break;
+                    }
+                    if (!groupIndices.isEmpty() && l.kind == LineKind.NORMAL && l.leadingKeyword != null) {
+                        break;
+                    }
+                    groupIndices.add(scan);
+                } else if (!isDescendantScope(l.scope, scopeId)) {
+                    break;
+                }
+                scan++;
             }
-            // Find max expression length before " AS " in [start, i)
+            i = Math.max(i + 1, scan);
+            if (groupIndices.size() < 2) {
+                continue;
+            }
+            // Find max expression length before " AS " in groupIndices
             int maxLeft = 0;
-            int[] splitPositions = new int[i - start];
-            for (int k = start; k < i; k++) {
-                String body = bodyStrings.get(k);
-                int idx = findTopLevelAsIndex(lines.get(k).bodyTokens, body);
-                splitPositions[k - start] = idx;
+            int[] splitPositions = new int[groupIndices.size()];
+            for (int g = 0; g < groupIndices.size(); g++) {
+                int lineIdx = groupIndices.get(g);
+                String body = bodyStrings.get(lineIdx);
+                int idx = findTopLevelAsIndex(lines.get(lineIdx).bodyTokens, body);
+                splitPositions[g] = idx;
                 if (idx > 0) {
                     maxLeft = Math.max(maxLeft, idx);
                 }
@@ -1333,16 +1803,28 @@ public final class SqlFormatterEngine {
             if (maxLeft == 0) {
                 continue;
             }
-            for (int k = start; k < i; k++) {
-                int idx = splitPositions[k - start];
+            for (int g = 0; g < groupIndices.size(); g++) {
+                int idx = splitPositions[g];
                 if (idx > 0 && idx < maxLeft) {
-                    String body = bodyStrings.get(k);
+                    int lineIdx = groupIndices.get(g);
+                    String body = bodyStrings.get(lineIdx);
                     String left = body.substring(0, idx);
                     String right = body.substring(idx);
-                    bodyStrings.set(k, left + " ".repeat(maxLeft - idx) + right);
+                    bodyStrings.set(lineIdx, left + " ".repeat(maxLeft - idx) + right);
                 }
             }
         }
+    }
+
+    private static boolean isDescendantScope(ScopeState scope, int ancestorScopeId) {
+        ScopeState cur = scope;
+        while (cur != null) {
+            if (cur.id == ancestorScopeId) {
+                return true;
+            }
+            cur = cur.parentScope;
+        }
+        return false;
     }
 
     private static int findTopLevelAsIndex(List<RenderedToken> tokens, String renderedBody) {
@@ -1379,26 +1861,43 @@ public final class SqlFormatterEngine {
             LogicalLine current = lines.get(i);
             ClauseKind clause = current.clause;
             if (current.kind == LineKind.BLOCK_MARKER
+                || current.kind == LineKind.DYNAMIC_TAG
                 || (clause != ClauseKind.SET && clause != ClauseKind.WHERE && clause != ClauseKind.ON && clause != ClauseKind.HAVING)) {
                 i++;
                 continue;
             }
             int scopeId = current.scopeId;
-            int start = i;
-            while (i < lines.size()
-                && lines.get(i).scopeId == scopeId
-                && lines.get(i).clause == clause
-                && lines.get(i).kind != LineKind.BLOCK_MARKER) {
-                i++;
+            List<Integer> groupIndices = new ArrayList<>();
+            int scan = i;
+            while (scan < lines.size()) {
+                LogicalLine l = lines.get(scan);
+                if (l.kind == LineKind.BLOCK_MARKER || l.kind == LineKind.DYNAMIC_TAG) {
+                    scan++;
+                    continue;
+                }
+                if (l.scopeId == scopeId) {
+                    if (l.clause != clause) {
+                        break;
+                    }
+                    if (!groupIndices.isEmpty() && l.kind == LineKind.NORMAL && l.leadingKeyword != null) {
+                        break;
+                    }
+                    groupIndices.add(scan);
+                } else if (!isDescendantScope(l.scope, scopeId)) {
+                    break;
+                }
+                scan++;
             }
-            if (i - start < 2) {
+            i = Math.max(i + 1, scan);
+            if (groupIndices.size() < 2) {
                 continue;
             }
             int maxLeft = 0;
-            int[] opOffsets = new int[i - start];
-            for (int k = start; k < i; k++) {
-                int opIdx = findAlignableOperatorCharIndex(lines.get(k).bodyTokens);
-                opOffsets[k - start] = opIdx;
+            int[] opOffsets = new int[groupIndices.size()];
+            for (int g = 0; g < groupIndices.size(); g++) {
+                int lineIdx = groupIndices.get(g);
+                int opIdx = findAlignableOperatorCharIndex(lines.get(lineIdx).bodyTokens);
+                opOffsets[g] = opIdx;
                 if (opIdx > 0) {
                     maxLeft = Math.max(maxLeft, opIdx);
                 }
@@ -1406,14 +1905,15 @@ public final class SqlFormatterEngine {
             if (maxLeft == 0) {
                 continue;
             }
-            for (int k = start; k < i; k++) {
-                int opIdx = opOffsets[k - start];
+            for (int g = 0; g < groupIndices.size(); g++) {
+                int opIdx = opOffsets[g];
                 if (opIdx > 0 && opIdx < maxLeft) {
-                    String body = bodyStrings.get(k);
+                    int lineIdx = groupIndices.get(g);
+                    String body = bodyStrings.get(lineIdx);
                     if (opIdx <= body.length()) {
                         String left = body.substring(0, opIdx);
                         String right = body.substring(opIdx);
-                        bodyStrings.set(k, left + " ".repeat(maxLeft - opIdx) + right);
+                        bodyStrings.set(lineIdx, left + " ".repeat(maxLeft - opIdx) + right);
                     }
                 }
             }
@@ -1435,7 +1935,8 @@ public final class SqlFormatterEngine {
             if (needSpaceBefore) {
                 pos++;
             }
-            if (depth == 0 && t.type == SqlTokenType.OPERATOR && ALIGNABLE_COMPARATORS.contains(t.text)) {
+            if (depth == 0 && t.type == SqlTokenType.OPERATOR
+                && (ALIGNABLE_COMPARATORS.contains(t.text) || t.text.startsWith(SqlLexer.OP_MARKER_PREFIX))) {
                 return pos;
             }
             pos += t.text.length();

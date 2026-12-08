@@ -6,9 +6,12 @@ import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.ConfigLoader;
 import com.baomidou.plugin.idea.mybatisx.format.config.ConfigValidationException;
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
+import com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.InsertWidthMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.OperatorPosition;
+import com.baomidou.plugin.idea.mybatisx.format.config.ParenCloseAlignment;
+import com.baomidou.plugin.idea.mybatisx.format.config.ParenOpenAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SemicolonMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig;
@@ -374,5 +377,50 @@ public class SqlFormatterConfigMergeAndSettingsTest {
         String disabledPreview = com.baomidou.plugin.idea.mybatisx.format.ide.MybatisSqlPostFormatProcessor
             .formatAnnotationPreview(annSample, new SqlFormatterFacade(annCfg), 100);
         assertTrue(disabledPreview.contains("select u.id, coalesce("));
+    }
+
+    @Test
+    public void testParenOpenAndDynamicTagAlignmentConfigRoundTrip() {
+        // Defaults: NEWLINE_INDENT + LINE_START + LEFTMOST
+        SqlFormatterConfig defaults = SqlFormatterConfig.defaults();
+        assertEquals(ParenOpenAlignment.NEWLINE_INDENT, defaults.resolve().getParenOpenAlignment());
+        assertEquals(ParenCloseAlignment.LINE_START, defaults.resolve().getParenCloseAlignment());
+        assertEquals(DynamicTagAlignment.LEFTMOST, defaults.resolve().getDynamicTagAlignment());
+
+        SqlFormatterSettingsState defaultState = new SqlFormatterSettingsState();
+        defaultState.applyFrom(defaults);
+        assertNull(defaultState.getParenOpenAlignment());
+        assertNull(defaultState.getDynamicTagAlignment());
+
+        // YAML + SettingsState round-trip for AFTER_OPENING & WITH_SQL
+        SqlFormatterConfig customCfg = ConfigLoader.loadFromYaml("""
+            style:
+              alignment:
+                parenOpen: after_opening
+                parenClose: with_opening
+            mybatis:
+              dynamicTagAlignment: with_sql
+            """);
+        ResolvedFormatConfig resolved = customCfg.resolve();
+        assertEquals(ParenOpenAlignment.AFTER_OPENING, resolved.getParenOpenAlignment());
+        assertEquals(ParenCloseAlignment.WITH_OPENING, resolved.getParenCloseAlignment());
+        assertEquals(DynamicTagAlignment.WITH_SQL, resolved.getDynamicTagAlignment());
+
+        SqlFormatterSettingsState customState = new SqlFormatterSettingsState();
+        customState.applyFrom(customCfg);
+        assertEquals("AFTER_OPENING", customState.getParenOpenAlignment());
+        assertEquals("WITH_OPENING", customState.getParenCloseAlignment());
+        assertEquals("WITH_SQL", customState.getDynamicTagAlignment());
+
+        ResolvedFormatConfig restored = customState.toSqlFormatterConfig().resolve();
+        assertEquals(ParenOpenAlignment.AFTER_OPENING, restored.getParenOpenAlignment());
+        assertEquals(ParenCloseAlignment.WITH_OPENING, restored.getParenCloseAlignment());
+        assertEquals(DynamicTagAlignment.WITH_SQL, restored.getDynamicTagAlignment());
+
+        // YAML export round-trip
+        ResolvedFormatConfig reparsed = ConfigLoader.loadFromYaml(customCfg.toYaml()).resolve();
+        assertEquals(ParenOpenAlignment.AFTER_OPENING, reparsed.getParenOpenAlignment());
+        assertEquals(ParenCloseAlignment.WITH_OPENING, reparsed.getParenCloseAlignment());
+        assertEquals(DynamicTagAlignment.WITH_SQL, reparsed.getDynamicTagAlignment());
     }
 }

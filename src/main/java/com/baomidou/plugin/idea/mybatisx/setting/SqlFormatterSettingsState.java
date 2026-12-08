@@ -4,9 +4,11 @@ import com.baomidou.plugin.idea.mybatisx.format.config.AnnotationSqlStyle;
 import com.baomidou.plugin.idea.mybatisx.format.config.CaseOption;
 import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
+import com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.InsertWidthMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.ParenCloseAlignment;
+import com.baomidou.plugin.idea.mybatisx.format.config.ParenOpenAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.OperatorPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SemicolonMode;
@@ -49,10 +51,12 @@ public class SqlFormatterSettingsState implements Serializable {
     private String keywordAlignment;
     private Boolean alignAliases;
     private Boolean alignOperators;
+    private String parenOpenAlignment;
     private String parenCloseAlignment;
     private String semicolon;
     private Boolean preservePlaceholders = Boolean.TRUE;
     private Boolean formatDynamicTags = Boolean.TRUE;
+    private String dynamicTagAlignment;
     private Boolean formatAnnotationSql = Boolean.TRUE;
     private String annotationSqlStyle;
     private Map<String, CustomDialectState> customDialects = new LinkedHashMap<>();
@@ -228,6 +232,14 @@ public class SqlFormatterSettingsState implements Serializable {
         this.alignOperators = alignOperators;
     }
 
+    public String getParenOpenAlignment() {
+        return parenOpenAlignment;
+    }
+
+    public void setParenOpenAlignment(String parenOpenAlignment) {
+        this.parenOpenAlignment = parenOpenAlignment;
+    }
+
     public String getParenCloseAlignment() {
         return parenCloseAlignment;
     }
@@ -258,6 +270,14 @@ public class SqlFormatterSettingsState implements Serializable {
 
     public void setFormatDynamicTags(Boolean formatDynamicTags) {
         this.formatDynamicTags = formatDynamicTags;
+    }
+
+    public String getDynamicTagAlignment() {
+        return dynamicTagAlignment;
+    }
+
+    public void setDynamicTagAlignment(String dynamicTagAlignment) {
+        this.dynamicTagAlignment = dynamicTagAlignment;
     }
 
     public Boolean getFormatAnnotationSql() {
@@ -317,11 +337,13 @@ public class SqlFormatterSettingsState implements Serializable {
         alignment.setKeywords(safeEnum(keywordAlignment, KeywordAlignment.class));
         alignment.setAliases(alignAliases);
         alignment.setOperators(alignOperators);
+        alignment.setParenOpen(safeEnum(parenOpenAlignment, ParenOpenAlignment.class));
         alignment.setParenClose(safeEnum(parenCloseAlignment, ParenCloseAlignment.class));
 
         SqlFormatterConfig.MybatisConfig mybatis = config.getMybatis();
         mybatis.setPreservePlaceholders(preservePlaceholders == null ? Boolean.TRUE : preservePlaceholders);
         mybatis.setFormatDynamicTags(formatDynamicTags == null ? Boolean.TRUE : formatDynamicTags);
+        mybatis.setDynamicTagAlignment(safeEnum(dynamicTagAlignment, DynamicTagAlignment.class));
         mybatis.setFormatAnnotationSql(formatAnnotationSql == null ? Boolean.TRUE : formatAnnotationSql);
         mybatis.setAnnotationSqlStyle(safeEnum(annotationSqlStyle, AnnotationSqlStyle.class));
 
@@ -364,10 +386,12 @@ public class SqlFormatterSettingsState implements Serializable {
         this.keywordAlignment = diffEnumName(resolved.getKeywordAlignment(), baseline.getKeywordAlignment());
         this.alignAliases = diff(resolved.isAlignAliases(), baseline.isAlignAliases());
         this.alignOperators = diff(resolved.isAlignOperators(), baseline.isAlignOperators());
+        this.parenOpenAlignment = diffEnumName(resolved.getParenOpenAlignment(), baseline.getParenOpenAlignment());
         this.parenCloseAlignment = diffEnumName(resolved.getParenCloseAlignment(), baseline.getParenCloseAlignment());
         this.semicolon = diffEnumName(resolved.getSemicolon(), baseline.getSemicolon());
         this.preservePlaceholders = resolved.isPreservePlaceholders();
         this.formatDynamicTags = resolved.isFormatDynamicTags();
+        this.dynamicTagAlignment = diffEnumName(resolved.getDynamicTagAlignment(), DynamicTagAlignment.LEFTMOST);
         this.formatAnnotationSql = resolved.isFormatAnnotationSql();
         this.annotationSqlStyle = diffEnumName(resolved.getAnnotationSqlStyle(), baseline.getAnnotationSqlStyle());
 
@@ -400,10 +424,12 @@ public class SqlFormatterSettingsState implements Serializable {
         copy.keywordAlignment = this.keywordAlignment;
         copy.alignAliases = this.alignAliases;
         copy.alignOperators = this.alignOperators;
+        copy.parenOpenAlignment = this.parenOpenAlignment;
         copy.parenCloseAlignment = this.parenCloseAlignment;
         copy.semicolon = this.semicolon;
         copy.preservePlaceholders = this.preservePlaceholders;
         copy.formatDynamicTags = this.formatDynamicTags;
+        copy.dynamicTagAlignment = this.dynamicTagAlignment;
         copy.formatAnnotationSql = this.formatAnnotationSql;
         copy.annotationSqlStyle = this.annotationSqlStyle;
         copy.customDialects = new LinkedHashMap<>();
@@ -473,10 +499,12 @@ public class SqlFormatterSettingsState implements Serializable {
             && Objects.equals(keywordAlignment, that.keywordAlignment)
             && Objects.equals(alignAliases, that.alignAliases)
             && Objects.equals(alignOperators, that.alignOperators)
+            && Objects.equals(parenOpenAlignment, that.parenOpenAlignment)
             && Objects.equals(parenCloseAlignment, that.parenCloseAlignment)
             && Objects.equals(semicolon, that.semicolon)
             && Objects.equals(preservePlaceholders, that.preservePlaceholders)
             && Objects.equals(formatDynamicTags, that.formatDynamicTags)
+            && Objects.equals(dynamicTagAlignment, that.dynamicTagAlignment)
             && Objects.equals(formatAnnotationSql, that.formatAnnotationSql)
             && Objects.equals(annotationSqlStyle, that.annotationSqlStyle)
             && Objects.equals(customDialects, that.customDialects);
@@ -489,8 +517,8 @@ public class SqlFormatterSettingsState implements Serializable {
             keywordCase, functionCase, dataTypeCase, identifierCase,
             majorClauses, selectColumns, insertWidthMode, insertMaxLineLength, commaPosition, joinBreak,
             joinOnNewLine, logicalOperator, subqueryNewline,
-            keywordAlignment, alignAliases, alignOperators, parenCloseAlignment, semicolon,
-            preservePlaceholders, formatDynamicTags, formatAnnotationSql, annotationSqlStyle, customDialects
+            keywordAlignment, alignAliases, alignOperators, parenOpenAlignment, parenCloseAlignment, semicolon,
+            preservePlaceholders, formatDynamicTags, dynamicTagAlignment, formatAnnotationSql, annotationSqlStyle, customDialects
         );
     }
 

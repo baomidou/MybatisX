@@ -33,12 +33,14 @@
       "keywords": "right",
       "aliases": true,
       "operators": true,
+      "parenOpen": "newline_indent",
       "parenClose": "line_start"
     },
     "semicolon": "preserve"
   },
   "mybatis": {
     "preservePlaceholders": true,
-    "formatDynamicTags": true
+    "formatDynamicTags": true,
+    "dynamicTagAlignment": "leftmost"
   }
 }
