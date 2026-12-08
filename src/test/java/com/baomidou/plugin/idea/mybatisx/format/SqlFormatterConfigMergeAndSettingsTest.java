@@ -327,5 +327,14 @@ public class SqlFormatterConfigMergeAndSettingsTest {
             && allSample.contains("<insert ")
             && allSample.contains("<update ")
             && allSample.contains("<delete "));
+
+        com.baomidou.plugin.idea.mybatisx.format.SqlFormatterFacade defaultFacade =
+            com.baomidou.plugin.idea.mybatisx.format.SqlFormatterFacade.createDefault();
+        for (SqlFormatterSettingsPanel.PreviewMode mode : SqlFormatterSettingsPanel.PreviewMode.values()) {
+            String sample = SqlFormatterSettingsPanel.getPreviewSample(mode);
+            com.baomidou.plugin.idea.mybatisx.format.engine.FormatResult res = defaultFacade.formatMapperXml(sample);
+            assertFalse("Preview sample degraded for mode " + mode, res.isDegraded());
+            assertTrue("Expected non-empty formatted preview for mode " + mode, !res.getFormattedText().isBlank());
+        }
     }
 }

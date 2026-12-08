@@ -85,22 +85,22 @@ public class SqlFormatterSettingsPanel {
 
     private static final String PREVIEW_SELECT_BODY = """
             <select id="findUsers" resultType="com.example.User">
-                select u.id, coalesce(u.nick_name, u.user_name) as display_name, u.age from t_user u left join t_dept d on u.dept_id = d.id where u.status = 1 and u.age >= 18 <if test="keyword != null">and u.user_name like concat('%', #{keyword}, '%')</if> order by u.id desc;
+                select u.id, coalesce(u.nick_name, u.user_name) as display_name, cast(u.age as varchar) as age_text, u.created_at from t_user u left join t_dept d on u.dept_id = d.id where u.status = 1 and u.age >= 18 and u.dept_id in (select d2.id from t_dept d2 where d2.active = 1 or d2.level > 2) <if test="keyword != null">and u.user_name like concat('%', #{keyword}, '%')</if> order by u.id desc;
             </select>""";
 
     private static final String PREVIEW_INSERT_BODY = """
             <insert id="insertUser">
-                insert into t_user(id, user_name, nick_name, age, dept_id, create_time) values (#{id,jdbcType=NUMERIC}, #{userName,jdbcType=VARCHAR}, #{nickName,jdbcType=VARCHAR}, #{age,jdbcType=NUMERIC}, #{deptId,jdbcType=NUMERIC}, #{createTime,jdbcType=TIMESTAMP})
+                insert into t_user(id, user_name, nick_name, age_text, dept_id, create_time) values (#{id,jdbcType=NUMERIC}, coalesce(#{userName,jdbcType=VARCHAR}, 'guest'), #{nickName,jdbcType=VARCHAR}, cast(#{age,jdbcType=NUMERIC} as varchar), (select d.id from t_dept d left join t_org o on d.org_id = o.id where d.id = #{deptId} and o.status = 1 or o.type = 'CORE'), now());
             </insert>""";
 
     private static final String PREVIEW_UPDATE_BODY = """
             <update id="updateUser">
-                update t_user set user_name = #{userName,jdbcType=VARCHAR}, nick_name = #{nickName,jdbcType=VARCHAR}, age = #{age,jdbcType=NUMERIC}, dept_id = #{deptId,jdbcType=NUMERIC} where id = #{id,jdbcType=NUMERIC} and status = 1
+                update t_user set user_name = coalesce(#{userName,jdbcType=VARCHAR}, user_name), nick_name = #{nickName,jdbcType=VARCHAR}, age_text = cast(#{age,jdbcType=NUMERIC} as varchar), updated_at = now() <if test="deptId != null">, dept_id = #{deptId,jdbcType=NUMERIC}</if> where id = #{id,jdbcType=NUMERIC} and status >= 1 and dept_id in (select d.id from t_dept d left join t_org o on d.org_id = o.id where d.active = 1 or o.level > 0);
             </update>""";
 
     private static final String PREVIEW_DELETE_BODY = """
             <delete id="deleteUserById">
-                delete from t_user where id = #{id,jdbcType=NUMERIC} and status != 0
+                delete from t_user where id = #{id,jdbcType=NUMERIC} and status != 0 and coalesce(nick_name, user_name) != cast(#{excludeName} as varchar) <if test="deptId != null">and dept_id in (select d.id from t_dept d left join t_org o on d.org_id = o.id where d.id = #{deptId} and o.active = 1 or o.level >= 2)</if>;
             </delete>""";
 
     private final JPanel rootPanel = new JPanel(new BorderLayout(0, 6));
