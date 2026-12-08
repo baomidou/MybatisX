@@ -5,6 +5,7 @@ import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.InsertWidthMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
+import com.baomidou.plugin.idea.mybatisx.format.config.ParenCloseAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.OperatorPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SemicolonMode;
@@ -47,6 +48,7 @@ public class SqlFormatterSettingsState implements Serializable {
     private String keywordAlignment;
     private Boolean alignAliases;
     private Boolean alignOperators;
+    private String parenCloseAlignment;
     private String semicolon;
     private Boolean preservePlaceholders = Boolean.TRUE;
     private Boolean formatDynamicTags = Boolean.TRUE;
@@ -223,6 +225,14 @@ public class SqlFormatterSettingsState implements Serializable {
         this.alignOperators = alignOperators;
     }
 
+    public String getParenCloseAlignment() {
+        return parenCloseAlignment;
+    }
+
+    public void setParenCloseAlignment(String parenCloseAlignment) {
+        this.parenCloseAlignment = parenCloseAlignment;
+    }
+
     public String getSemicolon() {
         return semicolon;
     }
@@ -288,6 +298,7 @@ public class SqlFormatterSettingsState implements Serializable {
         alignment.setKeywords(safeEnum(keywordAlignment, KeywordAlignment.class));
         alignment.setAliases(alignAliases);
         alignment.setOperators(alignOperators);
+        alignment.setParenClose(safeEnum(parenCloseAlignment, ParenCloseAlignment.class));
 
         SqlFormatterConfig.MybatisConfig mybatis = config.getMybatis();
         mybatis.setPreservePlaceholders(preservePlaceholders == null ? Boolean.TRUE : preservePlaceholders);
@@ -332,6 +343,7 @@ public class SqlFormatterSettingsState implements Serializable {
         this.keywordAlignment = diffEnumName(resolved.getKeywordAlignment(), baseline.getKeywordAlignment());
         this.alignAliases = diff(resolved.isAlignAliases(), baseline.isAlignAliases());
         this.alignOperators = diff(resolved.isAlignOperators(), baseline.isAlignOperators());
+        this.parenCloseAlignment = diffEnumName(resolved.getParenCloseAlignment(), baseline.getParenCloseAlignment());
         this.semicolon = diffEnumName(resolved.getSemicolon(), baseline.getSemicolon());
         this.preservePlaceholders = resolved.isPreservePlaceholders();
         this.formatDynamicTags = resolved.isFormatDynamicTags();
@@ -365,6 +377,7 @@ public class SqlFormatterSettingsState implements Serializable {
         copy.keywordAlignment = this.keywordAlignment;
         copy.alignAliases = this.alignAliases;
         copy.alignOperators = this.alignOperators;
+        copy.parenCloseAlignment = this.parenCloseAlignment;
         copy.semicolon = this.semicolon;
         copy.preservePlaceholders = this.preservePlaceholders;
         copy.formatDynamicTags = this.formatDynamicTags;
@@ -435,6 +448,7 @@ public class SqlFormatterSettingsState implements Serializable {
             && Objects.equals(keywordAlignment, that.keywordAlignment)
             && Objects.equals(alignAliases, that.alignAliases)
             && Objects.equals(alignOperators, that.alignOperators)
+            && Objects.equals(parenCloseAlignment, that.parenCloseAlignment)
             && Objects.equals(semicolon, that.semicolon)
             && Objects.equals(preservePlaceholders, that.preservePlaceholders)
             && Objects.equals(formatDynamicTags, that.formatDynamicTags)
@@ -448,7 +462,7 @@ public class SqlFormatterSettingsState implements Serializable {
             keywordCase, functionCase, dataTypeCase, identifierCase,
             majorClauses, selectColumns, insertWidthMode, insertMaxLineLength, commaPosition, joinBreak,
             joinOnNewLine, logicalOperator, subqueryNewline,
-            keywordAlignment, alignAliases, alignOperators, semicolon,
+            keywordAlignment, alignAliases, alignOperators, parenCloseAlignment, semicolon,
             preservePlaceholders, formatDynamicTags, customDialects
         );
     }

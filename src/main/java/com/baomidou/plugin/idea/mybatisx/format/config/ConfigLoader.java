@@ -253,6 +253,9 @@ public final class ConfigLoader {
         if (map.containsKey("operators")) {
             a.setOperators(asBoolean(map.get("operators"), "style.alignment.operators"));
         }
+        if (map.containsKey("parenClose")) {
+            a.setParenClose(ParenCloseAlignment.fromString(asString(map.get("parenClose"), "style.alignment.parenClose"), null));
+        }
         return a;
     }
 

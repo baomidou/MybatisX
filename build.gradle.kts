@@ -1,4 +1,5 @@
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
+import java.io.File
 
 plugins {
     id("org.jetbrains.intellij.platform") version "2.18.1"
@@ -66,6 +67,158 @@ tasks.withType<JavaCompile> {
 
 tasks.named("buildSearchableOptions").configure {
     enabled = false
+}
+
+// =========================================================================
+// Install built plugin into a local JetBrains IDE (and optional restart)
+// =========================================================================
+
+fun resolveIdePluginsDirectory(): File {
+    System.getProperty("idea.plugins.path")?.takeIf { it.isNotBlank() }?.let {
+        return File(it)
+    }
+    providers.gradleProperty("installIdePluginsDir").orNull?.takeIf { it.isNotBlank() }?.let {
+        return File(it)
+    }
+    System.getProperty("idea.config.path")?.takeIf { it.isNotBlank() }?.let { configPath ->
+        val plugins = File(configPath, "plugins")
+        plugins.mkdirs()
+        return plugins
+    }
+    val appData = System.getenv("APPDATA") ?: System.getenv("LOCALAPPDATA")
+    if (appData.isNullOrBlank()) {
+        error(
+            "Cannot resolve IDE plugins directory. " +
+                "Run this task from the IDE Gradle tool window, or set installIdePluginsDir in gradle.properties."
+        )
+    }
+    val jetbrains = File(appData, "JetBrains")
+    val productDirs = jetbrains.listFiles { file ->
+        file.isDirectory && file.name.matches(Regex("""(IntelliJIdea|IdeaIC|PyCharm|WebStorm|GoLand|RubyMine|CLion|Rider|DataGrip).*"""))
+    }?.sortedByDescending { it.name }.orEmpty()
+    for (product in productDirs) {
+        val plugins = File(product, "plugins")
+        if (product.isDirectory) {
+            plugins.mkdirs()
+            return plugins
+        }
+    }
+    error(
+        "Cannot resolve IDE plugins directory under $jetbrains. " +
+            "Set installIdePluginsDir in gradle.properties to your IDE's plugins folder."
+    )
+}
+
+fun resolveIdeLauncher(): File? {
+    System.getProperty("idea.launcher.path")?.takeIf { it.isNotBlank() }?.let {
+        val launcher = File(it)
+        if (launcher.isFile) {
+            return launcher
+        }
+    }
+    System.getProperty("idea.home.path")?.takeIf { it.isNotBlank() }?.let { homePath ->
+        val bin = File(homePath, "bin")
+        for (name in listOf("idea64.exe", "idea.exe", "studio64.exe", "webstorm64.exe")) {
+            val launcher = File(bin, name)
+            if (launcher.isFile) {
+                return launcher
+            }
+        }
+    }
+    providers.gradleProperty("installIdeLauncher").orNull?.takeIf { it.isNotBlank() }?.let {
+        val launcher = File(it)
+        if (launcher.isFile) {
+            return launcher
+        }
+    }
+    return null
+}
+
+tasks.register("installPluginToIde") {
+    group = "intellij"
+    description = "Builds the plugin ZIP and installs it into the local JetBrains IDE plugins directory."
+    dependsOn("buildPlugin")
+    doLast {
+        val pluginsDir = resolveIdePluginsDirectory()
+        val distributions = layout.buildDirectory.dir("distributions").get().asFile
+        val zip = distributions.listFiles { file -> file.isFile && file.extension.equals("zip", ignoreCase = true) }
+            ?.maxByOrNull { it.lastModified() }
+            ?: error("No plugin ZIP found in ${distributions.absolutePath}. Run buildPlugin first.")
+        val pluginDirName = providers.gradleProperty("pluginName").get()
+        val targetDir = File(pluginsDir, pluginDirName)
+        if (targetDir.exists()) {
+            targetDir.deleteRecursively()
+        }
+        pluginsDir.mkdirs()
+        copy {
+            from(zipTree(zip))
+            into(pluginsDir)
+        }
+        logger.lifecycle("Installed ${zip.name} to ${targetDir.absolutePath}")
+        logger.lifecycle("Plugins directory: ${pluginsDir.absolutePath}")
+    }
+}
+
+tasks.register("restartIde") {
+    group = "intellij"
+    description = "Restarts the JetBrains IDE install that matches installIdeLauncher / idea.home.path."
+    doLast {
+        val launcher = resolveIdeLauncher()
+        if (launcher == null) {
+            logger.warn(
+                "IDE launcher not found (idea.launcher.path / idea.home.path / installIdeLauncher). " +
+                    "Restart the IDE manually to load the installed plugin."
+            )
+            return@doLast
+        }
+        val launcherPath = launcher.absolutePath
+        val launcherEsc = launcherPath.replace("'", "''")
+        val os = System.getProperty("os.name").orEmpty().lowercase()
+        if (os.contains("win")) {
+            // idea64.exe restart is unreliable on many Windows setups (including custom javaagents);
+            // stop the matching process and start a fresh IDE instance instead.
+            val script = layout.buildDirectory.file("tmp/restart-ide.ps1").get().asFile
+            script.parentFile.mkdirs()
+            script.writeText(
+                """
+                Start-Sleep -Seconds 2
+                ${'$'}target = '$launcherEsc'
+                Get-CimInstance Win32_Process -Filter "Name='idea64.exe'" |
+                  Where-Object { ${'$'}_.ExecutablePath -ieq ${'$'}target } |
+                  ForEach-Object {
+                    Stop-Process -Id ${'$'}_.ProcessId -Force -ErrorAction SilentlyContinue
+                  }
+                Start-Sleep -Seconds 2
+                if (-not (Get-Process -Name idea64 -ErrorAction SilentlyContinue | Where-Object { ${'$'}_.Path -ieq ${'$'}target })) {
+                  Start-Process -FilePath ${'$'}target
+                }
+                """.trimIndent()
+            )
+            ProcessBuilder(
+                "powershell",
+                "-NoProfile",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-File",
+                script.absolutePath
+            )
+                .directory(rootDir)
+                .start()
+            logger.lifecycle("Scheduled forced IDE restart for $launcherPath (stop matching idea64.exe, then start again)")
+        } else {
+            ProcessBuilder(launcher.absolutePath, "restart")
+                .directory(rootDir)
+                .start()
+            logger.lifecycle("Scheduled IDE restart via $launcherPath")
+        }
+    }
+}
+
+tasks.register("installPluginAndRestartIde") {
+    group = "intellij"
+    description = "Build, install the plugin into the local IDE, then schedule an IDE restart."
+    dependsOn("installPluginToIde")
+    finalizedBy("restartIde")
 }
 
 // =========================================================================

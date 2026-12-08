@@ -32,7 +32,8 @@
     "alignment": {
       "keywords": "right",
       "aliases": true,
-      "operators": true
+      "operators": true,
+      "parenClose": "line_start"
     },
     "semicolon": "preserve"
   },

@@ -4,6 +4,8 @@ idea-sandbox
 /out/
 /MybatisX.iml
 .gradle/
+gradle.properties.local
+some/
 .idea
 *.iml
 .intellijPlatform

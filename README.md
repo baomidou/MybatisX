@@ -25,6 +25,31 @@ MybatisX 辅助 idea 快速开发 mybatis 插件，为效率而生。
 
 Jar 安装： File -> Settings -> Plugins -> Install plugin from disk.. 选中 mybatisx.zip(重要,是zip包) 安装
 
+### 本地开发：构建并自动安装到当前 IDEA
+
+在 IDE 内执行 Gradle 任务（推荐，会自动识别 `plugins` 目录与启动器）：
+
+```text
+installPluginAndRestartIde
+```
+
+或使用脚本（Windows）：
+
+```powershell
+.\scripts\install-plugin-and-restart.ps1
+```
+
+也可用运行配置 **Install Plugin and Restart IDE**（`.run/installPluginAndRestartIde.run.xml`）。
+
+在终端单独执行时，请在 `gradle.properties` 或 `gradle.properties.local` 中配置：
+
+```properties
+installIdePluginsDir=C:\\Users\\你\\AppData\\Roaming\\JetBrains\\IntelliJIdea2025.1\\plugins
+installIdeLauncher=C:\\Program Files\\JetBrains\\IntelliJ IDEA 2025.1\\bin\\idea64.exe
+```
+
+说明：这是 IntelliJ 平台插件，安装目标是 **JetBrains IDE**（IDEA 等），不是 Cursor/VS Code。
+
 亲！好用 五分好评 哦！！
 
 # 扫码加入微信交流群, 备注 mybatisX
