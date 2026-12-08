@@ -7,3 +7,4 @@ idea-sandbox
 .idea
 *.iml
 .intellijPlatform
+.claude/
