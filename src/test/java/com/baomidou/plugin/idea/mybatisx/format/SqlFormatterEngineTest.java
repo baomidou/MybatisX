@@ -286,7 +286,7 @@ public class SqlFormatterEngineTest {
                 </insert>
             </mapper>""";
 
-        // Default ParenCloseAlignment.LINE_START: closing ')' aligns at line start
+        // Default ParenCloseAlignment.LINE_START: outer INSERT/VALUES closing ')' aligns with outer clause indent
         SqlFormatterFacade lineStartFacade = new SqlFormatterFacade(cfg);
         String expectedLineStartXml = """
             <mapper namespace="com.example.UserMapper">
@@ -392,10 +392,47 @@ public class SqlFormatterEngineTest {
         lineStartCfg.getStyle().getAlignment().setParenClose(ParenCloseAlignment.LINE_START);
         SqlFormatterFacade lineStartFacade = new SqlFormatterFacade(lineStartCfg);
         String lineStartOut = lineStartFacade.formatSql(raw).getFormattedText();
-        int fromOpen = lineStartOut.indexOf("FROM (");
+        int subSelect = lineStartOut.indexOf("SELECT id");
+        int subWhere = lineStartOut.indexOf("WHERE container_no");
         int closeParen = lineStartOut.indexOf(") a");
-        assertTrue(fromOpen >= 0 && closeParen > fromOpen);
-        assertEquals(0, columnAt(lineStartOut, closeParen));
+        assertTrue(subSelect >= 0 && subWhere > subSelect && closeParen > subWhere);
+        assertEquals(columnAt(lineStartOut, subSelect), columnAt(lineStartOut, closeParen));
+        assertEquals(columnAt(lineStartOut, subWhere), columnAt(lineStartOut, closeParen));
+        assertIdempotent(lineStartFacade, raw);
+
+        // Subquery inside INSERT VALUES (FORCE_NEWLINE + LINE_START):
+        // subquery ')' aligns with subquery SELECT/WHERE, while outer VALUES ')' stays aligned with VALUES
+        SqlFormatterConfig insertSubCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        insertSubCfg.getStyle().getNewlines().setInsertWidthMode(InsertWidthMode.FORCE_NEWLINE);
+        insertSubCfg.getStyle().getAlignment().setParenClose(ParenCloseAlignment.LINE_START);
+        SqlFormatterFacade insertSubFacade = new SqlFormatterFacade(insertSubCfg);
+        String insertSubSql = "insert into t_user(id, dept_id, create_time) values (#{id}, "
+            + "(select d.id from t_dept d left join t_org o on d.org_id = o.id where d.id = #{deptId} and o.status = 1 or o.type = 'CORE'), "
+            + "now())";
+        String insertSubOut = insertSubFacade.formatSql(insertSubSql).getFormattedText();
+        int valuesKw = insertSubOut.indexOf("VALUES");
+        int innerWhere = insertSubOut.indexOf("WHERE d.id");
+        int innerClose = insertSubOut.indexOf("\n    )\n");
+        int outerClose = insertSubOut.lastIndexOf(')');
+        assertTrue(valuesKw >= 0 && innerWhere > valuesKw && innerClose > innerWhere && outerClose > innerClose);
+        int innerCloseParenIdx = innerClose + "\n    ".length();
+        assertEquals(columnAt(insertSubOut, innerWhere), columnAt(insertSubOut, innerCloseParenIdx));
+        assertEquals(columnAt(insertSubOut, valuesKw), columnAt(insertSubOut, outerClose));
+        assertIdempotent(insertSubFacade, insertSubSql);
+
+        // KeywordAlignment.RIGHT + LINE_START: subquery ')' aligns with subquery left boundary (baseIndent)
+        SqlFormatterConfig rightCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        rightCfg.getStyle().getAlignment()
+            .setKeywords(KeywordAlignment.RIGHT)
+            .setParenClose(ParenCloseAlignment.LINE_START);
+        SqlFormatterFacade rightFacade = new SqlFormatterFacade(rightCfg);
+        String rightSql = "select u.id from t_user u where u.dept_id in (select d.id from t_dept d left join t_org o on d.org_id = o.id where d.active = 1)";
+        String rightOut = rightFacade.formatSql(rightSql).getFormattedText();
+        int subLeftJoin = rightOut.indexOf("LEFT JOIN");
+        int rightClose = rightOut.lastIndexOf(')');
+        assertTrue(subLeftJoin >= 0 && rightClose > subLeftJoin);
+        assertEquals(columnAt(rightOut, subLeftJoin), columnAt(rightOut, rightClose));
+        assertIdempotent(rightFacade, rightSql);
 
         SqlFormatterConfig withOpeningCfg = SqlFormatterConfig.defaults().setDialect("mysql");
         withOpeningCfg.getStyle().getAlignment().setParenClose(ParenCloseAlignment.WITH_OPENING);

@@ -430,6 +430,7 @@ public final class SqlFormatterEngine {
                 if (closingSubquery) {
                     subqueryParenDepths.pop();
                     int openLineIndex = subqueryOpenLineIndices.isEmpty() ? -1 : subqueryOpenLineIndices.pop();
+                    ScopeState closedScope = scopes.peek();
                     if (scopes.size() > 1) {
                         scopes.pop();
                     }
@@ -437,11 +438,13 @@ public final class SqlFormatterEngine {
                     boolean alignWithOpening = config.getParenCloseAlignment() == ParenCloseAlignment.WITH_OPENING
                         && openLineIndex >= 0;
                     LineKind closeKind = alignWithOpening ? LineKind.INSERT_ALIGNED_PAREN : LineKind.CONTINUATION;
+                    // For subqueries under LINE_START, align ')' with the subquery's own block indent (SELECT/WHERE column)
+                    int closeIndentLevel = alignWithOpening ? parentScope.baseIndent : closedScope.baseIndent;
                     if (!currentLine.isEmpty()) {
-                        currentLine = new LogicalLine(parentScope.id, parentScope.baseIndent, closeKind, parentScope.currentClause, null, null);
+                        currentLine = new LogicalLine(parentScope.id, closeIndentLevel, closeKind, parentScope.currentClause, null, null);
                         lines.add(currentLine);
                     } else {
-                        currentLine = replaceEmptyLine(lines, new LogicalLine(parentScope.id, parentScope.baseIndent, closeKind, parentScope.currentClause, null, null));
+                        currentLine = replaceEmptyLine(lines, new LogicalLine(parentScope.id, closeIndentLevel, closeKind, parentScope.currentClause, null, null));
                     }
                     if (alignWithOpening) {
                         currentLine.subqueryOpenLineIndex = openLineIndex;
