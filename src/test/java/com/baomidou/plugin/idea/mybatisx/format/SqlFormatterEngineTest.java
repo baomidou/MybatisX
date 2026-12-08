@@ -5,6 +5,7 @@ import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.ConfigLoader;
 import com.baomidou.plugin.idea.mybatisx.format.config.InsertWidthMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
+import com.baomidou.plugin.idea.mybatisx.format.config.ParenCloseAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.OperatorPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SemicolonMode;
@@ -19,6 +20,11 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class SqlFormatterEngineTest {
+
+    private static int columnAt(String text, int index) {
+        int lastNewline = text.lastIndexOf('\n', index);
+        return index - (lastNewline + 1);
+    }
 
     private static void assertIdempotent(SqlFormatterFacade facade, String sql) {
         FormatResult first = facade.formatSql(sql);
@@ -273,13 +279,43 @@ public class SqlFormatterEngineTest {
         cfg.getStyle().getAlignment().setKeywords(KeywordAlignment.NONE);
         cfg.getStyle().getNewlines().setInsertWidthMode(InsertWidthMode.FORCE_NEWLINE);
 
-        SqlFormatterFacade facade = new SqlFormatterFacade(cfg);
         String xmlInput = """
             <mapper namespace="com.example.UserMapper">
                 <insert id="insertUser">
                     insert into t_user(id, user_name, nick_name, age, dept_id, create_time) values (#{id,jdbcType=NUMERIC}, #{userName,jdbcType=VARCHAR}, #{nickName,jdbcType=VARCHAR}, #{age,jdbcType=NUMERIC}, #{deptId,jdbcType=NUMERIC}, #{createTime,jdbcType=TIMESTAMP})
                 </insert>
             </mapper>""";
+
+        // Default ParenCloseAlignment.LINE_START: closing ')' aligns at line start
+        SqlFormatterFacade lineStartFacade = new SqlFormatterFacade(cfg);
+        String expectedLineStartXml = """
+            <mapper namespace="com.example.UserMapper">
+                <insert id="insertUser">
+                    insert into t_user
+                           ( id
+                           , user_name
+                           , nick_name
+                           , age
+                           , dept_id
+                           , create_time
+                    )
+                    values
+                           ( #{id,jdbcType=NUMERIC}
+                           , #{userName,jdbcType=VARCHAR}
+                           , #{nickName,jdbcType=VARCHAR}
+                           , #{age,jdbcType=NUMERIC}
+                           , #{deptId,jdbcType=NUMERIC}
+                           , #{createTime,jdbcType=TIMESTAMP}
+                    )
+                </insert>
+            </mapper>""";
+        String formattedLineStartXml = lineStartFacade.formatMapperXml(xmlInput).getFormattedText();
+        assertEquals(expectedLineStartXml, formattedLineStartXml);
+        assertEquals(expectedLineStartXml, lineStartFacade.formatMapperXml(formattedLineStartXml).getFormattedText());
+
+        // ParenCloseAlignment.WITH_OPENING: closing ')' aligns vertically with opening '('
+        cfg.getStyle().getAlignment().setParenClose(ParenCloseAlignment.WITH_OPENING);
+        SqlFormatterFacade facade = new SqlFormatterFacade(cfg);
         String expectedXml = """
             <mapper namespace="com.example.UserMapper">
                 <insert id="insertUser">
@@ -323,11 +359,14 @@ public class SqlFormatterEngineTest {
 
         // Batch VALUES idempotency
         String batchSql = "insert into t_user(id, name) values (1, 'alice'), (2, 'bob')";
+        assertIdempotent(lineStartFacade, batchSql);
         assertIdempotent(facade, batchSql);
 
-        // River RIGHT alignment + FORCE_NEWLINE
+        // River RIGHT alignment + FORCE_NEWLINE + WITH_OPENING
         SqlFormatterConfig riverCfg = SqlFormatterConfig.defaults();
-        riverCfg.getStyle().getAlignment().setKeywords(KeywordAlignment.RIGHT);
+        riverCfg.getStyle().getAlignment()
+            .setKeywords(KeywordAlignment.RIGHT)
+            .setParenClose(ParenCloseAlignment.WITH_OPENING);
         riverCfg.getStyle().getCaseConfig().setKeywords(CaseOption.LOWER);
         riverCfg.getStyle().getNewlines().setInsertWidthMode(InsertWidthMode.FORCE_NEWLINE);
         SqlFormatterFacade riverFacade = new SqlFormatterFacade(riverCfg);
@@ -343,5 +382,30 @@ public class SqlFormatterEngineTest {
             + "            )";
         assertEquals(expectedRiver, riverOut);
         assertIdempotent(riverFacade, riverOut);
+    }
+
+    @Test
+    public void testSubqueryClosingParenAlignment() {
+        String raw = "select a.id from (select id from t_box where container_no in ('A')) a where a.row_num = 1";
+
+        SqlFormatterConfig lineStartCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        lineStartCfg.getStyle().getAlignment().setParenClose(ParenCloseAlignment.LINE_START);
+        SqlFormatterFacade lineStartFacade = new SqlFormatterFacade(lineStartCfg);
+        String lineStartOut = lineStartFacade.formatSql(raw).getFormattedText();
+        int fromOpen = lineStartOut.indexOf("FROM (");
+        int closeParen = lineStartOut.indexOf(") a");
+        assertTrue(fromOpen >= 0 && closeParen > fromOpen);
+        assertEquals(0, columnAt(lineStartOut, closeParen));
+
+        SqlFormatterConfig withOpeningCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        withOpeningCfg.getStyle().getAlignment().setParenClose(ParenCloseAlignment.WITH_OPENING);
+        SqlFormatterFacade withOpeningFacade = new SqlFormatterFacade(withOpeningCfg);
+        String withOpeningOut = withOpeningFacade.formatSql(raw).getFormattedText();
+        int alignedFromOpen = withOpeningOut.indexOf("FROM (");
+        int alignedClose = withOpeningOut.indexOf(") a");
+        int openParenIndex = alignedFromOpen + "FROM ".length();
+        assertEquals(columnAt(withOpeningOut, openParenIndex), columnAt(withOpeningOut, alignedClose));
+
+        assertIdempotent(withOpeningFacade, raw);
     }
 }

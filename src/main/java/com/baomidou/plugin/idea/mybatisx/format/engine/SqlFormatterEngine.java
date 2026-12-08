@@ -3,6 +3,7 @@ package com.baomidou.plugin.idea.mybatisx.format.engine;
 import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.InsertWidthMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
+import com.baomidou.plugin.idea.mybatisx.format.config.ParenCloseAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.OperatorPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SemicolonMode;
@@ -123,6 +124,7 @@ public final class SqlFormatterEngine {
         final String leadingComma;
         final List<RenderedToken> bodyTokens = new ArrayList<>();
         int initialParenDepth;
+        int subqueryOpenLineIndex = -1;
         boolean forceBreakAfter;
         String postCommentSuffix;
 
@@ -342,6 +344,7 @@ public final class SqlFormatterEngine {
         scopes.push(rootScope);
 
         Deque<Integer> subqueryParenDepths = new ArrayDeque<>();
+        Deque<Integer> subqueryOpenLineIndices = new ArrayDeque<>();
         int parenDepth = 0;
         LogicalLine currentLine = new LogicalLine(rootScope.id, rootScope.baseIndent, LineKind.NORMAL, rootScope.currentClause, null, null);
         lines.add(currentLine);
@@ -409,6 +412,7 @@ public final class SqlFormatterEngine {
                 parenDepth++;
                 if (isSubquery) {
                     subqueryParenDepths.push(parenDepth);
+                    subqueryOpenLineIndices.push(lines.indexOf(currentLine));
                     ScopeState subScope = new ScopeState(nextScopeId++, scope.baseIndent + 1, parenDepth);
                     scopes.push(subScope);
                     currentLine = new LogicalLine(subScope.id, subScope.baseIndent, LineKind.NORMAL, ClauseKind.NONE, null, null);
@@ -425,21 +429,31 @@ public final class SqlFormatterEngine {
                 }
                 if (closingSubquery) {
                     subqueryParenDepths.pop();
+                    int openLineIndex = subqueryOpenLineIndices.isEmpty() ? -1 : subqueryOpenLineIndices.pop();
                     if (scopes.size() > 1) {
                         scopes.pop();
                     }
                     ScopeState parentScope = scopes.peek();
+                    boolean alignWithOpening = config.getParenCloseAlignment() == ParenCloseAlignment.WITH_OPENING
+                        && openLineIndex >= 0;
+                    LineKind closeKind = alignWithOpening ? LineKind.INSERT_ALIGNED_PAREN : LineKind.CONTINUATION;
                     if (!currentLine.isEmpty()) {
-                        currentLine = new LogicalLine(parentScope.id, parentScope.baseIndent, LineKind.CONTINUATION, parentScope.currentClause, null, null);
+                        currentLine = new LogicalLine(parentScope.id, parentScope.baseIndent, closeKind, parentScope.currentClause, null, null);
                         lines.add(currentLine);
                     } else {
-                        currentLine = replaceEmptyLine(lines, new LogicalLine(parentScope.id, parentScope.baseIndent, LineKind.CONTINUATION, parentScope.currentClause, null, null));
+                        currentLine = replaceEmptyLine(lines, new LogicalLine(parentScope.id, parentScope.baseIndent, closeKind, parentScope.currentClause, null, null));
+                    }
+                    if (alignWithOpening) {
+                        currentLine.subqueryOpenLineIndex = openLineIndex;
                     }
                     currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.RPAREN, ")", false, false));
                 } else if (forceAlignClose) {
                     if (prev == null || prev.getType() != SqlTokenType.LPAREN) {
+                        LineKind closeKind = config.getParenCloseAlignment() == ParenCloseAlignment.WITH_OPENING
+                            ? LineKind.INSERT_ALIGNED_PAREN
+                            : LineKind.CONTINUATION;
                         currentLine = new LogicalLine(
-                            scope.id, scope.baseIndent, LineKind.INSERT_ALIGNED_PAREN, scope.currentClause, null, null
+                            scope.id, scope.baseIndent, closeKind, scope.currentClause, null, null
                         );
                         lines.add(currentLine);
                     }
@@ -1028,20 +1042,64 @@ public final class SqlFormatterEngine {
                 continue;
             }
 
+            int parenAlignOffset = resolveParenAlignOffset(
+                line, lines, bodyStrings, config, scopeRiverWidth, indentUnit
+            );
             if (kwAlign == KeywordAlignment.NONE) {
-                renderStandardLine(sb, baseIndent, indentUnit, line, body);
+                renderStandardLine(sb, baseIndent, indentUnit, line, body, parenAlignOffset);
             } else {
                 int riverWidth = scopeRiverWidth.getOrDefault(line.scopeId, 0);
-                renderRiverAlignedLine(sb, baseIndent, indentUnit, kwAlign, riverWidth, line, body);
+                renderRiverAlignedLine(sb, baseIndent, indentUnit, kwAlign, riverWidth, line, body, parenAlignOffset);
             }
         }
         return sb.toString();
     }
 
-    private static void renderStandardLine(StringBuilder sb, String baseIndent, String indentUnit, LogicalLine line, String body) {
+    private static int resolveParenAlignOffset(LogicalLine line,
+                                               List<LogicalLine> lines,
+                                               List<String> bodyStrings,
+                                               ResolvedFormatConfig config,
+                                               java.util.Map<Integer, Integer> scopeRiverWidth,
+                                               String indentUnit) {
+        if (line.kind != LineKind.INSERT_ALIGNED_PAREN) {
+            return INSERT_PAREN_ALIGN_OFFSET;
+        }
+        if (line.subqueryOpenLineIndex >= 0 && line.subqueryOpenLineIndex < lines.size()) {
+            LogicalLine openLine = lines.get(line.subqueryOpenLineIndex);
+            String openBody = bodyStrings.get(line.subqueryOpenLineIndex);
+            KeywordAlignment kwAlign = config.getKeywordAlignment();
+            StringBuilder openRendered = new StringBuilder();
+            String openBaseIndent = indentUnit.repeat(Math.max(0, openLine.baseIndentLevel));
+            if (kwAlign == KeywordAlignment.NONE) {
+                renderStandardLine(openRendered, openBaseIndent, indentUnit, openLine, openBody, INSERT_PAREN_ALIGN_OFFSET);
+            } else {
+                int riverWidth = scopeRiverWidth.getOrDefault(openLine.scopeId, 0);
+                renderRiverAlignedLine(
+                    openRendered, openBaseIndent, indentUnit, kwAlign, riverWidth, openLine, openBody, INSERT_PAREN_ALIGN_OFFSET
+                );
+            }
+            int parenCol = openRendered.toString().indexOf('(');
+            if (parenCol >= 0) {
+                String closeBaseIndent = indentUnit.repeat(Math.max(0, line.baseIndentLevel));
+                return Math.max(0, parenCol - closeBaseIndent.length());
+            }
+        }
+        if (config.getKeywordAlignment() != KeywordAlignment.NONE
+            && scopeRiverWidth.getOrDefault(line.scopeId, 0) > 0) {
+            return scopeRiverWidth.get(line.scopeId) + 1;
+        }
+        return INSERT_PAREN_ALIGN_OFFSET;
+    }
+
+    private static void renderStandardLine(StringBuilder sb,
+                                           String baseIndent,
+                                           String indentUnit,
+                                           LogicalLine line,
+                                           String body,
+                                           int parenAlignOffset) {
         sb.append(baseIndent);
         if (line.kind == LineKind.INSERT_ALIGNED_PAREN) {
-            appendInsertAlignedParenBody(sb, INSERT_PAREN_ALIGN_OFFSET, line, body);
+            appendInsertAlignedParenBody(sb, parenAlignOffset, line, body);
             return;
         }
         if (line.leadingKeyword != null && !line.leadingKeyword.isEmpty()) {
@@ -1071,14 +1129,15 @@ public final class SqlFormatterEngine {
                                                KeywordAlignment align,
                                                int riverWidth,
                                                LogicalLine line,
-                                               String body) {
+                                               String body,
+                                               int parenAlignOffset) {
         sb.append(baseIndent);
         if (riverWidth <= 0) {
-            renderStandardLine(sb, "", indentUnit, line, body);
+            renderStandardLine(sb, "", indentUnit, line, body, parenAlignOffset);
             return;
         }
         if (line.kind == LineKind.INSERT_ALIGNED_PAREN) {
-            appendInsertAlignedParenBody(sb, riverWidth + 1, line, body);
+            appendInsertAlignedParenBody(sb, parenAlignOffset, line, body);
             return;
         }
         if (line.leadingKeyword != null && !line.leadingKeyword.isEmpty()) {
