@@ -74,15 +74,33 @@ public class SqlFormatterSettingsPanel {
     private static final int PREVIEW_RIGHT_MARGIN_RESERVE_COLS = 3;
     private static final int PREVIEW_MIN_EFFECTIVE_COLS = 20;
 
-    private static final String PREVIEW_SAMPLE = """
-        <mapper namespace="com.example.UserMapper">
+    public enum PreviewMode {
+        SELECT,
+        INSERT,
+        UPDATE,
+        DELETE,
+        ALL
+    }
+
+    private static final String PREVIEW_SELECT_BODY = """
             <select id="findUsers" resultType="com.example.User">
                 select u.id, coalesce(u.nick_name, u.user_name) as display_name, u.age from t_user u left join t_dept d on u.dept_id = d.id where u.status = 1 and u.age >= 18 <if test="keyword != null">and u.user_name like concat('%', #{keyword}, '%')</if> order by u.id desc;
-            </select>
+            </select>""";
+
+    private static final String PREVIEW_INSERT_BODY = """
             <insert id="insertUser">
                 insert into t_user(id, user_name, nick_name, age, dept_id, create_time) values (#{id,jdbcType=NUMERIC}, #{userName,jdbcType=VARCHAR}, #{nickName,jdbcType=VARCHAR}, #{age,jdbcType=NUMERIC}, #{deptId,jdbcType=NUMERIC}, #{createTime,jdbcType=TIMESTAMP})
-            </insert>
-        </mapper>""";
+            </insert>""";
+
+    private static final String PREVIEW_UPDATE_BODY = """
+            <update id="updateUser">
+                update t_user set user_name = #{userName,jdbcType=VARCHAR}, nick_name = #{nickName,jdbcType=VARCHAR}, age = #{age,jdbcType=NUMERIC}, dept_id = #{deptId,jdbcType=NUMERIC} where id = #{id,jdbcType=NUMERIC} and status = 1
+            </update>""";
+
+    private static final String PREVIEW_DELETE_BODY = """
+            <delete id="deleteUserById">
+                delete from t_user where id = #{id,jdbcType=NUMERIC} and status != 0
+            </delete>""";
 
     private final JPanel rootPanel = new JPanel(new BorderLayout(0, 6));
 
@@ -144,6 +162,8 @@ public class SqlFormatterSettingsPanel {
     private final JBTable customDialectTable = new JBTable(customDialectTableModel);
 
     private final JBLabel livePreviewLabel = new JBLabel();
+    private final JBLabel previewModeLabel = new JBLabel();
+    private final ComboBox<PreviewMode> previewModeCombo = new ComboBox<>(PreviewMode.values());
     private final JBTextArea previewArea = new JBTextArea();
     private final JBScrollPane previewScroll;
     private final AtomicLong previewGeneration = new AtomicLong();
@@ -194,9 +214,16 @@ public class SqlFormatterSettingsPanel {
                 }
             }
         });
-        JPanel previewPanel = FormBuilder.createFormBuilder()
-            .addLabeledComponent(livePreviewLabel, previewScroll, true)
-            .getPanel();
+        JPanel previewHeader = new JPanel(new BorderLayout(8, 0));
+        previewHeader.add(livePreviewLabel, BorderLayout.WEST);
+        JPanel previewModePanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        previewModePanel.add(previewModeLabel);
+        previewModePanel.add(previewModeCombo);
+        previewHeader.add(previewModePanel, BorderLayout.EAST);
+
+        JPanel previewPanel = new JPanel(new BorderLayout(0, 4));
+        previewPanel.add(previewHeader, BorderLayout.NORTH);
+        previewPanel.add(previewScroll, BorderLayout.CENTER);
         previewPanel.setBorder(JBUI.Borders.emptyTop(6));
 
         rootPanel.add(topBanner, BorderLayout.NORTH);
@@ -240,6 +267,10 @@ public class SqlFormatterSettingsPanel {
         keywordAlignmentCombo.setRenderer(SimpleListCellRenderer.create("", alignment ->
             alignment == null ? "" : MybatisXBundle.message("sqlFormatter.enum.keywordAlignment." + alignment.name())
         ));
+        previewModeCombo.setRenderer(SimpleListCellRenderer.create("", mode ->
+            mode == null ? "" : MybatisXBundle.message("sqlFormatter.enum.previewMode." + mode.name())
+        ));
+        previewModeCombo.setSelectedItem(PreviewMode.SELECT);
     }
 
     /**
@@ -286,6 +317,7 @@ public class SqlFormatterSettingsPanel {
         customDialectsDescLabel.setText(MybatisXBundle.message("sqlFormatter.customDialects.description"));
         customDialectTableModel.fireTableStructureChanged();
         livePreviewLabel.setText(MybatisXBundle.message("sqlFormatter.label.livePreview"));
+        previewModeLabel.setText(MybatisXBundle.message("sqlFormatter.label.previewMode"));
 
         presetCombo.repaint();
         semicolonCombo.repaint();
@@ -298,6 +330,7 @@ public class SqlFormatterSettingsPanel {
         commaPositionCombo.repaint();
         logicalOperatorCombo.repaint();
         keywordAlignmentCombo.repaint();
+        previewModeCombo.repaint();
 
         rootPanel.revalidate();
         rootPanel.repaint();
@@ -431,6 +464,7 @@ public class SqlFormatterSettingsPanel {
 
         preservePlaceholdersCheckBox.addActionListener(previewTrigger);
         formatDynamicTagsCheckBox.addActionListener(previewTrigger);
+        previewModeCombo.addActionListener(previewTrigger);
     }
 
     private void applyPresetBaseline(StylePreset preset) {
@@ -570,6 +604,7 @@ public class SqlFormatterSettingsPanel {
         }
         final SqlFormatterConfig cfg;
         final Integer previewAdaptiveWidth;
+        final String previewSample = getPreviewSample((PreviewMode) previewModeCombo.getSelectedItem());
         try {
             cfg = toSqlFormatterConfig();
             previewAdaptiveWidth = computePreviewAdaptiveColumns();
@@ -585,7 +620,7 @@ public class SqlFormatterSettingsPanel {
             String resultText;
             try {
                 SqlFormatterFacade facade = new SqlFormatterFacade(cfg);
-                resultText = facade.formatMapperXml(PREVIEW_SAMPLE, null, previewAdaptiveWidth).getFormattedText();
+                resultText = facade.formatMapperXml(previewSample, null, previewAdaptiveWidth).getFormattedText();
             } catch (RuntimeException ex) {
                 resultText = MybatisXBundle.message("sqlFormatter.preview.invalidConfig", ex.getMessage());
             }
@@ -600,6 +635,18 @@ public class SqlFormatterSettingsPanel {
                 }
             });
         });
+    }
+
+    public static String getPreviewSample(PreviewMode mode) {
+        PreviewMode effective = mode == null ? PreviewMode.SELECT : mode;
+        String body = switch (effective) {
+            case SELECT -> PREVIEW_SELECT_BODY;
+            case INSERT -> PREVIEW_INSERT_BODY;
+            case UPDATE -> PREVIEW_UPDATE_BODY;
+            case DELETE -> PREVIEW_DELETE_BODY;
+            case ALL -> String.join("\n", PREVIEW_SELECT_BODY, PREVIEW_INSERT_BODY, PREVIEW_UPDATE_BODY, PREVIEW_DELETE_BODY);
+        };
+        return "<mapper namespace=\"com.example.UserMapper\">\n" + body + "\n</mapper>";
     }
 
     /**

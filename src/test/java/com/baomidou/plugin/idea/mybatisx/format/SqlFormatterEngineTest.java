@@ -264,4 +264,84 @@ public class SqlFormatterEngineTest {
         assertTrue(batchOut.contains("\n          , (2"));
         assertIdempotent(alignedFacade, batchSql);
     }
+
+    @Test
+    public void testInsertForceNewlineParenthesisAlignment() {
+        SqlFormatterConfig cfg = SqlFormatterConfig.defaults();
+        assertEquals(InsertWidthMode.ADAPTIVE, cfg.resolve().getInsertWidthMode());
+        cfg.getStyle().getCaseConfig().setKeywords(CaseOption.LOWER);
+        cfg.getStyle().getAlignment().setKeywords(KeywordAlignment.NONE);
+        cfg.getStyle().getNewlines().setInsertWidthMode(InsertWidthMode.FORCE_NEWLINE);
+
+        SqlFormatterFacade facade = new SqlFormatterFacade(cfg);
+        String xmlInput = """
+            <mapper namespace="com.example.UserMapper">
+                <insert id="insertUser">
+                    insert into t_user(id, user_name, nick_name, age, dept_id, create_time) values (#{id,jdbcType=NUMERIC}, #{userName,jdbcType=VARCHAR}, #{nickName,jdbcType=VARCHAR}, #{age,jdbcType=NUMERIC}, #{deptId,jdbcType=NUMERIC}, #{createTime,jdbcType=TIMESTAMP})
+                </insert>
+            </mapper>""";
+        String expectedXml = """
+            <mapper namespace="com.example.UserMapper">
+                <insert id="insertUser">
+                    insert into t_user
+                           ( id
+                           , user_name
+                           , nick_name
+                           , age
+                           , dept_id
+                           , create_time
+                           )
+                    values
+                           ( #{id,jdbcType=NUMERIC}
+                           , #{userName,jdbcType=VARCHAR}
+                           , #{nickName,jdbcType=VARCHAR}
+                           , #{age,jdbcType=NUMERIC}
+                           , #{deptId,jdbcType=NUMERIC}
+                           , #{createTime,jdbcType=TIMESTAMP}
+                           )
+                </insert>
+            </mapper>""";
+        String formattedXml = facade.formatMapperXml(xmlInput).getFormattedText();
+        assertEquals(expectedXml, formattedXml);
+        assertEquals(expectedXml, facade.formatMapperXml(formattedXml).getFormattedText());
+
+        // Standalone SQL with nested function call & idempotency
+        String nestedSql = "insert into t_user(id, user_name, age) values (#{id}, coalesce(#{userName}, 'anon'), #{age})";
+        String expectedSql = ""
+            + "insert into t_user\n"
+            + "       ( id\n"
+            + "       , user_name\n"
+            + "       , age\n"
+            + "       )\n"
+            + "values\n"
+            + "       ( #{id}\n"
+            + "       , COALESCE(#{userName}, 'anon')\n"
+            + "       , #{age}\n"
+            + "       )";
+        assertEquals(expectedSql, facade.formatSql(nestedSql).getFormattedText());
+        assertIdempotent(facade, nestedSql);
+
+        // Batch VALUES idempotency
+        String batchSql = "insert into t_user(id, name) values (1, 'alice'), (2, 'bob')";
+        assertIdempotent(facade, batchSql);
+
+        // River RIGHT alignment + FORCE_NEWLINE
+        SqlFormatterConfig riverCfg = SqlFormatterConfig.defaults();
+        riverCfg.getStyle().getAlignment().setKeywords(KeywordAlignment.RIGHT);
+        riverCfg.getStyle().getCaseConfig().setKeywords(CaseOption.LOWER);
+        riverCfg.getStyle().getNewlines().setInsertWidthMode(InsertWidthMode.FORCE_NEWLINE);
+        SqlFormatterFacade riverFacade = new SqlFormatterFacade(riverCfg);
+        String riverOut = riverFacade.formatSql("insert into t_user(id, name) values (1, 'alice')").getFormattedText();
+        String expectedRiver = ""
+            + "insert into t_user\n"
+            + "            ( id\n"
+            + "            , name\n"
+            + "            )\n"
+            + "     values\n"
+            + "            ( 1\n"
+            + "            , 'alice'\n"
+            + "            )";
+        assertEquals(expectedRiver, riverOut);
+        assertIdempotent(riverFacade, riverOut);
+    }
 }

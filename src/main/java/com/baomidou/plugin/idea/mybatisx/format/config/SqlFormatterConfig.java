@@ -949,6 +949,9 @@ public class SqlFormatterConfig {
          * runtime editor viewport width in columns.
          */
         public int resolveEffectiveInsertWidth(Integer adaptiveWidthColumns) {
+            if (insertWidthMode == InsertWidthMode.FORCE_NEWLINE) {
+                return 0;
+            }
             if (insertWidthMode == InsertWidthMode.FIXED) {
                 return insertMaxLineLength;
             }

@@ -287,4 +287,45 @@ public class SqlFormatterConfigMergeAndSettingsTest {
         assertNull(SqlFormatterSettingsPanel.computeColumnsFromSampleWidth(800, 0, 88));
         assertNull(SqlFormatterSettingsPanel.computeColumnsFromSampleWidth(800, 633.6, 0));
     }
+
+    @Test
+    public void testForceNewlineInsertModeAndPreviewModes() {
+        // YAML & state round-trip for FORCE_NEWLINE
+        SqlFormatterConfig yamlCfg = ConfigLoader.loadFromYaml("""
+            style:
+              newlines:
+                insertWidthMode: force_newline
+            """);
+        assertEquals(InsertWidthMode.FORCE_NEWLINE, yamlCfg.resolve().getInsertWidthMode());
+        assertEquals(0, yamlCfg.resolve().resolveEffectiveInsertWidth(120));
+
+        SqlFormatterSettingsState state = new SqlFormatterSettingsState();
+        state.applyFrom(yamlCfg);
+        assertEquals("FORCE_NEWLINE", state.getInsertWidthMode());
+        assertEquals(InsertWidthMode.FORCE_NEWLINE, state.toSqlFormatterConfig().resolve().getInsertWidthMode());
+
+        // 5 preview modes: SELECT (default), INSERT, UPDATE, DELETE, ALL
+        assertEquals(5, SqlFormatterSettingsPanel.PreviewMode.values().length);
+        String selectSample = SqlFormatterSettingsPanel.getPreviewSample(SqlFormatterSettingsPanel.PreviewMode.SELECT);
+        assertTrue(selectSample.contains("<select "));
+        assertFalse(selectSample.contains("<insert "));
+
+        String insertSample = SqlFormatterSettingsPanel.getPreviewSample(SqlFormatterSettingsPanel.PreviewMode.INSERT);
+        assertTrue(insertSample.contains("<insert "));
+        assertFalse(insertSample.contains("<select "));
+
+        String updateSample = SqlFormatterSettingsPanel.getPreviewSample(SqlFormatterSettingsPanel.PreviewMode.UPDATE);
+        assertTrue(updateSample.contains("<update "));
+        assertFalse(updateSample.contains("<select "));
+
+        String deleteSample = SqlFormatterSettingsPanel.getPreviewSample(SqlFormatterSettingsPanel.PreviewMode.DELETE);
+        assertTrue(deleteSample.contains("<delete "));
+        assertFalse(deleteSample.contains("<select "));
+
+        String allSample = SqlFormatterSettingsPanel.getPreviewSample(SqlFormatterSettingsPanel.PreviewMode.ALL);
+        assertTrue(allSample.contains("<select ")
+            && allSample.contains("<insert ")
+            && allSample.contains("<update ")
+            && allSample.contains("<delete "));
+    }
 }

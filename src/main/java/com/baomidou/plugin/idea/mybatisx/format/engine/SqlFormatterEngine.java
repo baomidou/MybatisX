@@ -1,6 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.format.engine;
 
 import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
+import com.baomidou.plugin.idea.mybatisx.format.config.InsertWidthMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.OperatorPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode;
@@ -58,6 +59,8 @@ public final class SqlFormatterEngine {
         "=", "!=", "<>", "<=", ">=", "<", ">", "&lt;=", "&gt;=", "&lt;&gt;", "&lt;", "&gt;", ":="
     );
 
+    private static final int INSERT_PAREN_ALIGN_OFFSET = 7;
+
     public enum FragmentClauseHint {
         NONE,
         WHERE,
@@ -93,6 +96,7 @@ public final class SqlFormatterEngine {
         CONTINUATION,
         LEADING_COMMA,
         LEADING_LOGICAL,
+        INSERT_ALIGNED_PAREN,
         BLOCK_MARKER
     }
 
@@ -390,6 +394,16 @@ public final class SqlFormatterEngine {
             // 3. Parentheses & Subquery scopes
             if (tok.getType() == SqlTokenType.LPAREN) {
                 boolean isSubquery = config.isSubqueryNewline() && isSubqueryStart(tokens, i);
+                if (!isSubquery && isForceNewlineInsertOuterParen(scope, parenDepth, config)) {
+                    boolean emptyParens = next != null && next.getType() == SqlTokenType.RPAREN;
+                    LogicalLine parenLine = new LogicalLine(
+                        scope.id, scope.baseIndent, LineKind.INSERT_ALIGNED_PAREN, scope.currentClause, null, null
+                    );
+                    currentLine = currentLine.isEmpty() ? replaceEmptyLine(lines, parenLine) : appendLine(lines, parenLine);
+                    currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.LPAREN, "(", false, emptyParens));
+                    parenDepth++;
+                    continue;
+                }
                 boolean attachLeft = shouldAttachLparen(prev);
                 currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.LPAREN, "(", attachLeft, !isSubquery));
                 parenDepth++;
@@ -405,6 +419,7 @@ public final class SqlFormatterEngine {
 
             if (tok.getType() == SqlTokenType.RPAREN) {
                 boolean closingSubquery = !subqueryParenDepths.isEmpty() && subqueryParenDepths.peek() == parenDepth;
+                boolean forceAlignClose = !closingSubquery && isForceNewlineInsertInnerParen(scope, parenDepth, config);
                 if (parenDepth > 0) {
                     parenDepth--;
                 }
@@ -421,6 +436,14 @@ public final class SqlFormatterEngine {
                         currentLine = replaceEmptyLine(lines, new LogicalLine(parentScope.id, parentScope.baseIndent, LineKind.CONTINUATION, parentScope.currentClause, null, null));
                     }
                     currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.RPAREN, ")", false, false));
+                } else if (forceAlignClose) {
+                    if (prev == null || prev.getType() != SqlTokenType.LPAREN) {
+                        currentLine = new LogicalLine(
+                            scope.id, scope.baseIndent, LineKind.INSERT_ALIGNED_PAREN, scope.currentClause, null, null
+                        );
+                        lines.add(currentLine);
+                    }
+                    currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.RPAREN, ")", true, false));
                 } else {
                     currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.RPAREN, ")", true, false));
                 }
@@ -563,6 +586,13 @@ public final class SqlFormatterEngine {
 
             // 5. Commas
             if (tok.getType() == SqlTokenType.COMMA) {
+                if (isForceNewlineInsertInnerParen(scope, parenDepth, config) && scope.caseDepth == 0 && next != null) {
+                    currentLine = new LogicalLine(
+                        scope.id, scope.baseIndent, LineKind.INSERT_ALIGNED_PAREN, scope.currentClause, null, ","
+                    );
+                    lines.add(currentLine);
+                    continue;
+                }
                 boolean shouldBreakComma = shouldBreakOnComma(scope, atScopeTopLevel, next, config);
                 if (!shouldBreakComma) {
                     currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.COMMA, ",", true, false));
@@ -634,6 +664,24 @@ public final class SqlFormatterEngine {
             }
         }
         return cleaned;
+    }
+
+    private static LogicalLine appendLine(List<LogicalLine> lines, LogicalLine line) {
+        lines.add(line);
+        return line;
+    }
+
+    private static boolean isForceNewlineInsertClause(ScopeState scope, ResolvedFormatConfig config) {
+        return config.getInsertWidthMode() == InsertWidthMode.FORCE_NEWLINE
+            && (scope.currentClause == ClauseKind.INSERT || scope.currentClause == ClauseKind.VALUES);
+    }
+
+    private static boolean isForceNewlineInsertOuterParen(ScopeState scope, int parenDepth, ResolvedFormatConfig config) {
+        return isForceNewlineInsertClause(scope, config) && parenDepth == scope.parenDepthAtEntry;
+    }
+
+    private static boolean isForceNewlineInsertInnerParen(ScopeState scope, int parenDepth, ResolvedFormatConfig config) {
+        return isForceNewlineInsertClause(scope, config) && parenDepth == scope.parenDepthAtEntry + 1;
     }
 
     private static LogicalLine replaceEmptyLine(List<LogicalLine> lines, LogicalLine replacement) {
@@ -845,6 +893,12 @@ public final class SqlFormatterEngine {
                 return baseLen + riverWidth + 1;
             }
         }
+        if (line.kind == LineKind.INSERT_ALIGNED_PAREN) {
+            int offset = (align != KeywordAlignment.NONE && scopeRiverWidth.getOrDefault(line.scopeId, 0) > 0)
+                ? scopeRiverWidth.get(line.scopeId) + 1
+                : INSERT_PAREN_ALIGN_OFFSET;
+            return baseLen + offset + (line.leadingComma != null && !line.leadingComma.isEmpty() ? 2 : 0);
+        }
         if (line.leadingKeyword != null && !line.leadingKeyword.isEmpty()) {
             int extra = line.kind == LineKind.LEADING_LOGICAL ? indentWidth : 0;
             return baseLen + extra + line.leadingKeyword.length() + 1;
@@ -986,6 +1040,10 @@ public final class SqlFormatterEngine {
 
     private static void renderStandardLine(StringBuilder sb, String baseIndent, String indentUnit, LogicalLine line, String body) {
         sb.append(baseIndent);
+        if (line.kind == LineKind.INSERT_ALIGNED_PAREN) {
+            appendInsertAlignedParenBody(sb, INSERT_PAREN_ALIGN_OFFSET, line, body);
+            return;
+        }
         if (line.leadingKeyword != null && !line.leadingKeyword.isEmpty()) {
             if (line.kind == LineKind.LEADING_LOGICAL) {
                 sb.append(indentUnit);
@@ -1019,6 +1077,10 @@ public final class SqlFormatterEngine {
             renderStandardLine(sb, "", indentUnit, line, body);
             return;
         }
+        if (line.kind == LineKind.INSERT_ALIGNED_PAREN) {
+            appendInsertAlignedParenBody(sb, riverWidth + 1, line, body);
+            return;
+        }
         if (line.leadingKeyword != null && !line.leadingKeyword.isEmpty()) {
             int pad = Math.max(0, riverWidth - line.leadingKeyword.length());
             if (align == KeywordAlignment.RIGHT) {
@@ -1042,6 +1104,18 @@ public final class SqlFormatterEngine {
             } else {
                 sb.append(" ".repeat(riverWidth + 1)).append(body);
             }
+        }
+    }
+
+    private static void appendInsertAlignedParenBody(StringBuilder sb, int offset, LogicalLine line, String body) {
+        sb.append(" ".repeat(offset));
+        if (line.leadingComma != null && !line.leadingComma.isEmpty()) {
+            sb.append(line.leadingComma);
+            if (!body.isEmpty()) {
+                sb.append(' ').append(body);
+            }
+        } else {
+            sb.append(body);
         }
     }
 
