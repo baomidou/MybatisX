@@ -8,6 +8,7 @@ import org.mybatis.generator.api.dom.java.FullyQualifiedJavaType;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
@@ -66,16 +67,21 @@ public class ClassInfo {
         classInfo.tableName = introspectedTable.getFullyQualifiedTable().getIntrospectedTableName();
         classInfo.remark = introspectedTable.getRemarks() == null ? "" : introspectedTable.getRemarks();
 
+        Set<String> pkColumnNames = introspectedTable.getPrimaryKeyColumns()
+            .stream()
+            .map(col -> col.getActualColumnName())
+            .collect(Collectors.toSet());
+
         classInfo.pkFields = introspectedTable.getPrimaryKeyColumns()
             .stream()
-            .map(FieldInfo::build)
+            .map(col -> FieldInfo.build(col, true))
             .collect(Collectors.toList());
 
         classInfo.allFields = Stream.of(introspectedTable.getPrimaryKeyColumns(),
                 introspectedTable.getBaseColumns(),
                 introspectedTable.getBLOBColumns())
             .flatMap(Collection::stream)
-            .map(FieldInfo::build)
+            .map(col -> FieldInfo.build(col, pkColumnNames.contains(col.getActualColumnName())))
             .collect(Collectors.toList());
 
         classInfo.baseFields = introspectedTable.getBaseColumns().stream()

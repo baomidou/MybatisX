@@ -452,10 +452,34 @@ public class CodeGenerateUI {
         itemX.setEncoding(domainInfo.getEncoding());
         itemX.setFileName(domainInfo.getFileName());
         itemX.setPackageName(domainInfo.getBasePackage() + "." + domainInfo.getRelativePackage());
-        itemX.setFileNameWithSuffix(domainInfo.getFileName() + ".java");
+        String suffix = resolveDomainSuffix(item);
+        itemX.setSuffix(suffix);
+        itemX.setFileNameWithSuffix(domainInfo.getFileName() + suffix);
         itemX.setConfigFileName(item.getConfigFileName());
         itemX.setConfigName(DOMAIN);
         return itemX;
+    }
+
+    static String resolveDomainSuffix(@Nullable ModuleInfoGo item) {
+        if (item == null) {
+            return ".java";
+        }
+        if (!StringUtils.isEmpty(item.getSuffix())) {
+            return item.getSuffix();
+        }
+        String fileNameWithSuffix = item.getFileNameWithSuffix();
+        if (!StringUtils.isEmpty(fileNameWithSuffix)) {
+            String fileName = item.getFileName();
+            if (!StringUtils.isEmpty(fileName) && fileNameWithSuffix.startsWith(fileName)
+                && fileNameWithSuffix.length() > fileName.length()) {
+                return fileNameWithSuffix.substring(fileName.length());
+            }
+            int lastDot = fileNameWithSuffix.lastIndexOf('.');
+            if (lastDot >= 0) {
+                return fileNameWithSuffix.substring(lastDot);
+            }
+        }
+        return ".java";
     }
 
     /**
@@ -480,6 +504,7 @@ public class CodeGenerateUI {
         item.setModulePath(modulePath);
         item.setBasePath(templateSettingDTO.getBasePath());
         item.setFileName(templateSettingDTO.getFileName());
+        item.setSuffix(templateSettingDTO.getSuffix());
         item.setFileNameWithSuffix(templateSettingDTO.getFileName() + templateSettingDTO.getSuffix());
         item.setPackageName(templateSettingDTO.getPackageName());
         item.setEncoding(templateSettingDTO.getEncoding());

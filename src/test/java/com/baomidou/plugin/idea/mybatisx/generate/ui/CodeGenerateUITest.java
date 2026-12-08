@@ -163,6 +163,32 @@ public class CodeGenerateUITest extends LightJavaCodeInsightFixtureTestCase {
         }
     }
 
+    public void testDomainTemplatePreservesKotlinSuffix() {
+        CodeGenerateUI ui = new CodeGenerateUI();
+        DomainInfo domainInfo = createDomainInfo();
+        domainInfo.setBasePath("src/main/kotlin");
+        domainInfo.setFileName("${domain.fileName}");
+
+        ConfigSetting kotlinSetting = createConfigSetting("mybatis-plus3-kotlin", "domain", "domain.ftl", Set.of("domain.ftl"));
+        kotlinSetting.getTemplateSettingDTOList().getFirst().setSuffix(".kt");
+
+        Map<String, ConfigSetting> settings = new LinkedHashMap<>();
+        settings.put("mybatis-plus3-kotlin", kotlinSetting);
+
+        GenerateConfig config = new GenerateConfig();
+        config.setTemplatesName("mybatis-plus3-kotlin");
+
+        ui.fillData(getProject(), config, domainInfo, "mybatis-plus3-kotlin", settings);
+
+        GenerateConfig refreshed = new GenerateConfig();
+        ui.refreshGenerateConfig(refreshed);
+        assertEquals(1, refreshed.getModuleUIInfoList().size());
+        var domainModule = refreshed.getModuleUIInfoList().getFirst();
+        assertEquals("domain", domainModule.getConfigName());
+        assertEquals(".kt", domainModule.getSuffix());
+        assertEquals("${domain.fileName}.kt", domainModule.getFileNameWithSuffix());
+    }
+
     private static JRadioButton findTemplateRadio(CodeGenerateUI ui, String name) {
         ButtonGroup group = extractField(ui, "templateButtonGroup", ButtonGroup.class);
         Enumeration<AbstractButton> elements = group.getElements();

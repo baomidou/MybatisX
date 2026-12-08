@@ -81,6 +81,7 @@ public class GenerateCode {
         List<String> warnings = new ArrayList<>();
         Configuration config = new Configuration();
 
+        final boolean[] hasEnabledDomainTemplate = {false};
         Context context = new Context(ModelType.CONDITIONAL) {
             @Override
             public void validate(List<String> errors) {
@@ -89,7 +90,7 @@ public class GenerateCode {
             @Override
             public void generateFiles(ProgressCallback callback, List<GeneratedJavaFile> generatedJavaFiles, List<GeneratedXmlFile> generatedXmlFiles, List<GeneratedKotlinFile> generatedKotlinFiles, List<String> warnings) throws InterruptedException {
                 super.generateFiles(callback, generatedJavaFiles, generatedXmlFiles, generatedKotlinFiles, warnings);
-                if (!generateConfig.isNeedsModel()) {
+                if (!generateConfig.isNeedsModel() || hasEnabledDomainTemplate[0]) {
                     generatedJavaFiles.removeIf(next -> !(next instanceof FreemarkerFile));
                 }
             }
@@ -139,7 +140,7 @@ public class GenerateCode {
         }
         DomainInfo domainInfo = buildDomainInfo(generateConfig, domainName);
         // 根据模板生成代码的插件
-        configExtraPlugin(extraDomainName, context, domainInfo, configSetting, generateConfig);
+        hasEnabledDomainTemplate[0] = configExtraPlugin(extraDomainName, context, domainInfo, configSetting, generateConfig);
         // 界面配置的扩展插件
         addPluginConfiguration(context, generateConfig);
         addIgnoreDupFieldsPlugin(context, generateConfig, project);
@@ -229,7 +230,7 @@ public class GenerateCode {
         context.addTableConfiguration(tc);
     }
 
-    private static void configExtraPlugin(String extraDomainName,
+    private static boolean configExtraPlugin(String extraDomainName,
                                           Context context,
                                           DomainInfo domainInfo,
                                           ConfigSetting configSetting,
@@ -242,6 +243,7 @@ public class GenerateCode {
 
         List<CustomTemplateRoot> templateRootList = new ArrayList<>();
         List<ModuleInfoGo> rootModuleInfo = new ArrayList<>();
+        boolean hasEnabledDomainTemplate = false;
         for (ModuleInfoGo moduleInfo : generateConfig.getModuleUIInfoList()) {
             TemplateSettingDTO templateSettingDTO = templateSettingDTOMap.get(moduleInfo.getConfigName());
             if (templateSettingDTO == null) {
@@ -251,7 +253,11 @@ public class GenerateCode {
             ModuleInfoGo moduleInfoReplaced = replaceByDomainInfo(moduleInfo, customDomainInfo);
             moduleInfoReplaced.setNeedJdbcType(generateConfig.isNeedJdbcType());
             // 文件不存在, 不生成代码
-            moduleInfoReplaced.setEnable(templateSettingDTO.getExistsFileNames().contains(moduleInfo.getConfigFileName()));
+            boolean enabled = templateSettingDTO.getExistsFileNames().contains(moduleInfo.getConfigFileName());
+            moduleInfoReplaced.setEnable(enabled);
+            if (enabled && CodeGenerateUI.DOMAIN.equals(moduleInfo.getConfigName())) {
+                hasEnabledDomainTemplate = true;
+            }
             CustomTemplateRoot templateRoot = buildRootConfig(customDomainInfo, moduleInfoReplaced, configSetting, rootModuleInfo);
             templateRootList.add(templateRoot);
         }
@@ -259,6 +265,7 @@ public class GenerateCode {
         for (CustomTemplateRoot templateRoot : templateRootList) {
             addPlugin(context, templateRoot);
         }
+        return hasEnabledDomainTemplate;
     }
 
     private static DomainInfo determineDomainInfo(String extraDomainName, DomainInfo domainInfo, ModuleInfoGo moduleInfo) {
@@ -280,6 +287,7 @@ public class GenerateCode {
         moduleUIInfo.setBasePath(DomainPlaceHolder.replace(moduleInfo.getBasePath(), domainInfo));
         moduleUIInfo.setPackageName(DomainPlaceHolder.replace(moduleInfo.getPackageName(), domainInfo));
         moduleUIInfo.setFileName(DomainPlaceHolder.replace(moduleInfo.getFileName(), domainInfo));
+        moduleUIInfo.setSuffix(moduleInfo.getSuffix());
         moduleUIInfo.setFileNameWithSuffix(DomainPlaceHolder.replace(moduleInfo.getFileNameWithSuffix(), domainInfo));
         moduleUIInfo.setConfigFileName(moduleInfo.getConfigFileName());
         moduleUIInfo.setEncoding(DomainPlaceHolder.replace(moduleInfo.getEncoding(), domainInfo));

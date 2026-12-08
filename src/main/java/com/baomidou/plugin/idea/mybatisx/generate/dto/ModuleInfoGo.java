@@ -34,6 +34,10 @@ public class ModuleInfoGo implements Serializable {
      */
     private String fileNameWithSuffix;
     /**
+     * 文件后缀（如 .java, .kt, .xml）
+     */
+    private String suffix;
+    /**
      * 模块路径
      */
     private String modulePath;

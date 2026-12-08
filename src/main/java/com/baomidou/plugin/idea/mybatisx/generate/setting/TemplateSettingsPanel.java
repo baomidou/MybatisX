@@ -63,7 +63,7 @@ public class TemplateSettingsPanel {
 
     private static final List<String> BUNDLED_TEMPLATES = List.of(
         "default-all", "default-empty", "mybatis-plus2", "mybatis-plus3",
-        "custom-model-swagger", "openapi3"
+        "mybatis-plus3-kotlin", "custom-model-swagger", "openapi3"
     );
 
     private final JPanel rootPanel = new JPanel(new BorderLayout(0, 6));

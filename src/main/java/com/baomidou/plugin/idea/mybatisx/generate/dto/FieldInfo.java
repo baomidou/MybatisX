@@ -54,8 +54,20 @@ public class FieldInfo {
      * 是否自增
      */
     private boolean autoIncrement;
+    /**
+     * 是否为主键
+     */
+    private boolean primaryKey;
+    /**
+     * Kotlin 类型短名称（如 Int, Long, String, ByteArray, Any）
+     */
+    private String kotlinTypeName;
 
     public static FieldInfo build(IntrospectedColumn introspectedColumn) {
+        return build(introspectedColumn, false);
+    }
+
+    public static FieldInfo build(IntrospectedColumn introspectedColumn, boolean primaryKey) {
         FieldInfo fieldInfo = new FieldInfo();
         fieldInfo.fieldName = introspectedColumn.getJavaProperty();
         fieldInfo.columnName = introspectedColumn.getActualColumnName();
@@ -66,10 +78,55 @@ public class FieldInfo {
         fieldInfo.shortTypeName = fullyQualifiedJavaType.getShortName();
         fieldInfo.fullTypeName = fullyQualifiedJavaType.getFullyQualifiedName();
         fieldInfo.columnIsArray = fullyQualifiedJavaType.isArray();
+        fieldInfo.kotlinTypeName = toKotlinTypeName(fullyQualifiedJavaType);
         fieldInfo.remark = introspectedColumn.getRemarks();
         fieldInfo.nullable = introspectedColumn.isNullable();
         fieldInfo.autoIncrement = introspectedColumn.isAutoIncrement();
+        fieldInfo.primaryKey = primaryKey;
         return fieldInfo;
+    }
+
+    public static String toKotlinTypeName(FullyQualifiedJavaType javaType) {
+        if (javaType == null) {
+            return "Any";
+        }
+        String fqName = javaType.getFullyQualifiedName();
+        if (javaType.isArray()) {
+            return switch (fqName) {
+                case "byte[]" -> "ByteArray";
+                case "int[]" -> "IntArray";
+                case "long[]" -> "LongArray";
+                case "short[]" -> "ShortArray";
+                case "float[]" -> "FloatArray";
+                case "double[]" -> "DoubleArray";
+                case "boolean[]" -> "BooleanArray";
+                case "char[]" -> "CharArray";
+                default -> {
+                    String shortName = javaType.getShortName();
+                    String elementType = shortName.endsWith("[]")
+                        ? shortName.substring(0, shortName.length() - 2)
+                        : shortName;
+                    yield "Array<" + mapScalarToKotlin(elementType, elementType) + ">";
+                }
+            };
+        }
+        return mapScalarToKotlin(fqName, javaType.getShortName());
+    }
+
+    private static String mapScalarToKotlin(String fqName, String shortName) {
+        return switch (fqName) {
+            case "java.lang.Integer", "int", "Integer" -> "Int";
+            case "java.lang.Long", "long" -> "Long";
+            case "java.lang.Short", "short" -> "Short";
+            case "java.lang.Byte", "byte" -> "Byte";
+            case "java.lang.Float", "float" -> "Float";
+            case "java.lang.Double", "double" -> "Double";
+            case "java.lang.Boolean", "boolean" -> "Boolean";
+            case "java.lang.Character", "char", "Character" -> "Char";
+            case "java.lang.String" -> "String";
+            case "java.lang.Object", "Object" -> "Any";
+            default -> shortName;
+        };
     }
 
 }
