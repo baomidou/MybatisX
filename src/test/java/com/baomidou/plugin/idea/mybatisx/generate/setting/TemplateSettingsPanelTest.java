@@ -5,10 +5,12 @@ import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.setting.PluginLanguage;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 import com.intellij.ui.JBSplitter;
-import com.intellij.ui.components.JBLabel;
+import com.intellij.util.ui.JBUI;
 
+import javax.swing.JEditorPane;
 import javax.swing.JPanel;
 import java.awt.BorderLayout;
+import java.awt.Dimension;
 
 public class TemplateSettingsPanelTest extends LightJavaCodeInsightFixtureTestCase {
 
@@ -26,12 +28,14 @@ public class TemplateSettingsPanelTest extends LightJavaCodeInsightFixtureTestCa
         assertTrue(TemplateSettingsPanel.isDomainTemplate(domain));
     }
 
-    public void testDomainNoticePanelPlacedAtBottomOfRightPanelAndLocalized() {
+    public void testDomainNoticePanelAdaptiveWidthAndNarrowerLeftTree() {
         TemplateSettingsPanel panel = new TemplateSettingsPanel();
         panel.applyTexts();
 
         JBSplitter splitter = (JBSplitter) ((BorderLayout) panel.getRootPanel().getLayout())
             .getLayoutComponent(BorderLayout.CENTER);
+        assertEquals(0.28f, splitter.getProportion(), 0.001f);
+
         JPanel metadataPanel = (JPanel) splitter.getSecondComponent();
         JPanel noticePanel = (JPanel) ((BorderLayout) metadataPanel.getLayout())
             .getLayoutComponent(BorderLayout.SOUTH);
@@ -39,10 +43,16 @@ public class TemplateSettingsPanelTest extends LightJavaCodeInsightFixtureTestCa
         assertNotNull(noticePanel);
         assertFalse(noticePanel.isVisible());
 
-        JBLabel noticeLabel = (JBLabel) ((BorderLayout) noticePanel.getLayout())
+        JEditorPane noticePane = (JEditorPane) ((BorderLayout) noticePanel.getLayout())
             .getLayoutComponent(BorderLayout.CENTER);
-        assertNotNull(noticeLabel);
-        assertFalse(noticeLabel.getText().isBlank());
+        assertNotNull(noticePane);
+        assertFalse(noticePane.getText().isBlank());
+
+        Dimension preferred = noticePane.getPreferredSize();
+        assertTrue("Notice preferred width should stay compact to avoid horizontal scrollbars",
+            preferred.width <= JBUI.scale(150));
+        assertTrue("Notice preferred height should expand for wrapped text",
+            preferred.height > JBUI.scale(40));
 
         String zhNotice = MybatisXBundle.message(PluginLanguage.CHINESE, "template.notice.customDomain");
         String enNotice = MybatisXBundle.message(PluginLanguage.ENGLISH, "template.notice.customDomain");
@@ -50,6 +60,5 @@ public class TemplateSettingsPanelTest extends LightJavaCodeInsightFixtureTestCa
         assertTrue(zhNotice.contains("以模板为准"));
         assertTrue(enNotice.contains("Disabled Options"));
         assertTrue(enNotice.contains("Governed by Template"));
-        assertEquals(MybatisXBundle.message("template.notice.customDomain"), noticeLabel.getText());
     }
 }

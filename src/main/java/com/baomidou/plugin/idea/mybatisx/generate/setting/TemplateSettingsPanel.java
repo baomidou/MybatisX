@@ -20,7 +20,6 @@ import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.JBSplitter;
-import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.treeStructure.Tree;
 import com.intellij.util.ui.JBUI;
@@ -31,18 +30,23 @@ import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JButton;
 import javax.swing.JComponent;
+import javax.swing.JEditorPane;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
 import javax.swing.SwingConstants;
+import javax.swing.text.View;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreePath;
 import javax.swing.tree.TreeSelectionModel;
 import java.awt.BorderLayout;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
+import java.awt.event.ComponentAdapter;
+import java.awt.event.ComponentEvent;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -81,15 +85,15 @@ public class TemplateSettingsPanel {
     private final JLabel encodingLabel = new JLabel();
     private final JLabel basePathLabel = new JLabel();
 
-    private final JTextField configNameField = new JTextField(25);
-    private final JTextField configFileField = new JTextField(25);
-    private final JTextField fileNameField = new JTextField(25);
-    private final JTextField suffixField = new JTextField(25);
-    private final JTextField packageNameField = new JTextField(25);
-    private final JTextField encodingField = new JTextField(25);
-    private final JTextField basePathField = new JTextField(25);
+    private final JTextField configNameField = new JTextField(15);
+    private final JTextField configFileField = new JTextField(15);
+    private final JTextField fileNameField = new JTextField(15);
+    private final JTextField suffixField = new JTextField(15);
+    private final JTextField packageNameField = new JTextField(15);
+    private final JTextField encodingField = new JTextField(15);
+    private final JTextField basePathField = new JTextField(15);
     private final JPanel domainNoticePanel = new JPanel(new BorderLayout(8, 0));
-    private final JBLabel domainNoticeLabel = new JBLabel();
+    private final JEditorPane domainNoticePane = createDomainNoticePane();
 
     private File templatesDir;
     private Map<String, ConfigSetting> baselineMap = new LinkedHashMap<>();
@@ -122,9 +126,14 @@ public class TemplateSettingsPanel {
         templateTree.addTreeSelectionListener(e -> onTreeSelection());
 
         JPanel metadataPanel = createMetadataPanel();
+        metadataPanel.setMinimumSize(new Dimension(JBUI.scale(240), 0));
 
-        JBSplitter splitter = new JBSplitter(false, 0.35f);
-        splitter.setFirstComponent(new JBScrollPane(templateTree));
+        JBScrollPane treeScrollPane = new JBScrollPane(templateTree);
+        treeScrollPane.setPreferredSize(new Dimension(JBUI.scale(180), 0));
+        treeScrollPane.setMinimumSize(new Dimension(JBUI.scale(140), 0));
+
+        JBSplitter splitter = new JBSplitter(false, 0.28f);
+        splitter.setFirstComponent(treeScrollPane);
         splitter.setSecondComponent(metadataPanel);
 
         rootPanel.add(toolbar, BorderLayout.NORTH);
@@ -165,17 +174,53 @@ public class TemplateSettingsPanel {
 
         JLabel noticeIconLabel = new JLabel(AllIcons.General.Information);
         noticeIconLabel.setVerticalAlignment(SwingConstants.TOP);
-        domainNoticeLabel.setForeground(UIUtil.getContextHelpForeground());
         domainNoticePanel.setBorder(JBUI.Borders.compound(
             JBUI.Borders.customLineTop(JBColor.border()),
             JBUI.Borders.empty(8, 12, 8, 4)
         ));
         domainNoticePanel.add(noticeIconLabel, BorderLayout.WEST);
-        domainNoticePanel.add(domainNoticeLabel, BorderLayout.CENTER);
+        domainNoticePanel.add(domainNoticePane, BorderLayout.CENTER);
         domainNoticePanel.setVisible(false);
         container.add(domainNoticePanel, BorderLayout.SOUTH);
+        container.addComponentListener(new ComponentAdapter() {
+            @Override
+            public void componentResized(ComponentEvent e) {
+                if (domainNoticePanel.isVisible()) {
+                    domainNoticePanel.revalidate();
+                }
+            }
+        });
 
         return container;
+    }
+
+    private static JEditorPane createDomainNoticePane() {
+        JEditorPane pane = new JEditorPane() {
+            @Override
+            public Dimension getPreferredSize() {
+                int width = getWidth();
+                if (width <= 0 && getParent() != null) {
+                    width = getParent().getWidth() - JBUI.scale(28);
+                }
+                if (width <= 0) {
+                    width = JBUI.scale(360);
+                }
+                View view = getUI().getRootView(this);
+                view.setSize(width, Float.MAX_VALUE);
+                int height = (int) Math.ceil(view.getPreferredSpan(View.Y_AXIS));
+                return new Dimension(JBUI.scale(100), Math.max(height, JBUI.scale(20)));
+            }
+        };
+        pane.setContentType("text/html");
+        pane.setEditable(false);
+        pane.setFocusable(false);
+        pane.setOpaque(false);
+        pane.setBorder(JBUI.Borders.empty());
+        pane.putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, Boolean.TRUE);
+        pane.setFont(JBUI.Fonts.smallFont());
+        pane.setForeground(UIUtil.getContextHelpForeground());
+        pane.setMinimumSize(new Dimension(JBUI.scale(100), 0));
+        return pane;
     }
 
     private void addFormRow(JPanel form, GridBagConstraints gbc, int y, JLabel label, JComponent field) {
@@ -202,7 +247,11 @@ public class TemplateSettingsPanel {
         packageNameLabel.setText(MybatisXBundle.message("template.field.packageName"));
         encodingLabel.setText(MybatisXBundle.message("template.field.encoding"));
         basePathLabel.setText(MybatisXBundle.message("template.field.basePath"));
-        domainNoticeLabel.setText(MybatisXBundle.message("template.notice.customDomain"));
+        domainNoticePane.setText(MybatisXBundle.message("template.notice.customDomain"));
+        if (domainNoticePanel.isVisible()) {
+            domainNoticePanel.revalidate();
+            domainNoticePanel.repaint();
+        }
     }
 
     public void reset() {
@@ -296,6 +345,8 @@ public class TemplateSettingsPanel {
             setMetadataFieldsEnabled(true);
             openInEditorButton.setEnabled(dto.getConfigFile() != null && !dto.getConfigFile().isEmpty());
             domainNoticePanel.setVisible(isDomainTemplate(dto));
+            domainNoticePanel.revalidate();
+            domainNoticePanel.repaint();
         } finally {
             updatingFields = false;
         }
