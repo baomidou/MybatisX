@@ -117,7 +117,7 @@ public final class SqlFormatterEngine {
 
     private static final class LogicalLine {
         final int scopeId;
-        final int baseIndentLevel;
+        int baseIndentLevel;
         final LineKind kind;
         final ClauseKind clause;
         final String leadingKeyword;
@@ -125,6 +125,7 @@ public final class SqlFormatterEngine {
         final List<RenderedToken> bodyTokens = new ArrayList<>();
         int initialParenDepth;
         int subqueryOpenLineIndex = -1;
+        int closeSubqueryScopeId = -1;
         boolean forceBreakAfter;
         String postCommentSuffix;
 
@@ -147,18 +148,22 @@ public final class SqlFormatterEngine {
 
     private static final class ScopeState {
         final int id;
-        final int baseIndent;
+        int baseIndent;
         final int parenDepthAtEntry;
+        final LogicalLine openLine;
+        final int openLineScopeId;
         ClauseKind currentClause = ClauseKind.NONE;
         boolean selectExpandColumns;
         boolean betweenPendingAnd;
         int caseDepth;
         boolean afterJoinOn;
 
-        ScopeState(int id, int baseIndent, int parenDepthAtEntry) {
+        ScopeState(int id, int baseIndent, int parenDepthAtEntry, LogicalLine openLine, int openLineScopeId) {
             this.id = id;
             this.baseIndent = baseIndent;
             this.parenDepthAtEntry = parenDepthAtEntry;
+            this.openLine = openLine;
+            this.openLineScopeId = openLineScopeId;
         }
     }
 
@@ -313,9 +318,13 @@ public final class SqlFormatterEngine {
                                          int initialIndentLevel,
                                          FragmentClauseHint clauseHint,
                                          Integer adaptiveInsertWidth) {
-        List<LogicalLine> lines = buildLogicalLines(tokens, config, initialIndentLevel, clauseHint);
+        List<ScopeState> allScopes = new ArrayList<>();
+        List<LogicalLine> lines = buildLogicalLines(tokens, config, initialIndentLevel, clauseHint, allScopes);
         if (lines.isEmpty()) {
             return "";
+        }
+        if (config.getKeywordAlignment() != KeywordAlignment.NONE) {
+            adjustRiverSubqueryIndents(lines, allScopes, config);
         }
         int insertMaxLen = config.resolveEffectiveInsertWidth(adaptiveInsertWidth);
         if (config.getMaxLineLength() > 0 || insertMaxLen > 0) {
@@ -327,11 +336,13 @@ public final class SqlFormatterEngine {
     private List<LogicalLine> buildLogicalLines(List<SqlToken> tokens,
                                                 ResolvedFormatConfig config,
                                                 int initialIndentLevel,
-                                                FragmentClauseHint clauseHint) {
+                                                FragmentClauseHint clauseHint,
+                                                List<ScopeState> allScopes) {
         List<LogicalLine> lines = new ArrayList<>();
         Deque<ScopeState> scopes = new ArrayDeque<>();
         int nextScopeId = 1;
-        ScopeState rootScope = new ScopeState(nextScopeId++, initialIndentLevel, 0);
+        ScopeState rootScope = new ScopeState(nextScopeId++, initialIndentLevel, 0, null, -1);
+        allScopes.add(rootScope);
         if (clauseHint == FragmentClauseHint.WHERE) {
             rootScope.currentClause = ClauseKind.WHERE;
         } else if (clauseHint == FragmentClauseHint.SET) {
@@ -413,7 +424,9 @@ public final class SqlFormatterEngine {
                 if (isSubquery) {
                     subqueryParenDepths.push(parenDepth);
                     subqueryOpenLineIndices.push(lines.indexOf(currentLine));
-                    ScopeState subScope = new ScopeState(nextScopeId++, scope.baseIndent + 1, parenDepth);
+                    int subBaseIndent = computeSubqueryBaseIndent(currentLine, scope, config);
+                    ScopeState subScope = new ScopeState(nextScopeId++, subBaseIndent, parenDepth, currentLine, scope.id);
+                    allScopes.add(subScope);
                     scopes.push(subScope);
                     currentLine = new LogicalLine(subScope.id, subScope.baseIndent, LineKind.NORMAL, ClauseKind.NONE, null, null);
                     lines.add(currentLine);
@@ -448,6 +461,8 @@ public final class SqlFormatterEngine {
                     }
                     if (alignWithOpening) {
                         currentLine.subqueryOpenLineIndex = openLineIndex;
+                    } else {
+                        currentLine.closeSubqueryScopeId = closedScope.id;
                     }
                     currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.RPAREN, ")", false, false));
                 } else if (forceAlignClose) {
@@ -681,6 +696,70 @@ public final class SqlFormatterEngine {
             }
         }
         return cleaned;
+    }
+
+    private static int computeSubqueryBaseIndent(LogicalLine openLine, ScopeState parentScope, ResolvedFormatConfig config) {
+        int indentWidth = Math.max(1, config.indentDisplayWidth());
+        if (openLine.kind == LineKind.INSERT_ALIGNED_PAREN) {
+            int parenOffset = INSERT_PAREN_ALIGN_OFFSET
+                + (openLine.leadingComma != null && !openLine.leadingComma.isEmpty() ? 2 : 0);
+            return openLine.baseIndentLevel + (parenOffset / indentWidth) + 1;
+        }
+        int openLineEffectiveIndent = openLine.baseIndentLevel;
+        if (config.getKeywordAlignment() == KeywordAlignment.NONE) {
+            boolean extraIndent = openLine.kind == LineKind.LEADING_LOGICAL
+                || openLine.kind == LineKind.LEADING_COMMA
+                || (openLine.kind == LineKind.CONTINUATION && openLine.clause != ClauseKind.NONE);
+            if (extraIndent) {
+                openLineEffectiveIndent++;
+            }
+        }
+        return Math.max(parentScope.baseIndent, openLineEffectiveIndent) + 1;
+    }
+
+    private static void adjustRiverSubqueryIndents(List<LogicalLine> lines,
+                                                   List<ScopeState> allScopes,
+                                                   ResolvedFormatConfig config) {
+        java.util.Map<Integer, Integer> scopeRiverWidth = computeScopeRiverWidths(lines, config);
+        int indentWidth = Math.max(1, config.indentDisplayWidth());
+        KeywordAlignment align = config.getKeywordAlignment();
+        for (ScopeState subScope : allScopes) {
+            if (subScope.openLine == null) {
+                continue;
+            }
+            LogicalLine openLine = subScope.openLine;
+            int riverWidth = scopeRiverWidth.getOrDefault(subScope.openLineScopeId, 0);
+            int targetBaseIndent;
+            if (openLine.kind == LineKind.INSERT_ALIGNED_PAREN) {
+                int offset = (riverWidth > 0 ? riverWidth + 1 : INSERT_PAREN_ALIGN_OFFSET)
+                    + (openLine.leadingComma != null && !openLine.leadingComma.isEmpty() ? 2 : 0);
+                targetBaseIndent = openLine.baseIndentLevel + (offset / indentWidth) + 1;
+            } else if (riverWidth > 0) {
+                boolean hasLeadKw = openLine.leadingKeyword != null && !openLine.leadingKeyword.isEmpty();
+                boolean hasLeadComma = openLine.leadingComma != null && !openLine.leadingComma.isEmpty();
+                if (!hasLeadKw && !hasLeadComma) {
+                    targetBaseIndent = openLine.baseIndentLevel + ((riverWidth + 1) / indentWidth) + 1;
+                } else if (align == KeywordAlignment.RIGHT) {
+                    int pad = hasLeadKw
+                        ? Math.max(0, riverWidth - openLine.leadingKeyword.length())
+                        : Math.max(0, riverWidth - 1);
+                    targetBaseIndent = openLine.baseIndentLevel + (pad / indentWidth) + 1;
+                } else {
+                    targetBaseIndent = openLine.baseIndentLevel + 1;
+                }
+            } else {
+                targetBaseIndent = openLine.baseIndentLevel + 1;
+            }
+            int delta = targetBaseIndent - subScope.baseIndent;
+            if (delta != 0) {
+                subScope.baseIndent = targetBaseIndent;
+                for (LogicalLine line : lines) {
+                    if (line.scopeId == subScope.id || line.closeSubqueryScopeId == subScope.id) {
+                        line.baseIndentLevel += delta;
+                    }
+                }
+            }
+        }
     }
 
     private static LogicalLine appendLine(List<LogicalLine> lines, LogicalLine line) {

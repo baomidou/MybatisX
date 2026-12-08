@@ -401,7 +401,7 @@ public class SqlFormatterEngineTest {
         assertIdempotent(lineStartFacade, raw);
 
         // Subquery inside INSERT VALUES (FORCE_NEWLINE + LINE_START):
-        // subquery ')' aligns with subquery SELECT/WHERE, while outer VALUES ')' stays aligned with VALUES
+        // subquery indents past ', (', ')' aligns with subquery SELECT/WHERE, while outer VALUES ')' stays aligned with VALUES
         SqlFormatterConfig insertSubCfg = SqlFormatterConfig.defaults().setDialect("mysql");
         insertSubCfg.getStyle().getNewlines().setInsertWidthMode(InsertWidthMode.FORCE_NEWLINE);
         insertSubCfg.getStyle().getAlignment().setParenClose(ParenCloseAlignment.LINE_START);
@@ -411,26 +411,64 @@ public class SqlFormatterEngineTest {
             + "now())";
         String insertSubOut = insertSubFacade.formatSql(insertSubSql).getFormattedText();
         int valuesKw = insertSubOut.indexOf("VALUES");
+        int commaOpen = insertSubOut.indexOf(", (");
         int innerWhere = insertSubOut.indexOf("WHERE d.id");
-        int innerClose = insertSubOut.indexOf("\n    )\n");
+        int innerClose = insertSubOut.indexOf("\n            )\n");
         int outerClose = insertSubOut.lastIndexOf(')');
-        assertTrue(valuesKw >= 0 && innerWhere > valuesKw && innerClose > innerWhere && outerClose > innerClose);
-        int innerCloseParenIdx = innerClose + "\n    ".length();
+        assertTrue(valuesKw >= 0 && commaOpen > valuesKw && innerWhere > commaOpen && innerClose > innerWhere && outerClose > innerClose);
+        int innerCloseParenIdx = innerClose + "\n            ".length();
+        assertTrue(columnAt(insertSubOut, innerWhere) > columnAt(insertSubOut, commaOpen) + 2);
         assertEquals(columnAt(insertSubOut, innerWhere), columnAt(insertSubOut, innerCloseParenIdx));
         assertEquals(columnAt(insertSubOut, valuesKw), columnAt(insertSubOut, outerClose));
         assertIdempotent(insertSubFacade, insertSubSql);
 
-        // KeywordAlignment.RIGHT + LINE_START: subquery ')' aligns with subquery left boundary (baseIndent)
+        // Subquery under AND/OR condition (including useTabs=true): subquery indents +1 past the AND line, not aligned with AND
+        SqlFormatterConfig tabAndCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        tabAndCfg.getStyle().setUseTabs(true);
+        SqlFormatterFacade tabAndFacade = new SqlFormatterFacade(tabAndCfg);
+        String andSubSql = "select u.id from t_user u where u.status = 1 and u.age >= 18 "
+            + "and u.dept_id in (select d2.id from t_dept d2 where d2.active = 1 or d2.level > 2)";
+        String andSubOut = tabAndFacade.formatSql(andSubSql).getFormattedText();
+        String expectedAndSub = ""
+            + "SELECT u.id\n"
+            + "FROM t_user u\n"
+            + "WHERE u.status = 1\n"
+            + "\tAND u.age >= 18\n"
+            + "\tAND u.dept_id IN (\n"
+            + "\t\tSELECT d2.id\n"
+            + "\t\tFROM t_dept d2\n"
+            + "\t\tWHERE d2.active = 1\n"
+            + "\t\t\tOR d2.level > 2\n"
+            + "\t\t)";
+        assertEquals(expectedAndSub, andSubOut);
+        assertIdempotent(tabAndFacade, andSubSql);
+
+        // Subquery in SELECT projection continuation / leading comma indents +1 past the column line
+        SqlFormatterConfig leadCommaCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        leadCommaCfg.getStyle().getNewlines().setCommaPosition(CommaPosition.BEFORE);
+        SqlFormatterFacade leadCommaFacade = new SqlFormatterFacade(leadCommaCfg);
+        String projSubSql = "select u.id, (select count(*) from t_order o where o.user_id = u.id) as order_cnt from t_user u";
+        String projSubOut = leadCommaFacade.formatSql(projSubSql).getFormattedText();
+        int leadCommaLine = projSubOut.indexOf(", (");
+        int projSubSelect = projSubOut.indexOf("SELECT COUNT(*)");
+        assertTrue(leadCommaLine >= 0 && projSubSelect > leadCommaLine);
+        assertEquals(columnAt(projSubOut, leadCommaLine) + 4, columnAt(projSubOut, projSubSelect));
+        assertIdempotent(leadCommaFacade, projSubSql);
+
+        // KeywordAlignment.RIGHT + LINE_START: subquery indents past outer AND/LEFT JOIN and ')' aligns with subquery baseIndent
         SqlFormatterConfig rightCfg = SqlFormatterConfig.defaults().setDialect("mysql");
         rightCfg.getStyle().getAlignment()
             .setKeywords(KeywordAlignment.RIGHT)
             .setParenClose(ParenCloseAlignment.LINE_START);
         SqlFormatterFacade rightFacade = new SqlFormatterFacade(rightCfg);
-        String rightSql = "select u.id from t_user u where u.dept_id in (select d.id from t_dept d left join t_org o on d.org_id = o.id where d.active = 1)";
+        String rightSql = "select u.id from t_user u left join t_org o1 on u.org_id = o1.id "
+            + "where u.status = 1 and u.dept_id in (select d.id from t_dept d left join t_org o on d.org_id = o.id where d.active = 1)";
         String rightOut = rightFacade.formatSql(rightSql).getFormattedText();
-        int subLeftJoin = rightOut.indexOf("LEFT JOIN");
+        int outerAnd = rightOut.indexOf("AND u.dept_id");
+        int subLeftJoin = rightOut.indexOf("LEFT JOIN t_org o ");
         int rightClose = rightOut.lastIndexOf(')');
-        assertTrue(subLeftJoin >= 0 && rightClose > subLeftJoin);
+        assertTrue(outerAnd >= 0 && subLeftJoin > outerAnd && rightClose > subLeftJoin);
+        assertTrue(columnAt(rightOut, subLeftJoin) > columnAt(rightOut, outerAnd));
         assertEquals(columnAt(rightOut, subLeftJoin), columnAt(rightOut, rightClose));
         assertIdempotent(rightFacade, rightSql);
 
