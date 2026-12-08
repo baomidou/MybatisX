@@ -187,6 +187,8 @@ public class SqlFormatterConfig {
         MybatisConfig mb = this.mybatis == null ? new MybatisConfig() : this.mybatis;
         boolean preservePlaceholders = pick(mb.getPreservePlaceholders(), true);
         boolean formatDynamicTags = pick(mb.getFormatDynamicTags(), true);
+        boolean formatAnnotationSql = pick(mb.getFormatAnnotationSql(), true);
+        AnnotationSqlStyle annotationSqlStyle = pick(mb.getAnnotationSqlStyle(), AnnotationSqlStyle.PRESERVE);
 
         Map<String, CustomDialectConfig> customCopy = new LinkedHashMap<>();
         if (this.customDialects != null) {
@@ -223,7 +225,9 @@ public class SqlFormatterConfig {
             parenCloseAlignment,
             semicolon,
             preservePlaceholders,
-            formatDynamicTags
+            formatDynamicTags,
+            formatAnnotationSql,
+            annotationSqlStyle
         );
     }
 
@@ -294,6 +298,8 @@ public class SqlFormatterConfig {
         sb.append("mybatis:\n");
         sb.append("  preservePlaceholders: ").append(resolved.isPreservePlaceholders()).append('\n');
         sb.append("  formatDynamicTags: ").append(resolved.isFormatDynamicTags()).append('\n');
+        sb.append("  formatAnnotationSql: ").append(resolved.isFormatAnnotationSql()).append('\n');
+        sb.append("  annotationSqlStyle: ").append(resolved.getAnnotationSqlStyle().name().toLowerCase(Locale.ROOT)).append('\n');
         return sb.toString();
     }
 
@@ -791,6 +797,8 @@ public class SqlFormatterConfig {
     public static class MybatisConfig {
         private Boolean preservePlaceholders;
         private Boolean formatDynamicTags;
+        private Boolean formatAnnotationSql;
+        private AnnotationSqlStyle annotationSqlStyle;
 
         public Boolean getPreservePlaceholders() {
             return preservePlaceholders;
@@ -810,16 +818,38 @@ public class SqlFormatterConfig {
             return this;
         }
 
+        public Boolean getFormatAnnotationSql() {
+            return formatAnnotationSql;
+        }
+
+        public MybatisConfig setFormatAnnotationSql(Boolean formatAnnotationSql) {
+            this.formatAnnotationSql = formatAnnotationSql;
+            return this;
+        }
+
+        public AnnotationSqlStyle getAnnotationSqlStyle() {
+            return annotationSqlStyle;
+        }
+
+        public MybatisConfig setAnnotationSqlStyle(AnnotationSqlStyle annotationSqlStyle) {
+            this.annotationSqlStyle = annotationSqlStyle;
+            return this;
+        }
+
         public void mergeFrom(MybatisConfig override) {
             if (override == null) return;
             if (override.preservePlaceholders != null) this.preservePlaceholders = override.preservePlaceholders;
             if (override.formatDynamicTags != null) this.formatDynamicTags = override.formatDynamicTags;
+            if (override.formatAnnotationSql != null) this.formatAnnotationSql = override.formatAnnotationSql;
+            if (override.annotationSqlStyle != null) this.annotationSqlStyle = override.annotationSqlStyle;
         }
 
         public MybatisConfig copy() {
             MybatisConfig copy = new MybatisConfig();
             copy.preservePlaceholders = this.preservePlaceholders;
             copy.formatDynamicTags = this.formatDynamicTags;
+            copy.formatAnnotationSql = this.formatAnnotationSql;
+            copy.annotationSqlStyle = this.annotationSqlStyle;
             return copy;
         }
     }
@@ -854,6 +884,8 @@ public class SqlFormatterConfig {
         private final SemicolonMode semicolon;
         private final boolean preservePlaceholders;
         private final boolean formatDynamicTags;
+        private final boolean formatAnnotationSql;
+        private final AnnotationSqlStyle annotationSqlStyle;
 
         public ResolvedFormatConfig(String dialect,
                                     Map<String, CustomDialectConfig> customDialects,
@@ -880,7 +912,9 @@ public class SqlFormatterConfig {
                                     ParenCloseAlignment parenCloseAlignment,
                                     SemicolonMode semicolon,
                                     boolean preservePlaceholders,
-                                    boolean formatDynamicTags) {
+                                    boolean formatDynamicTags,
+                                    boolean formatAnnotationSql,
+                                    AnnotationSqlStyle annotationSqlStyle) {
             this.dialect = dialect;
             this.customDialects = customDialects;
             this.preset = preset;
@@ -907,6 +941,8 @@ public class SqlFormatterConfig {
             this.semicolon = semicolon;
             this.preservePlaceholders = preservePlaceholders;
             this.formatDynamicTags = formatDynamicTags;
+            this.formatAnnotationSql = formatAnnotationSql;
+            this.annotationSqlStyle = annotationSqlStyle;
         }
 
         public String getDialect() {
@@ -1028,6 +1064,14 @@ public class SqlFormatterConfig {
 
         public boolean isFormatDynamicTags() {
             return formatDynamicTags;
+        }
+
+        public boolean isFormatAnnotationSql() {
+            return formatAnnotationSql;
+        }
+
+        public AnnotationSqlStyle getAnnotationSqlStyle() {
+            return annotationSqlStyle;
         }
 
         public String indentUnit() {

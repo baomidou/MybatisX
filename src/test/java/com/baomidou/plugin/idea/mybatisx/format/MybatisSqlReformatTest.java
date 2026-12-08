@@ -272,4 +272,38 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         assertTrue("Selected <select> tag should keep its id", out.contains("<select id=\"selectById\">"));
         assertTrue("Unselected <insert> tag must remain untouched", out.contains("<insert id=\"insertBlog\">insert into t_blog(id, title) values (#{id}, #{title})</insert>"));
     }
+
+    public void testAnnotationSqlOptionsAndStyle() {
+        addMybatisAnnotations();
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        Boolean prevFormatAnn = settings.getSqlFormatter().getFormatAnnotationSql();
+        String prevStyle = settings.getSqlFormatter().getAnnotationSqlStyle();
+        try {
+            // 1. formatAnnotationSql = false skips annotation SQL reformatting
+            settings.getSqlFormatter().setFormatAnnotationSql(Boolean.FALSE);
+            String rawJava = """
+                package demo;
+                import org.apache.ibatis.annotations.*;
+                public interface AnnOptionMapper {
+                    @Select("select   id, title from t_blog where id = #{id}")
+                    Object selectById(@Param("id") Long id);
+                }
+                """;
+            myFixture.configureByText("AnnOptionMapper.java", rawJava);
+            reformat();
+            assertTrue("Expected unformatted SQL when formatAnnotationSql is false",
+                myFixture.getEditor().getDocument().getText().contains("select   id, title from t_blog"));
+
+            // 2. formatAnnotationSql = true + STRING_ARRAY converts single-line literal into array
+            settings.getSqlFormatter().setFormatAnnotationSql(Boolean.TRUE);
+            settings.getSqlFormatter().setAnnotationSqlStyle("STRING_ARRAY");
+            reformat();
+            String arrayOut = myFixture.getEditor().getDocument().getText();
+            assertTrue("Expected string array style @Select({ ... }), got:\n" + arrayOut,
+                arrayOut.contains("@Select({") && arrayOut.contains("SELECT id"));
+        } finally {
+            settings.getSqlFormatter().setFormatAnnotationSql(prevFormatAnn);
+            settings.getSqlFormatter().setAnnotationSqlStyle(prevStyle);
+        }
+    }
 }

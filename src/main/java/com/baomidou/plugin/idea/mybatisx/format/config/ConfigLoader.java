@@ -267,6 +267,13 @@ public final class ConfigLoader {
         if (map.containsKey("formatDynamicTags")) {
             m.setFormatDynamicTags(asBoolean(map.get("formatDynamicTags"), "mybatis.formatDynamicTags"));
         }
+        if (map.containsKey("formatAnnotationSql")) {
+            m.setFormatAnnotationSql(asBoolean(map.get("formatAnnotationSql"), "mybatis.formatAnnotationSql"));
+        }
+        if (map.containsKey("annotationSqlStyle")) {
+            m.setAnnotationSqlStyle(AnnotationSqlStyle.fromString(
+                asString(map.get("annotationSqlStyle"), "mybatis.annotationSqlStyle"), null));
+        }
         return m;
     }
 

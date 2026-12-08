@@ -304,8 +304,8 @@ public class SqlFormatterConfigMergeAndSettingsTest {
         assertEquals("FORCE_NEWLINE", state.getInsertWidthMode());
         assertEquals(InsertWidthMode.FORCE_NEWLINE, state.toSqlFormatterConfig().resolve().getInsertWidthMode());
 
-        // 5 preview modes: SELECT (default), INSERT, UPDATE, DELETE, ALL
-        assertEquals(5, SqlFormatterSettingsPanel.PreviewMode.values().length);
+        // 6 preview modes: SELECT (default), INSERT, UPDATE, DELETE, ANNOTATION_SELECT, ALL
+        assertEquals(6, SqlFormatterSettingsPanel.PreviewMode.values().length);
         String selectSample = SqlFormatterSettingsPanel.getPreviewSample(SqlFormatterSettingsPanel.PreviewMode.SELECT);
         assertTrue(selectSample.contains("<select "));
         assertFalse(selectSample.contains("<insert "));
@@ -332,9 +332,47 @@ public class SqlFormatterConfigMergeAndSettingsTest {
             com.baomidou.plugin.idea.mybatisx.format.SqlFormatterFacade.createDefault();
         for (SqlFormatterSettingsPanel.PreviewMode mode : SqlFormatterSettingsPanel.PreviewMode.values()) {
             String sample = SqlFormatterSettingsPanel.getPreviewSample(mode);
+            if (mode == SqlFormatterSettingsPanel.PreviewMode.ANNOTATION_SELECT) {
+                String annotated = com.baomidou.plugin.idea.mybatisx.format.ide.MybatisSqlPostFormatProcessor
+                    .formatAnnotationPreview(sample, defaultFacade, 100);
+                assertTrue(annotated.contains("@Select("));
+                assertTrue(annotated.contains("SELECT u.id"));
+                continue;
+            }
             com.baomidou.plugin.idea.mybatisx.format.engine.FormatResult res = defaultFacade.formatMapperXml(sample);
             assertFalse("Preview sample degraded for mode " + mode, res.isDegraded());
             assertTrue("Expected non-empty formatted preview for mode " + mode, !res.getFormattedText().isBlank());
         }
+
+        // Annotation SQL config YAML & state round-trip
+        SqlFormatterConfig annCfg = ConfigLoader.loadFromYaml("""
+            mybatis:
+              formatAnnotationSql: false
+              annotationSqlStyle: string_array
+            """);
+        assertFalse(annCfg.resolve().isFormatAnnotationSql());
+        assertEquals(com.baomidou.plugin.idea.mybatisx.format.config.AnnotationSqlStyle.STRING_ARRAY,
+            annCfg.resolve().getAnnotationSqlStyle());
+
+        SqlFormatterSettingsState annState = new SqlFormatterSettingsState();
+        annState.applyFrom(annCfg);
+        assertEquals(Boolean.FALSE, annState.getFormatAnnotationSql());
+        assertEquals("STRING_ARRAY", annState.getAnnotationSqlStyle());
+        ResolvedFormatConfig annRestored = annState.toSqlFormatterConfig().resolve();
+        assertFalse(annRestored.isFormatAnnotationSql());
+        assertEquals(com.baomidou.plugin.idea.mybatisx.format.config.AnnotationSqlStyle.STRING_ARRAY,
+            annRestored.getAnnotationSqlStyle());
+
+        // Preview rendering respects AnnotationSqlStyle & formatAnnotationSql
+        String annSample = SqlFormatterSettingsPanel.getPreviewSample(SqlFormatterSettingsPanel.PreviewMode.ANNOTATION_SELECT);
+        String arrayPreview = com.baomidou.plugin.idea.mybatisx.format.ide.MybatisSqlPostFormatProcessor
+            .formatAnnotationPreview(annSample, new SqlFormatterFacade(
+                SqlFormatterConfig.defaults().setMybatis(new SqlFormatterConfig.MybatisConfig()
+                    .setAnnotationSqlStyle(com.baomidou.plugin.idea.mybatisx.format.config.AnnotationSqlStyle.STRING_ARRAY))), 100);
+        assertTrue(arrayPreview.contains("@Select({\n"));
+
+        String disabledPreview = com.baomidou.plugin.idea.mybatisx.format.ide.MybatisSqlPostFormatProcessor
+            .formatAnnotationPreview(annSample, new SqlFormatterFacade(annCfg), 100);
+        assertTrue(disabledPreview.contains("select u.id, coalesce("));
     }
 }

@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.setting;
 
+import com.baomidou.plugin.idea.mybatisx.format.config.AnnotationSqlStyle;
 import com.baomidou.plugin.idea.mybatisx.format.config.CaseOption;
 import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
@@ -52,6 +53,8 @@ public class SqlFormatterSettingsState implements Serializable {
     private String semicolon;
     private Boolean preservePlaceholders = Boolean.TRUE;
     private Boolean formatDynamicTags = Boolean.TRUE;
+    private Boolean formatAnnotationSql = Boolean.TRUE;
+    private String annotationSqlStyle;
     private Map<String, CustomDialectState> customDialects = new LinkedHashMap<>();
 
     public SqlFormatterSettingsState() {
@@ -257,6 +260,22 @@ public class SqlFormatterSettingsState implements Serializable {
         this.formatDynamicTags = formatDynamicTags;
     }
 
+    public Boolean getFormatAnnotationSql() {
+        return formatAnnotationSql;
+    }
+
+    public void setFormatAnnotationSql(Boolean formatAnnotationSql) {
+        this.formatAnnotationSql = formatAnnotationSql;
+    }
+
+    public String getAnnotationSqlStyle() {
+        return annotationSqlStyle;
+    }
+
+    public void setAnnotationSqlStyle(String annotationSqlStyle) {
+        this.annotationSqlStyle = annotationSqlStyle;
+    }
+
     public Map<String, CustomDialectState> getCustomDialects() {
         return customDialects;
     }
@@ -303,6 +322,8 @@ public class SqlFormatterSettingsState implements Serializable {
         SqlFormatterConfig.MybatisConfig mybatis = config.getMybatis();
         mybatis.setPreservePlaceholders(preservePlaceholders == null ? Boolean.TRUE : preservePlaceholders);
         mybatis.setFormatDynamicTags(formatDynamicTags == null ? Boolean.TRUE : formatDynamicTags);
+        mybatis.setFormatAnnotationSql(formatAnnotationSql == null ? Boolean.TRUE : formatAnnotationSql);
+        mybatis.setAnnotationSqlStyle(safeEnum(annotationSqlStyle, AnnotationSqlStyle.class));
 
         if (customDialects != null) {
             for (Map.Entry<String, CustomDialectState> entry : customDialects.entrySet()) {
@@ -347,6 +368,8 @@ public class SqlFormatterSettingsState implements Serializable {
         this.semicolon = diffEnumName(resolved.getSemicolon(), baseline.getSemicolon());
         this.preservePlaceholders = resolved.isPreservePlaceholders();
         this.formatDynamicTags = resolved.isFormatDynamicTags();
+        this.formatAnnotationSql = resolved.isFormatAnnotationSql();
+        this.annotationSqlStyle = diffEnumName(resolved.getAnnotationSqlStyle(), baseline.getAnnotationSqlStyle());
 
         this.customDialects = new LinkedHashMap<>();
         for (Map.Entry<String, CustomDialectConfig> entry : resolved.getCustomDialects().entrySet()) {
@@ -381,6 +404,8 @@ public class SqlFormatterSettingsState implements Serializable {
         copy.semicolon = this.semicolon;
         copy.preservePlaceholders = this.preservePlaceholders;
         copy.formatDynamicTags = this.formatDynamicTags;
+        copy.formatAnnotationSql = this.formatAnnotationSql;
+        copy.annotationSqlStyle = this.annotationSqlStyle;
         copy.customDialects = new LinkedHashMap<>();
         if (this.customDialects != null) {
             for (Map.Entry<String, CustomDialectState> entry : this.customDialects.entrySet()) {
@@ -452,6 +477,8 @@ public class SqlFormatterSettingsState implements Serializable {
             && Objects.equals(semicolon, that.semicolon)
             && Objects.equals(preservePlaceholders, that.preservePlaceholders)
             && Objects.equals(formatDynamicTags, that.formatDynamicTags)
+            && Objects.equals(formatAnnotationSql, that.formatAnnotationSql)
+            && Objects.equals(annotationSqlStyle, that.annotationSqlStyle)
             && Objects.equals(customDialects, that.customDialects);
     }
 
@@ -463,7 +490,7 @@ public class SqlFormatterSettingsState implements Serializable {
             majorClauses, selectColumns, insertWidthMode, insertMaxLineLength, commaPosition, joinBreak,
             joinOnNewLine, logicalOperator, subqueryNewline,
             keywordAlignment, alignAliases, alignOperators, parenCloseAlignment, semicolon,
-            preservePlaceholders, formatDynamicTags, customDialects
+            preservePlaceholders, formatDynamicTags, formatAnnotationSql, annotationSqlStyle, customDialects
         );
     }
 

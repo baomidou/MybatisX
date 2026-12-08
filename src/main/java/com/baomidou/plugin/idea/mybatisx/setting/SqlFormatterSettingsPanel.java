@@ -1,7 +1,9 @@
 package com.baomidou.plugin.idea.mybatisx.setting;
 
 import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterFacade;
+import com.baomidou.plugin.idea.mybatisx.format.config.AnnotationSqlStyle;
 import com.baomidou.plugin.idea.mybatisx.format.config.CaseOption;
+import com.baomidou.plugin.idea.mybatisx.format.ide.MybatisSqlPostFormatProcessor;
 import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.InsertWidthMode;
@@ -80,8 +82,12 @@ public class SqlFormatterSettingsPanel {
         INSERT,
         UPDATE,
         DELETE,
+        ANNOTATION_SELECT,
         ALL
     }
+
+    private static final String PREVIEW_ANNOTATION_SELECT_SQL = """
+        <script>select u.id, coalesce(u.nick_name, u.user_name) as display_name, cast(u.age as varchar) as age_text, u.created_at from t_user u left join t_dept d on u.dept_id = d.id where u.status = 1 and u.age >= 18 and u.dept_id in (select d2.id from t_dept d2 where d2.active = 1 or d2.level > 2) <if test="keyword != null">and u.user_name like concat('%', #{keyword}, '%')</if> order by u.id desc;</script>""";
 
     private static final String PREVIEW_SELECT_BODY = """
             <select id="findUsers" resultType="com.example.User">
@@ -158,6 +164,9 @@ public class SqlFormatterSettingsPanel {
 
     private final JBCheckBox preservePlaceholdersCheckBox = new JBCheckBox();
     private final JBCheckBox formatDynamicTagsCheckBox = new JBCheckBox();
+    private final JBCheckBox formatAnnotationSqlCheckBox = new JBCheckBox();
+    private final JBLabel annotationSqlStyleLabel = new JBLabel();
+    private final ComboBox<AnnotationSqlStyle> annotationSqlStyleCombo = new ComboBox<>(AnnotationSqlStyle.values());
 
     private final JBLabel customDialectsDescLabel = new JBLabel();
     private final Map<String, CustomDialectConfig> customDialects = new LinkedHashMap<>();
@@ -237,6 +246,7 @@ public class SqlFormatterSettingsPanel {
         applyTexts();
         refreshDialectCombo("ansi");
         updateInsertWidthControls();
+        updateAnnotationStyleControls();
         updatePreview();
     }
 
@@ -275,6 +285,9 @@ public class SqlFormatterSettingsPanel {
         ));
         previewModeCombo.setRenderer(SimpleListCellRenderer.create("", mode ->
             mode == null ? "" : MybatisXBundle.message("sqlFormatter.enum.previewMode." + mode.name())
+        ));
+        annotationSqlStyleCombo.setRenderer(SimpleListCellRenderer.create("", style ->
+            style == null ? "" : MybatisXBundle.message("sqlFormatter.enum.annotationSqlStyle." + style.name())
         ));
         previewModeCombo.setSelectedItem(PreviewMode.SELECT);
     }
@@ -320,6 +333,8 @@ public class SqlFormatterSettingsPanel {
         parenCloseAlignmentLabel.setText(MybatisXBundle.message("sqlFormatter.label.parenCloseAlignment"));
         preservePlaceholdersCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.preservePlaceholders"));
         formatDynamicTagsCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.formatDynamicTags"));
+        formatAnnotationSqlCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.formatAnnotationSql"));
+        annotationSqlStyleLabel.setText(MybatisXBundle.message("sqlFormatter.label.annotationSqlStyle"));
 
         customDialectsDescLabel.setText(MybatisXBundle.message("sqlFormatter.customDialects.description"));
         customDialectTableModel.fireTableStructureChanged();
@@ -337,6 +352,7 @@ public class SqlFormatterSettingsPanel {
         commaPositionCombo.repaint();
         logicalOperatorCombo.repaint();
         keywordAlignmentCombo.repaint();
+        annotationSqlStyleCombo.repaint();
         previewModeCombo.repaint();
 
         rootPanel.revalidate();
@@ -395,6 +411,8 @@ public class SqlFormatterSettingsPanel {
             .addSeparator()
             .addComponent(preservePlaceholdersCheckBox)
             .addComponent(formatDynamicTagsCheckBox)
+            .addComponent(formatAnnotationSqlCheckBox)
+            .addLabeledComponent(annotationSqlStyleLabel, annotationSqlStyleCombo)
             .addComponentFillVertically(new JPanel(), 0)
             .getPanel();
     }
@@ -473,6 +491,13 @@ public class SqlFormatterSettingsPanel {
 
         preservePlaceholdersCheckBox.addActionListener(previewTrigger);
         formatDynamicTagsCheckBox.addActionListener(previewTrigger);
+        formatAnnotationSqlCheckBox.addActionListener(e -> {
+            updateAnnotationStyleControls();
+            if (!updatingUi) {
+                updatePreview();
+            }
+        });
+        annotationSqlStyleCombo.addActionListener(previewTrigger);
         previewModeCombo.addActionListener(previewTrigger);
     }
 
@@ -510,12 +535,17 @@ public class SqlFormatterSettingsPanel {
             updatingUi = false;
         }
         updateInsertWidthControls();
+        updateAnnotationStyleControls();
         updatePreview();
     }
 
     private void updateInsertWidthControls() {
         boolean fixed = insertWidthModeCombo.getSelectedItem() == InsertWidthMode.FIXED;
         insertMaxLineLengthSpinner.setEnabled(fixed);
+    }
+
+    private void updateAnnotationStyleControls() {
+        annotationSqlStyleCombo.setEnabled(formatAnnotationSqlCheckBox.isSelected());
     }
 
     private void addCustomDialect() {
@@ -614,7 +644,8 @@ public class SqlFormatterSettingsPanel {
         }
         final SqlFormatterConfig cfg;
         final Integer previewAdaptiveWidth;
-        final String previewSample = getPreviewSample((PreviewMode) previewModeCombo.getSelectedItem());
+        final PreviewMode selectedPreviewMode = (PreviewMode) previewModeCombo.getSelectedItem();
+        final String previewSample = getPreviewSample(selectedPreviewMode);
         try {
             cfg = toSqlFormatterConfig();
             previewAdaptiveWidth = computePreviewAdaptiveColumns();
@@ -630,7 +661,12 @@ public class SqlFormatterSettingsPanel {
             String resultText;
             try {
                 SqlFormatterFacade facade = new SqlFormatterFacade(cfg);
-                resultText = facade.formatMapperXml(previewSample, null, previewAdaptiveWidth).getFormattedText();
+                if (selectedPreviewMode == PreviewMode.ANNOTATION_SELECT) {
+                    resultText = MybatisSqlPostFormatProcessor.formatAnnotationPreview(
+                        PREVIEW_ANNOTATION_SELECT_SQL, facade, previewAdaptiveWidth);
+                } else {
+                    resultText = facade.formatMapperXml(previewSample, null, previewAdaptiveWidth).getFormattedText();
+                }
             } catch (RuntimeException ex) {
                 resultText = MybatisXBundle.message("sqlFormatter.preview.invalidConfig", ex.getMessage());
             }
@@ -649,12 +685,16 @@ public class SqlFormatterSettingsPanel {
 
     public static String getPreviewSample(PreviewMode mode) {
         PreviewMode effective = mode == null ? PreviewMode.SELECT : mode;
+        if (effective == PreviewMode.ANNOTATION_SELECT) {
+            return PREVIEW_ANNOTATION_SELECT_SQL;
+        }
         String body = switch (effective) {
             case SELECT -> PREVIEW_SELECT_BODY;
             case INSERT -> PREVIEW_INSERT_BODY;
             case UPDATE -> PREVIEW_UPDATE_BODY;
             case DELETE -> PREVIEW_DELETE_BODY;
             case ALL -> String.join("\n", PREVIEW_SELECT_BODY, PREVIEW_INSERT_BODY, PREVIEW_UPDATE_BODY, PREVIEW_DELETE_BODY);
+            case ANNOTATION_SELECT -> PREVIEW_ANNOTATION_SELECT_SQL;
         };
         return "<mapper namespace=\"com.example.UserMapper\">\n" + body + "\n</mapper>";
     }
@@ -760,10 +800,13 @@ public class SqlFormatterSettingsPanel {
 
             preservePlaceholdersCheckBox.setSelected(resolved.isPreservePlaceholders());
             formatDynamicTagsCheckBox.setSelected(resolved.isFormatDynamicTags());
+            formatAnnotationSqlCheckBox.setSelected(resolved.isFormatAnnotationSql());
+            annotationSqlStyleCombo.setSelectedItem(resolved.getAnnotationSqlStyle());
         } finally {
             updatingUi = false;
         }
         updateInsertWidthControls();
+        updateAnnotationStyleControls();
         updatePreview();
     }
 
@@ -807,6 +850,8 @@ public class SqlFormatterSettingsPanel {
         SqlFormatterConfig.MybatisConfig mybatis = cfg.getMybatis();
         mybatis.setPreservePlaceholders(preservePlaceholdersCheckBox.isSelected());
         mybatis.setFormatDynamicTags(formatDynamicTagsCheckBox.isSelected());
+        mybatis.setFormatAnnotationSql(formatAnnotationSqlCheckBox.isSelected());
+        mybatis.setAnnotationSqlStyle((AnnotationSqlStyle) annotationSqlStyleCombo.getSelectedItem());
 
         return cfg;
     }
