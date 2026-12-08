@@ -30,25 +30,23 @@ import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JButton;
 import javax.swing.JComponent;
-import javax.swing.JEditorPane;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
+import javax.swing.JTextArea;
 import javax.swing.JTextField;
 import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
-import javax.swing.text.View;
 import javax.swing.tree.DefaultMutableTreeNode;
 import javax.swing.tree.DefaultTreeModel;
 import javax.swing.tree.TreePath;
 import javax.swing.tree.TreeSelectionModel;
 import java.awt.BorderLayout;
+import java.awt.CardLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
 import java.awt.Rectangle;
-import java.awt.event.ComponentAdapter;
-import java.awt.event.ComponentEvent;
 import java.io.File;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -87,6 +85,9 @@ public class TemplateSettingsPanel {
     private final JLabel encodingLabel = new JLabel();
     private final JLabel basePathLabel = new JLabel();
 
+    private static final String CARD_EMPTY = "empty";
+    private static final String CARD_NOTICE = "notice";
+
     private final JTextField configNameField = new JTextField(15);
     private final JTextField configFileField = new JTextField(15);
     private final JTextField fileNameField = new JTextField(15);
@@ -94,8 +95,11 @@ public class TemplateSettingsPanel {
     private final JTextField packageNameField = new JTextField(15);
     private final JTextField encodingField = new JTextField(15);
     private final JTextField basePathField = new JTextField(15);
+    private final CardLayout domainNoticeCardLayout = new CardLayout();
+    private final JPanel domainNoticeCardPanel = new JPanel(domainNoticeCardLayout);
     private final JPanel domainNoticePanel = new JPanel(new BorderLayout(8, 0));
-    private final JEditorPane domainNoticePane = createDomainNoticePane();
+    private final JTextArea domainNoticeArea = createDomainNoticeArea();
+    private boolean domainNoticeVisible;
 
     private File templatesDir;
     private Map<String, ConfigSetting> baselineMap = new LinkedHashMap<>();
@@ -172,63 +176,54 @@ public class TemplateSettingsPanel {
         gbc.anchor = GridBagConstraints.EAST;
         form.add(buttonRow, gbc);
 
-        container.add(form, BorderLayout.NORTH);
-
         JLabel noticeIconLabel = new JLabel(AllIcons.General.Information);
         noticeIconLabel.setVerticalAlignment(SwingConstants.TOP);
         domainNoticePanel.setBorder(JBUI.Borders.compound(
             JBUI.Borders.customLineTop(JBColor.border()),
-            JBUI.Borders.empty(8, 16, 8, 8)
+            JBUI.Borders.emptyTop(8)
         ));
         domainNoticePanel.add(noticeIconLabel, BorderLayout.WEST);
-        domainNoticePanel.add(domainNoticePane, BorderLayout.CENTER);
-        domainNoticePanel.setVisible(false);
-        container.add(domainNoticePanel, BorderLayout.SOUTH);
-        container.addComponentListener(new ComponentAdapter() {
-            @Override
-            public void componentResized(ComponentEvent e) {
-                if (domainNoticePanel.isVisible()) {
-                    domainNoticePanel.revalidate();
-                }
-            }
-        });
+        domainNoticePanel.add(domainNoticeArea, BorderLayout.CENTER);
 
+        JPanel noticeWrapper = new JPanel(new BorderLayout());
+        noticeWrapper.add(domainNoticePanel, BorderLayout.SOUTH);
+
+        JPanel emptyCard = new JPanel();
+        emptyCard.setPreferredSize(new Dimension(0, 0));
+        emptyCard.setMinimumSize(new Dimension(0, 0));
+
+        domainNoticeCardPanel.setPreferredSize(new Dimension(0, 0));
+        domainNoticeCardPanel.setMinimumSize(new Dimension(0, 0));
+        domainNoticeCardPanel.add(emptyCard, CARD_EMPTY);
+        domainNoticeCardPanel.add(noticeWrapper, CARD_NOTICE);
+        setDomainNoticeVisible(false);
+
+        GridBagConstraints noticeGbc = new GridBagConstraints();
+        noticeGbc.insets = JBUI.insets(12, 4, 4, 4);
+        noticeGbc.gridx = 1;
+        noticeGbc.gridy = 8;
+        noticeGbc.weightx = 1;
+        noticeGbc.weighty = 1;
+        noticeGbc.fill = GridBagConstraints.BOTH;
+        form.add(domainNoticeCardPanel, noticeGbc);
+
+        container.add(form, BorderLayout.CENTER);
         return container;
     }
 
-    private static JEditorPane createDomainNoticePane() {
-        JEditorPane pane = new JEditorPane() {
-            @Override
-            public Dimension getPreferredSize() {
-                int width = getWidth();
-                if (width <= 0 && getParent() != null) {
-                    int parentWidth = getParent().getWidth();
-                    if (parentWidth <= 0 && getParent().getParent() != null) {
-                        parentWidth = getParent().getParent().getWidth();
-                    }
-                    if (parentWidth > 0) {
-                        width = Math.max(JBUI.scale(180), parentWidth - JBUI.scale(48));
-                    }
-                }
-                if (width <= 0) {
-                    width = JBUI.scale(360);
-                }
-                View view = getUI().getRootView(this);
-                view.setSize(width, Float.MAX_VALUE);
-                int height = (int) Math.ceil(view.getPreferredSpan(View.Y_AXIS));
-                return new Dimension(JBUI.scale(100), Math.max(height, JBUI.scale(20)));
-            }
-        };
-        pane.setContentType("text/html");
-        pane.setEditable(false);
-        pane.setFocusable(false);
-        pane.setOpaque(false);
-        pane.setBorder(JBUI.Borders.empty());
-        pane.putClientProperty(JEditorPane.HONOR_DISPLAY_PROPERTIES, Boolean.TRUE);
-        pane.setFont(JBUI.Fonts.smallFont());
-        pane.setForeground(UIUtil.getContextHelpForeground());
-        pane.setMinimumSize(new Dimension(JBUI.scale(100), 0));
-        return pane;
+    private static JTextArea createDomainNoticeArea() {
+        JTextArea area = new JTextArea();
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setEditable(false);
+        area.setFocusable(false);
+        area.setOpaque(false);
+        area.setBorder(JBUI.Borders.empty());
+        area.setFont(JBUI.Fonts.smallFont());
+        area.setForeground(UIUtil.getContextHelpForeground());
+        area.setColumns(1);
+        area.setMinimumSize(new Dimension(0, 0));
+        return area;
     }
 
     private void addFormRow(JPanel form, GridBagConstraints gbc, int y, JLabel label, JComponent field) {
@@ -255,11 +250,7 @@ public class TemplateSettingsPanel {
         packageNameLabel.setText(MybatisXBundle.message("template.field.packageName"));
         encodingLabel.setText(MybatisXBundle.message("template.field.encoding"));
         basePathLabel.setText(MybatisXBundle.message("template.field.basePath"));
-        domainNoticePane.setText(MybatisXBundle.message("template.notice.customDomain"));
-        if (domainNoticePanel.isVisible()) {
-            domainNoticePanel.revalidate();
-            domainNoticePanel.repaint();
-        }
+        domainNoticeArea.setText(MybatisXBundle.message("template.notice.customDomain"));
     }
 
     public void reset() {
@@ -352,13 +343,19 @@ public class TemplateSettingsPanel {
             basePathField.setText(nullToEmpty(dto.getBasePath()));
             setMetadataFieldsEnabled(true);
             openInEditorButton.setEnabled(dto.getConfigFile() != null && !dto.getConfigFile().isEmpty());
-            domainNoticePanel.setVisible(isDomainTemplate(dto));
-            domainNoticePanel.revalidate();
-            domainNoticePanel.repaint();
-            rootPanel.revalidate();
+            setDomainNoticeVisible(isDomainTemplate(dto));
         } finally {
             updatingFields = false;
         }
+    }
+
+    private void setDomainNoticeVisible(boolean visible) {
+        domainNoticeVisible = visible;
+        domainNoticeCardLayout.show(domainNoticeCardPanel, visible ? CARD_NOTICE : CARD_EMPTY);
+    }
+
+    boolean isDomainNoticeVisible() {
+        return domainNoticeVisible;
     }
 
     static boolean isDomainTemplate(@Nullable TemplateSettingDTO dto) {
@@ -426,7 +423,7 @@ public class TemplateSettingsPanel {
             basePathField.setText("");
             setMetadataFieldsEnabled(false);
             openInEditorButton.setEnabled(false);
-            domainNoticePanel.setVisible(false);
+            setDomainNoticeVisible(false);
         } finally {
             updatingFields = false;
         }
