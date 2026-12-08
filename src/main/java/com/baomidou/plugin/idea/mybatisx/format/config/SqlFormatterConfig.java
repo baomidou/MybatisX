@@ -180,6 +180,7 @@ public class SqlFormatterConfig {
         KeywordAlignment keywordAlignment = pick(a == null ? null : a.getKeywords(), baseline.keywordAlignment);
         boolean alignAliases = pick(a == null ? null : a.getAliases(), baseline.alignAliases);
         boolean alignOperators = pick(a == null ? null : a.getOperators(), baseline.alignOperators);
+        ParenCloseAlignment parenCloseAlignment = pick(a == null ? null : a.getParenClose(), baseline.parenCloseAlignment);
 
         SemicolonMode semicolon = pick(effectiveStyle.getSemicolon(), baseline.semicolon);
 
@@ -219,6 +220,7 @@ public class SqlFormatterConfig {
             keywordAlignment,
             alignAliases,
             alignOperators,
+            parenCloseAlignment,
             semicolon,
             preservePlaceholders,
             formatDynamicTags
@@ -287,6 +289,7 @@ public class SqlFormatterConfig {
         sb.append("    keywords: ").append(resolved.getKeywordAlignment().name().toLowerCase(Locale.ROOT)).append('\n');
         sb.append("    aliases: ").append(resolved.isAlignAliases()).append('\n');
         sb.append("    operators: ").append(resolved.isAlignOperators()).append('\n');
+        sb.append("    parenClose: ").append(resolved.getParenCloseAlignment().name().toLowerCase(Locale.ROOT)).append('\n');
         sb.append("  semicolon: ").append(resolved.getSemicolon().name().toLowerCase(Locale.ROOT)).append('\n');
         sb.append("mybatis:\n");
         sb.append("  preservePlaceholders: ").append(resolved.isPreservePlaceholders()).append('\n');
@@ -339,6 +342,7 @@ public class SqlFormatterConfig {
         final KeywordAlignment keywordAlignment;
         final boolean alignAliases;
         final boolean alignOperators;
+        final ParenCloseAlignment parenCloseAlignment;
         final SemicolonMode semicolon;
 
         private Baseline(int indentSize, boolean useTabs, int maxLineLength,
@@ -350,6 +354,7 @@ public class SqlFormatterConfig {
                          boolean joinOnNewLine, OperatorPosition logicalOperator,
                          boolean subqueryNewline, KeywordAlignment keywordAlignment,
                          boolean alignAliases, boolean alignOperators,
+                         ParenCloseAlignment parenCloseAlignment,
                          SemicolonMode semicolon) {
             this.indentSize = indentSize;
             this.useTabs = useTabs;
@@ -370,6 +375,7 @@ public class SqlFormatterConfig {
             this.keywordAlignment = keywordAlignment;
             this.alignAliases = alignAliases;
             this.alignOperators = alignOperators;
+            this.parenCloseAlignment = parenCloseAlignment;
             this.semicolon = semicolon;
         }
 
@@ -380,21 +386,21 @@ public class SqlFormatterConfig {
                     CaseOption.UPPER, CaseOption.UPPER, CaseOption.UPPER, CaseOption.PRESERVE,
                     true, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 120, CommaPosition.AFTER,
                     true, false, OperatorPosition.AFTER, false,
-                    KeywordAlignment.NONE, false, false, SemicolonMode.PRESERVE
+                    KeywordAlignment.NONE, false, false, ParenCloseAlignment.LINE_START, SemicolonMode.PRESERVE
                 );
                 case ALIGNED -> new Baseline(
                     4, false, 100,
                     CaseOption.UPPER, CaseOption.UPPER, CaseOption.UPPER, CaseOption.PRESERVE,
                     true, SelectColumnsMode.ALWAYS, InsertWidthMode.ADAPTIVE, 100, CommaPosition.BEFORE,
                     true, true, OperatorPosition.BEFORE, true,
-                    KeywordAlignment.RIGHT, true, true, SemicolonMode.PRESERVE
+                    KeywordAlignment.RIGHT, true, true, ParenCloseAlignment.LINE_START, SemicolonMode.PRESERVE
                 );
                 case STANDARD -> new Baseline(
                     4, false, 100,
                     CaseOption.UPPER, CaseOption.UPPER, CaseOption.UPPER, CaseOption.PRESERVE,
                     true, SelectColumnsMode.ALWAYS, InsertWidthMode.ADAPTIVE, 100, CommaPosition.AFTER,
                     true, false, OperatorPosition.BEFORE, true,
-                    KeywordAlignment.NONE, false, false, SemicolonMode.PRESERVE
+                    KeywordAlignment.NONE, false, false, ParenCloseAlignment.LINE_START, SemicolonMode.PRESERVE
                 );
             };
         }
@@ -726,6 +732,7 @@ public class SqlFormatterConfig {
         private KeywordAlignment keywords;
         private Boolean aliases;
         private Boolean operators;
+        private ParenCloseAlignment parenClose;
 
         public KeywordAlignment getKeywords() {
             return keywords;
@@ -754,11 +761,21 @@ public class SqlFormatterConfig {
             return this;
         }
 
+        public ParenCloseAlignment getParenClose() {
+            return parenClose;
+        }
+
+        public AlignmentConfig setParenClose(ParenCloseAlignment parenClose) {
+            this.parenClose = parenClose;
+            return this;
+        }
+
         public void mergeFrom(AlignmentConfig override) {
             if (override == null) return;
             if (override.keywords != null) this.keywords = override.keywords;
             if (override.aliases != null) this.aliases = override.aliases;
             if (override.operators != null) this.operators = override.operators;
+            if (override.parenClose != null) this.parenClose = override.parenClose;
         }
 
         public AlignmentConfig copy() {
@@ -766,6 +783,7 @@ public class SqlFormatterConfig {
             copy.keywords = this.keywords;
             copy.aliases = this.aliases;
             copy.operators = this.operators;
+            copy.parenClose = this.parenClose;
             return copy;
         }
     }
@@ -832,6 +850,7 @@ public class SqlFormatterConfig {
         private final KeywordAlignment keywordAlignment;
         private final boolean alignAliases;
         private final boolean alignOperators;
+        private final ParenCloseAlignment parenCloseAlignment;
         private final SemicolonMode semicolon;
         private final boolean preservePlaceholders;
         private final boolean formatDynamicTags;
@@ -858,6 +877,7 @@ public class SqlFormatterConfig {
                                     KeywordAlignment keywordAlignment,
                                     boolean alignAliases,
                                     boolean alignOperators,
+                                    ParenCloseAlignment parenCloseAlignment,
                                     SemicolonMode semicolon,
                                     boolean preservePlaceholders,
                                     boolean formatDynamicTags) {
@@ -883,6 +903,7 @@ public class SqlFormatterConfig {
             this.keywordAlignment = keywordAlignment;
             this.alignAliases = alignAliases;
             this.alignOperators = alignOperators;
+            this.parenCloseAlignment = parenCloseAlignment;
             this.semicolon = semicolon;
             this.preservePlaceholders = preservePlaceholders;
             this.formatDynamicTags = formatDynamicTags;
@@ -991,6 +1012,10 @@ public class SqlFormatterConfig {
 
         public boolean isAlignOperators() {
             return alignOperators;
+        }
+
+        public ParenCloseAlignment getParenCloseAlignment() {
+            return parenCloseAlignment;
         }
 
         public SemicolonMode getSemicolon() {

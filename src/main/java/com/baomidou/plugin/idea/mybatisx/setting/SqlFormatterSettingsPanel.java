@@ -6,6 +6,7 @@ import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.InsertWidthMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
+import com.baomidou.plugin.idea.mybatisx.format.config.ParenCloseAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.OperatorPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SemicolonMode;
@@ -152,6 +153,8 @@ public class SqlFormatterSettingsPanel {
     private final ComboBox<KeywordAlignment> keywordAlignmentCombo = new ComboBox<>(KeywordAlignment.values());
     private final JBCheckBox alignAliasesCheckBox = new JBCheckBox();
     private final JBCheckBox alignOperatorsCheckBox = new JBCheckBox();
+    private final JBLabel parenCloseAlignmentLabel = new JBLabel();
+    private final ComboBox<ParenCloseAlignment> parenCloseAlignmentCombo = new ComboBox<>(ParenCloseAlignment.values());
 
     private final JBCheckBox preservePlaceholdersCheckBox = new JBCheckBox();
     private final JBCheckBox formatDynamicTagsCheckBox = new JBCheckBox();
@@ -267,6 +270,9 @@ public class SqlFormatterSettingsPanel {
         keywordAlignmentCombo.setRenderer(SimpleListCellRenderer.create("", alignment ->
             alignment == null ? "" : MybatisXBundle.message("sqlFormatter.enum.keywordAlignment." + alignment.name())
         ));
+        parenCloseAlignmentCombo.setRenderer(SimpleListCellRenderer.create("", alignment ->
+            alignment == null ? "" : MybatisXBundle.message("sqlFormatter.enum.parenCloseAlignment." + alignment.name())
+        ));
         previewModeCombo.setRenderer(SimpleListCellRenderer.create("", mode ->
             mode == null ? "" : MybatisXBundle.message("sqlFormatter.enum.previewMode." + mode.name())
         ));
@@ -311,6 +317,7 @@ public class SqlFormatterSettingsPanel {
         keywordAlignmentLabel.setText(MybatisXBundle.message("sqlFormatter.label.keywordAlignment"));
         alignAliasesCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.alignAliases"));
         alignOperatorsCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.alignOperators"));
+        parenCloseAlignmentLabel.setText(MybatisXBundle.message("sqlFormatter.label.parenCloseAlignment"));
         preservePlaceholdersCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.preservePlaceholders"));
         formatDynamicTagsCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.formatDynamicTags"));
 
@@ -384,6 +391,7 @@ public class SqlFormatterSettingsPanel {
             .addLabeledComponent(keywordAlignmentLabel, keywordAlignmentCombo)
             .addComponent(alignAliasesCheckBox)
             .addComponent(alignOperatorsCheckBox)
+            .addLabeledComponent(parenCloseAlignmentLabel, parenCloseAlignmentCombo)
             .addSeparator()
             .addComponent(preservePlaceholdersCheckBox)
             .addComponent(formatDynamicTagsCheckBox)
@@ -461,6 +469,7 @@ public class SqlFormatterSettingsPanel {
         keywordAlignmentCombo.addActionListener(previewTrigger);
         alignAliasesCheckBox.addActionListener(previewTrigger);
         alignOperatorsCheckBox.addActionListener(previewTrigger);
+        parenCloseAlignmentCombo.addActionListener(previewTrigger);
 
         preservePlaceholdersCheckBox.addActionListener(previewTrigger);
         formatDynamicTagsCheckBox.addActionListener(previewTrigger);
@@ -496,6 +505,7 @@ public class SqlFormatterSettingsPanel {
             keywordAlignmentCombo.setSelectedItem(baseline.getKeywordAlignment());
             alignAliasesCheckBox.setSelected(baseline.isAlignAliases());
             alignOperatorsCheckBox.setSelected(baseline.isAlignOperators());
+            parenCloseAlignmentCombo.setSelectedItem(baseline.getParenCloseAlignment());
         } finally {
             updatingUi = false;
         }
@@ -746,6 +756,7 @@ public class SqlFormatterSettingsPanel {
             keywordAlignmentCombo.setSelectedItem(resolved.getKeywordAlignment());
             alignAliasesCheckBox.setSelected(resolved.isAlignAliases());
             alignOperatorsCheckBox.setSelected(resolved.isAlignOperators());
+            parenCloseAlignmentCombo.setSelectedItem(resolved.getParenCloseAlignment());
 
             preservePlaceholdersCheckBox.setSelected(resolved.isPreservePlaceholders());
             formatDynamicTagsCheckBox.setSelected(resolved.isFormatDynamicTags());
@@ -791,6 +802,7 @@ public class SqlFormatterSettingsPanel {
         align.setKeywords((KeywordAlignment) keywordAlignmentCombo.getSelectedItem());
         align.setAliases(alignAliasesCheckBox.isSelected());
         align.setOperators(alignOperatorsCheckBox.isSelected());
+        align.setParenClose((ParenCloseAlignment) parenCloseAlignmentCombo.getSelectedItem());
 
         SqlFormatterConfig.MybatisConfig mybatis = cfg.getMybatis();
         mybatis.setPreservePlaceholders(preservePlaceholdersCheckBox.isSelected());
