@@ -53,7 +53,8 @@ public class TemplateSettingsPanelTest extends LightJavaCodeInsightFixtureTestCa
             if (form.getComponent(i) instanceof JPanel && ((JPanel) form.getComponent(i)).getLayout() instanceof CardLayout) {
                 noticeCardPanel = (JPanel) form.getComponent(i);
                 GridBagConstraints gbc = formLayout.getConstraints(noticeCardPanel);
-                assertEquals(1, gbc.gridx);
+                assertEquals(0, gbc.gridx);
+                assertEquals(2, gbc.gridwidth);
                 assertEquals(GridBagConstraints.BOTH, gbc.fill);
                 break;
             }

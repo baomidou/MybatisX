@@ -200,8 +200,9 @@ public class TemplateSettingsPanel {
 
         GridBagConstraints noticeGbc = new GridBagConstraints();
         noticeGbc.insets = JBUI.insets(12, 4, 4, 4);
-        noticeGbc.gridx = 1;
+        noticeGbc.gridx = 0;
         noticeGbc.gridy = 8;
+        noticeGbc.gridwidth = 2;
         noticeGbc.weightx = 1;
         noticeGbc.weighty = 1;
         noticeGbc.fill = GridBagConstraints.BOTH;
