@@ -9,6 +9,7 @@ import com.intellij.util.ui.JBUI;
 
 import javax.swing.JEditorPane;
 import javax.swing.JPanel;
+import javax.swing.Scrollable;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 
@@ -31,6 +32,9 @@ public class TemplateSettingsPanelTest extends LightJavaCodeInsightFixtureTestCa
     public void testDomainNoticePanelAdaptiveWidthAndNarrowerLeftTree() {
         TemplateSettingsPanel panel = new TemplateSettingsPanel();
         panel.applyTexts();
+
+        assertTrue(panel.getRootPanel() instanceof Scrollable);
+        assertTrue(((Scrollable) panel.getRootPanel()).getScrollableTracksViewportWidth());
 
         JBSplitter splitter = (JBSplitter) ((BorderLayout) panel.getRootPanel().getLayout())
             .getLayoutComponent(BorderLayout.CENTER);

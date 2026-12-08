@@ -34,6 +34,7 @@ import javax.swing.JEditorPane;
 import javax.swing.JLabel;
 import javax.swing.JPanel;
 import javax.swing.JTextField;
+import javax.swing.Scrollable;
 import javax.swing.SwingConstants;
 import javax.swing.text.View;
 import javax.swing.tree.DefaultMutableTreeNode;
@@ -45,6 +46,7 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.GridBagConstraints;
 import java.awt.GridBagLayout;
+import java.awt.Rectangle;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
 import java.io.File;
@@ -70,7 +72,7 @@ public class TemplateSettingsPanel {
         "mybatis-plus3-kotlin", "custom-model-swagger", "openapi3"
     );
 
-    private final JPanel rootPanel = new JPanel(new BorderLayout(0, 6));
+    private final JPanel rootPanel = new ViewportWidthPanel();
     private final JButton newButton = new JButton();
     private final JButton copyButton = new JButton();
     private final JButton deleteButton = new JButton();
@@ -176,7 +178,7 @@ public class TemplateSettingsPanel {
         noticeIconLabel.setVerticalAlignment(SwingConstants.TOP);
         domainNoticePanel.setBorder(JBUI.Borders.compound(
             JBUI.Borders.customLineTop(JBColor.border()),
-            JBUI.Borders.empty(8, 12, 8, 4)
+            JBUI.Borders.empty(8, 16, 8, 8)
         ));
         domainNoticePanel.add(noticeIconLabel, BorderLayout.WEST);
         domainNoticePanel.add(domainNoticePane, BorderLayout.CENTER);
@@ -200,7 +202,13 @@ public class TemplateSettingsPanel {
             public Dimension getPreferredSize() {
                 int width = getWidth();
                 if (width <= 0 && getParent() != null) {
-                    width = getParent().getWidth() - JBUI.scale(28);
+                    int parentWidth = getParent().getWidth();
+                    if (parentWidth <= 0 && getParent().getParent() != null) {
+                        parentWidth = getParent().getParent().getWidth();
+                    }
+                    if (parentWidth > 0) {
+                        width = Math.max(JBUI.scale(180), parentWidth - JBUI.scale(48));
+                    }
                 }
                 if (width <= 0) {
                     width = JBUI.scale(360);
@@ -347,6 +355,7 @@ public class TemplateSettingsPanel {
             domainNoticePanel.setVisible(isDomainTemplate(dto));
             domainNoticePanel.revalidate();
             domainNoticePanel.repaint();
+            rootPanel.revalidate();
         } finally {
             updatingFields = false;
         }
@@ -354,6 +363,40 @@ public class TemplateSettingsPanel {
 
     static boolean isDomainTemplate(@Nullable TemplateSettingDTO dto) {
         return dto != null && CodeGenerateUI.DOMAIN.equals(dto.getConfigName());
+    }
+
+    /**
+     * 跟随外层 Settings 滚动视口宽度自适应，避免切换 Domain 说明时触发横向滚动条或挤压左侧树宽度。
+     */
+    private static final class ViewportWidthPanel extends JPanel implements Scrollable {
+        private ViewportWidthPanel() {
+            super(new BorderLayout(0, 6));
+        }
+
+        @Override
+        public Dimension getPreferredScrollableViewportSize() {
+            return getPreferredSize();
+        }
+
+        @Override
+        public int getScrollableUnitIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return JBUI.scale(16);
+        }
+
+        @Override
+        public int getScrollableBlockIncrement(Rectangle visibleRect, int orientation, int direction) {
+            return JBUI.scale(64);
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportWidth() {
+            return true;
+        }
+
+        @Override
+        public boolean getScrollableTracksViewportHeight() {
+            return getParent() != null && getPreferredSize().height <= getParent().getHeight();
+        }
     }
 
     private void commitCurrentFields() {
