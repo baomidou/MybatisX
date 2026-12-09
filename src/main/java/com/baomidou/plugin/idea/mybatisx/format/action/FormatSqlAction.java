@@ -54,7 +54,7 @@ public class FormatSqlAction extends AnAction {
         e.getPresentation().setDescription(MybatisXBundle.message("action.mybatisx.formatSql.description"));
         Project project = e.getProject();
         MybatisXSettings settings = MybatisXSettings.getInstance();
-        if (project == null || !settings.isSqlFormatterEnabled() || !settings.isShowFormatSqlAction()) {
+        if (project == null || !settings.isSqlFormatterEnabled()) {
             e.getPresentation().setEnabledAndVisible(false);
             return;
         }
@@ -80,7 +80,7 @@ public class FormatSqlAction extends AnAction {
     public void actionPerformed(@NotNull AnActionEvent e) {
         Project project = e.getProject();
         MybatisXSettings settings = MybatisXSettings.getInstance();
-        if (project == null || !settings.isSqlFormatterEnabled() || !settings.isShowFormatSqlAction()) {
+        if (project == null || !settings.isSqlFormatterEnabled()) {
             return;
         }
         Editor editor = e.getData(CommonDataKeys.EDITOR);

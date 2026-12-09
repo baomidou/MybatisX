@@ -8,6 +8,7 @@ import com.baomidou.plugin.idea.mybatisx.format.ide.MybatisSqlPostFormatProcesso
 import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagAlignment;
+import com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagBodyIndent;
 import com.baomidou.plugin.idea.mybatisx.format.config.InsertWidthMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.ParenCloseAlignment;
@@ -36,11 +37,14 @@ import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.JBIntSpinner;
 import com.intellij.ui.SimpleListCellRenderer;
+import com.intellij.ui.TitledSeparator;
 import com.intellij.ui.ToolbarDecorator;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
+import com.intellij.ui.components.JBOptionButton;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTabbedPane;
 import com.intellij.ui.components.JBTextArea;
@@ -48,18 +52,30 @@ import com.intellij.ui.components.JBTextField;
 import com.intellij.ui.table.JBTable;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
+import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import javax.swing.AbstractAction;
+import javax.swing.AbstractCellEditor;
+import javax.swing.Action;
 import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
+import javax.swing.JCheckBox;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.JScrollBar;
+import javax.swing.JTable;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
+import javax.swing.UIManager;
+import javax.swing.event.DocumentEvent;
 import javax.swing.table.AbstractTableModel;
+import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.TableCellEditor;
+import javax.swing.table.TableCellRenderer;
 import java.awt.BorderLayout;
+import java.awt.Component;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
@@ -68,6 +84,7 @@ import java.awt.Graphics;
 import java.awt.GridLayout;
 import java.awt.Insets;
 import java.awt.datatransfer.StringSelection;
+import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
@@ -78,9 +95,11 @@ import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
@@ -129,71 +148,58 @@ public class SqlFormatterSettingsPanel {
     private final JPanel rootPanel = new JPanel(new BorderLayout(0, 6));
 
     private final JBCheckBox enableSqlFormatCheckBox = new JBCheckBox("", true);
-    private final JBCheckBox showFormatSqlActionCheckBox = new JBCheckBox("", true);
     private final JBLabel hintLabel = new JBLabel();
     private final JButton resetPresetButton = new JButton();
-    private final JButton copyYamlButton = new JButton();
-    private final JButton generateFileButton = new JButton();
+    private final Action generateFileAction = new AbstractAction() {
+        @Override
+        public void actionPerformed(ActionEvent e) {
+            generateProjectSqlFormatFile();
+        }
+    };
+    private final Action copyYamlAction = new AbstractAction() {
+        @Override
+        public void actionPerformed(ActionEvent e) {
+            copyAsYaml();
+        }
+    };
+    private final JBOptionButton exportSqlFormatButton = new JBOptionButton(generateFileAction, new Action[]{copyYamlAction});
     private final JBTabbedPane tabbedPane = new JBTabbedPane();
+
+    // Basic Settings controls (low cognitive load: general, CRUD & subquery, MyBatis)
+    private final TitledSeparator basicGeneralSeparator = new TitledSeparator();
+    private final TitledSeparator basicCrudSeparator = new TitledSeparator();
+    private final TitledSeparator basicMybatisSeparator = new TitledSeparator();
 
     private final JBLabel dialectLabel = new JBLabel();
     private final JBLabel presetLabel = new JBLabel();
     private final JBLabel indentSizeLabel = new JBLabel();
-    private final JBLabel maxLineLengthLabel = new JBLabel();
-    private final JBLabel semicolonLabel = new JBLabel();
     private final JBLabel keywordCaseLabel = new JBLabel();
-    private final JBLabel functionCaseLabel = new JBLabel();
-    private final JBLabel dataTypeCaseLabel = new JBLabel();
-    private final JBLabel identifierCaseLabel = new JBLabel();
 
     private final ComboBox<String> dialectCombo = new ComboBox<>();
     private final ComboBox<StylePreset> presetCombo = new ComboBox<>(StylePreset.values());
     private final JBIntSpinner indentSizeSpinner = new JBIntSpinner(4, 1, 16);
-    private final JBCheckBox useTabsCheckBox = new JBCheckBox();
-    private final JBIntSpinner maxLineLengthSpinner = new JBIntSpinner(100, 20, 500);
-    private final JBCheckBox preserveBlankLinesCheckBox = new JBCheckBox();
-    private final ComboBox<SemicolonMode> semicolonCombo = new ComboBox<>(SemicolonMode.values());
-
     private final ComboBox<CaseOption> keywordCaseCombo = new ComboBox<>(CaseOption.values());
-    private final ComboBox<CaseOption> functionCaseCombo = new ComboBox<>(CaseOption.values());
-    private final ComboBox<CaseOption> dataTypeCaseCombo = new ComboBox<>(CaseOption.values());
-    private final ComboBox<CaseOption> identifierCaseCombo = new ComboBox<>(CaseOption.values());
 
-    private final JBCheckBox majorClausesCheckBox = new JBCheckBox();
     private final JBLabel selectColumnsLabel = new JBLabel();
     private final ComboBox<SelectColumnsMode> selectColumnsCombo = new ComboBox<>(SelectColumnsMode.values());
     private final JBLabel insertColumnsLabel = new JBLabel();
     private final ComboBox<SelectColumnsMode> insertColumnsCombo = new ComboBox<>(SelectColumnsMode.values());
-    private final JBLabel insertWidthModeLabel = new JBLabel();
-    private final ComboBox<InsertWidthMode> insertWidthModeCombo = new ComboBox<>(InsertWidthMode.values());
-    private final JBLabel insertMaxLineLengthLabel = new JBLabel();
-    private final JBIntSpinner insertMaxLineLengthSpinner = new JBIntSpinner(100, 20, 500);
-    private final JBLabel commaPositionLabel = new JBLabel();
-    private final ComboBox<CommaPosition> commaPositionCombo = new ComboBox<>(CommaPosition.values());
     private final JBCheckBox joinBreakCheckBox = new JBCheckBox();
-    private final JBCheckBox joinOnNewLineCheckBox = new JBCheckBox();
     private final JBLabel logicalOperatorLabel = new JBLabel();
     private final ComboBox<OperatorPosition> logicalOperatorCombo = new ComboBox<>(OperatorPosition.values());
     private final JBCheckBox subqueryNewlineCheckBox = new JBCheckBox();
 
-    private final JBLabel keywordAlignmentLabel = new JBLabel();
-    private final ComboBox<KeywordAlignment> keywordAlignmentCombo = new ComboBox<>(KeywordAlignment.values());
-    private final JBCheckBox alignAliasesCheckBox = new JBCheckBox();
-    private final JBCheckBox alignOperatorsCheckBox = new JBCheckBox();
-    private final JBLabel parenOpenAlignmentLabel = new JBLabel();
-    private final ComboBox<ParenOpenAlignment> parenOpenAlignmentCombo = new ComboBox<>(ParenOpenAlignment.values());
-    private final JBLabel parenCloseAlignmentLabel = new JBLabel();
-    private final ComboBox<ParenCloseAlignment> parenCloseAlignmentCombo = new ComboBox<>(ParenCloseAlignment.values());
-
-    private final JBCheckBox preservePlaceholdersCheckBox = new JBCheckBox();
     private final JBCheckBox formatDynamicTagsCheckBox = new JBCheckBox();
-    private final JBLabel dynamicTagAlignmentLabel = new JBLabel();
-    private final ComboBox<DynamicTagAlignment> dynamicTagAlignmentCombo = new ComboBox<>(DynamicTagAlignment.values());
     private final JBCheckBox formatAnnotationSqlCheckBox = new JBCheckBox();
-    private final JBLabel annotationSqlStyleLabel = new JBLabel();
-    private final ComboBox<AnnotationSqlStyle> annotationSqlStyleCombo = new ComboBox<>(AnnotationSqlStyle.values());
-    private final JBLabel configFileOrderLabel = new JBLabel();
-    private final JBTextField configFileOrderField = new JBTextField();
+
+    // Advanced Settings table (fine-grained options + custom dialects dialog)
+    private final JBLabel advancedHintLabel = new JBLabel();
+    private final JBTextField advancedSearchField = new JBTextField();
+    private final JButton resetAdvancedButton = new JButton();
+    private final JButton customDialectsButton = new JButton();
+    private final Map<AdvancedSettingId, Object> advancedValues = new EnumMap<>(AdvancedSettingId.class);
+    private final AdvancedSettingsTableModel advancedTableModel = new AdvancedSettingsTableModel();
+    private final JBTable advancedSettingsTable = new JBTable(advancedTableModel);
 
     private final JBLabel customDialectsDescLabel = new JBLabel();
     private final Map<String, CustomDialectConfig> customDialects = new LinkedHashMap<>();
@@ -205,6 +211,7 @@ public class SqlFormatterSettingsPanel {
     private final ComboBox<PreviewMode> previewModeCombo = new ComboBox<>(PreviewMode.values());
     private final JBTextArea previewArea = new JBTextArea();
     private final JBScrollPane previewScroll;
+    private final JPanel previewPanel;
     private final AtomicLong previewGeneration = new AtomicLong();
     private final ExecutorService previewExecutor = Executors.newSingleThreadExecutor(r -> {
         Thread thread = new Thread(r, "MybatisX-SqlFormatter-Preview");
@@ -218,27 +225,20 @@ public class SqlFormatterSettingsPanel {
     public SqlFormatterSettingsPanel() {
         dialectCombo.setEditable(true);
         installEnumRenderers();
+        initDefaultAdvancedValues();
 
         JPanel topBanner = new JPanel(new BorderLayout(8, 4));
         topBanner.setBorder(JBUI.Borders.emptyBottom(6));
         JPanel bannerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         resetPresetButton.addActionListener(e -> applyPresetBaseline((StylePreset) presetCombo.getSelectedItem()));
-        copyYamlButton.addActionListener(e -> copyAsYaml());
-        generateFileButton.addActionListener(e -> generateProjectSqlFormatFile());
-        bannerActions.add(resetPresetButton);
-        bannerActions.add(copyYamlButton);
-        bannerActions.add(generateFileButton);
-        JPanel togglesPanel = new JPanel(new GridLayout(2, 1, 0, 2));
-        togglesPanel.add(enableSqlFormatCheckBox);
-        togglesPanel.add(showFormatSqlActionCheckBox);
+        bannerActions.add(exportSqlFormatButton);
 
-        topBanner.add(togglesPanel, BorderLayout.NORTH);
+        topBanner.add(enableSqlFormatCheckBox, BorderLayout.NORTH);
         topBanner.add(hintLabel, BorderLayout.CENTER);
         topBanner.add(bannerActions, BorderLayout.EAST);
 
-        tabbedPane.addTab("", buildGeneralAndCasePanel());
-        tabbedPane.addTab("", buildLayoutAndMybatisPanel());
-        tabbedPane.addTab("", buildCustomDialectsPanel());
+        tabbedPane.addTab("", buildBasicPanel());
+        tabbedPane.addTab("", buildAdvancedPanel());
 
         previewArea.setEditable(false);
         previewArea.setFont(resolvePreviewFont());
@@ -252,7 +252,7 @@ public class SqlFormatterSettingsPanel {
             public void componentResized(ComponentEvent e) {
                 if (!updatingUi
                     && insertColumnsCombo.getSelectedItem() == SelectColumnsMode.AUTO
-                    && insertWidthModeCombo.getSelectedItem() == InsertWidthMode.ADAPTIVE) {
+                    && advancedValues.get(AdvancedSettingId.INSERT_WIDTH_MODE) == InsertWidthMode.ADAPTIVE) {
                     updatePreview();
                 }
             }
@@ -264,7 +264,7 @@ public class SqlFormatterSettingsPanel {
         previewModePanel.add(previewModeCombo);
         previewHeader.add(previewModePanel, BorderLayout.EAST);
 
-        JPanel previewPanel = new JPanel(new BorderLayout(0, 4));
+        previewPanel = new JPanel(new BorderLayout(0, 4));
         previewPanel.add(previewHeader, BorderLayout.NORTH);
         previewPanel.add(previewScroll, BorderLayout.CENTER);
         previewPanel.setBorder(JBUI.Borders.emptyTop(6));
@@ -276,58 +276,35 @@ public class SqlFormatterSettingsPanel {
         installListeners();
         applyTexts();
         refreshDialectCombo("ansi");
-        updateInsertWidthControls();
-        updateDynamicTagControls();
-        updateAnnotationStyleControls();
-        updatePreview();
+        applyPresetBaseline(StylePreset.STANDARD);
+        updateFormattingEnabledState();
+    }
+
+    private void initDefaultAdvancedValues() {
+        ResolvedFormatConfig baseline = SqlFormatterConfig.presetDefaults(StylePreset.STANDARD);
+        String defaultOrder = ConfigLoader.formatConfigFileDiscoveryOrder(ConfigLoader.parseConfigFileDiscoveryOrder(null));
+        for (AdvancedSettingId id : AdvancedSettingId.values()) {
+            advancedValues.put(id, id.extractFrom(baseline, defaultOrder));
+        }
     }
 
     private void installEnumRenderers() {
         presetCombo.setRenderer(SimpleListCellRenderer.create("", preset ->
             preset == null ? "" : MybatisXBundle.message("sqlFormatter.enum.preset." + preset.name())
         ));
-        semicolonCombo.setRenderer(SimpleListCellRenderer.create("", mode ->
-            mode == null ? "" : MybatisXBundle.message("sqlFormatter.enum.semicolon." + mode.name())
-        ));
-        SimpleListCellRenderer<CaseOption> caseRenderer = SimpleListCellRenderer.create("", opt ->
+        keywordCaseCombo.setRenderer(SimpleListCellRenderer.create("", opt ->
             opt == null ? "" : MybatisXBundle.message("sqlFormatter.enum.case." + opt.name())
-        );
-        keywordCaseCombo.setRenderer(caseRenderer);
-        functionCaseCombo.setRenderer(caseRenderer);
-        dataTypeCaseCombo.setRenderer(caseRenderer);
-        identifierCaseCombo.setRenderer(caseRenderer);
-
+        ));
         SimpleListCellRenderer<SelectColumnsMode> columnsRenderer = SimpleListCellRenderer.create("", mode ->
             mode == null ? "" : MybatisXBundle.message("sqlFormatter.enum.selectColumns." + mode.name())
         );
         selectColumnsCombo.setRenderer(columnsRenderer);
         insertColumnsCombo.setRenderer(columnsRenderer);
-        insertWidthModeCombo.setRenderer(SimpleListCellRenderer.create("", mode ->
-            mode == null ? "" : MybatisXBundle.message("sqlFormatter.enum.insertWidthMode." + mode.name())
-        ));
-        commaPositionCombo.setRenderer(SimpleListCellRenderer.create("", pos ->
-            pos == null ? "" : MybatisXBundle.message("sqlFormatter.enum.commaPosition." + pos.name())
-        ));
         logicalOperatorCombo.setRenderer(SimpleListCellRenderer.create("", pos ->
             pos == null ? "" : MybatisXBundle.message("sqlFormatter.enum.operatorPosition." + pos.name())
         ));
-        keywordAlignmentCombo.setRenderer(SimpleListCellRenderer.create("", alignment ->
-            alignment == null ? "" : MybatisXBundle.message("sqlFormatter.enum.keywordAlignment." + alignment.name())
-        ));
-        parenOpenAlignmentCombo.setRenderer(SimpleListCellRenderer.create("", alignment ->
-            alignment == null ? "" : MybatisXBundle.message("sqlFormatter.enum.parenOpenAlignment." + alignment.name())
-        ));
-        parenCloseAlignmentCombo.setRenderer(SimpleListCellRenderer.create("", alignment ->
-            alignment == null ? "" : MybatisXBundle.message("sqlFormatter.enum.parenCloseAlignment." + alignment.name())
-        ));
-        dynamicTagAlignmentCombo.setRenderer(SimpleListCellRenderer.create("", alignment ->
-            alignment == null ? "" : MybatisXBundle.message("sqlFormatter.enum.dynamicTagAlignment." + alignment.name())
-        ));
         previewModeCombo.setRenderer(SimpleListCellRenderer.create("", mode ->
             mode == null ? "" : MybatisXBundle.message("sqlFormatter.enum.previewMode." + mode.name())
-        ));
-        annotationSqlStyleCombo.setRenderer(SimpleListCellRenderer.create("", style ->
-            style == null ? "" : MybatisXBundle.message("sqlFormatter.enum.annotationSqlStyle." + style.name())
         ));
         previewModeCombo.setSelectedItem(PreviewMode.SELECT);
     }
@@ -337,52 +314,40 @@ public class SqlFormatterSettingsPanel {
      */
     public void applyTexts() {
         enableSqlFormatCheckBox.setText(MybatisXBundle.message("sqlFormatter.enable"));
-        showFormatSqlActionCheckBox.setText(MybatisXBundle.message("sqlFormatter.showAction"));
         hintLabel.setText(MybatisXBundle.message("sqlFormatter.hint"));
         resetPresetButton.setText(MybatisXBundle.message("sqlFormatter.button.resetPreset"));
-        copyYamlButton.setText(MybatisXBundle.message("sqlFormatter.button.copyYaml"));
-        generateFileButton.setText(MybatisXBundle.message("sqlFormatter.button.generateFile"));
-        generateFileButton.setToolTipText(MybatisXBundle.message("sqlFormatter.tooltip.generateFile"));
+        generateFileAction.putValue(Action.NAME, MybatisXBundle.message("sqlFormatter.button.generateFile"));
+        generateFileAction.putValue(Action.SHORT_DESCRIPTION, MybatisXBundle.message("sqlFormatter.tooltip.generateFile"));
+        copyYamlAction.putValue(Action.NAME, MybatisXBundle.message("sqlFormatter.button.copyYaml"));
+        exportSqlFormatButton.setToolTipText(MybatisXBundle.message("sqlFormatter.tooltip.generateFile"));
 
-        tabbedPane.setTitleAt(0, MybatisXBundle.message("sqlFormatter.tab.general"));
-        tabbedPane.setTitleAt(1, MybatisXBundle.message("sqlFormatter.tab.layout"));
-        tabbedPane.setTitleAt(2, MybatisXBundle.message("sqlFormatter.tab.customDialects"));
+        tabbedPane.setTitleAt(0, MybatisXBundle.message("sqlFormatter.tab.basic"));
+        tabbedPane.setTitleAt(1, MybatisXBundle.message("sqlFormatter.tab.advanced"));
+
+        basicGeneralSeparator.setText(MybatisXBundle.message("sqlFormatter.basic.section.general"));
+        basicCrudSeparator.setText(MybatisXBundle.message("sqlFormatter.basic.section.crudSubquery"));
+        basicMybatisSeparator.setText(MybatisXBundle.message("sqlFormatter.basic.section.mybatis"));
 
         dialectLabel.setText(MybatisXBundle.message("sqlFormatter.label.dialect"));
         presetLabel.setText(MybatisXBundle.message("sqlFormatter.label.preset"));
         updateIndentSizeLabel();
-        useTabsCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.useTabs"));
-        maxLineLengthLabel.setText(MybatisXBundle.message("sqlFormatter.label.maxLineLength"));
-        preserveBlankLinesCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.preserveBlankLines"));
-        semicolonLabel.setText(MybatisXBundle.message("sqlFormatter.label.semicolon"));
         keywordCaseLabel.setText(MybatisXBundle.message("sqlFormatter.label.keywordCase"));
-        functionCaseLabel.setText(MybatisXBundle.message("sqlFormatter.label.functionCase"));
-        dataTypeCaseLabel.setText(MybatisXBundle.message("sqlFormatter.label.dataTypeCase"));
-        identifierCaseLabel.setText(MybatisXBundle.message("sqlFormatter.label.identifierCase"));
 
-        majorClausesCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.majorClauses"));
         selectColumnsLabel.setText(MybatisXBundle.message("sqlFormatter.label.selectColumns"));
         insertColumnsLabel.setText(MybatisXBundle.message("sqlFormatter.label.insertColumns"));
-        insertWidthModeLabel.setText(MybatisXBundle.message("sqlFormatter.label.insertWidthMode"));
-        insertMaxLineLengthLabel.setText(MybatisXBundle.message("sqlFormatter.label.insertMaxLineLength"));
-        insertMaxLineLengthSpinner.setToolTipText(MybatisXBundle.message("sqlFormatter.tooltip.insertMaxLineLength"));
-        commaPositionLabel.setText(MybatisXBundle.message("sqlFormatter.label.commaPosition"));
         joinBreakCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.joinBreak"));
-        joinOnNewLineCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.joinOnNewLine"));
         logicalOperatorLabel.setText(MybatisXBundle.message("sqlFormatter.label.logicalOperator"));
         subqueryNewlineCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.subqueryNewline"));
-        keywordAlignmentLabel.setText(MybatisXBundle.message("sqlFormatter.label.keywordAlignment"));
-        alignAliasesCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.alignAliases"));
-        alignOperatorsCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.alignOperators"));
-        parenOpenAlignmentLabel.setText(MybatisXBundle.message("sqlFormatter.label.parenOpenAlignment"));
-        parenCloseAlignmentLabel.setText(MybatisXBundle.message("sqlFormatter.label.parenCloseAlignment"));
-        preservePlaceholdersCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.preservePlaceholders"));
+
         formatDynamicTagsCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.formatDynamicTags"));
-        dynamicTagAlignmentLabel.setText(MybatisXBundle.message("sqlFormatter.label.dynamicTagAlignment"));
         formatAnnotationSqlCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.formatAnnotationSql"));
-        annotationSqlStyleLabel.setText(MybatisXBundle.message("sqlFormatter.label.annotationSqlStyle"));
-        configFileOrderLabel.setText(MybatisXBundle.message("sqlFormatter.label.configFileOrder"));
-        configFileOrderField.setToolTipText(MybatisXBundle.message("sqlFormatter.tooltip.configFileOrder"));
+
+        advancedHintLabel.setText(MybatisXBundle.message("sqlFormatter.advanced.hint"));
+        advancedSearchField.getEmptyText().setText(MybatisXBundle.message("sqlFormatter.advanced.searchPlaceholder"));
+        resetAdvancedButton.setText(MybatisXBundle.message("sqlFormatter.advanced.button.reset"));
+        customDialectsButton.setText(MybatisXBundle.message("sqlFormatter.advanced.button.customDialects"));
+        advancedTableModel.fireTableStructureChanged();
+        configureAdvancedTableColumns();
 
         customDialectsDescLabel.setText(MybatisXBundle.message("sqlFormatter.customDialects.description"));
         customDialectTableModel.fireTableStructureChanged();
@@ -390,22 +355,12 @@ public class SqlFormatterSettingsPanel {
         previewModeLabel.setText(MybatisXBundle.message("sqlFormatter.label.previewMode"));
 
         presetCombo.repaint();
-        semicolonCombo.repaint();
         keywordCaseCombo.repaint();
-        functionCaseCombo.repaint();
-        dataTypeCaseCombo.repaint();
-        identifierCaseCombo.repaint();
         selectColumnsCombo.repaint();
         insertColumnsCombo.repaint();
-        insertWidthModeCombo.repaint();
-        commaPositionCombo.repaint();
         logicalOperatorCombo.repaint();
-        keywordAlignmentCombo.repaint();
-        parenOpenAlignmentCombo.repaint();
-        parenCloseAlignmentCombo.repaint();
-        dynamicTagAlignmentCombo.repaint();
-        annotationSqlStyleCombo.repaint();
         previewModeCombo.repaint();
+        advancedSettingsTable.repaint();
 
         rootPanel.revalidate();
         rootPanel.repaint();
@@ -417,78 +372,74 @@ public class SqlFormatterSettingsPanel {
 
     public void setSqlFormattingEnabled(boolean enabled) {
         enableSqlFormatCheckBox.setSelected(enabled);
+        updateFormattingEnabledState();
     }
 
-    public boolean isShowFormatSqlAction() {
-        return showFormatSqlActionCheckBox.isSelected();
-    }
+    private JPanel buildBasicPanel() {
+        JPanel presetRow = new JPanel(new BorderLayout(6, 0));
+        presetRow.add(presetCombo, BorderLayout.CENTER);
+        presetRow.add(resetPresetButton, BorderLayout.EAST);
 
-    public void setShowFormatSqlAction(boolean show) {
-        showFormatSqlActionCheckBox.setSelected(show);
-    }
-
-    private JPanel buildGeneralAndCasePanel() {
-        return FormBuilder.createFormBuilder()
+        JPanel panel = FormBuilder.createFormBuilder()
+            .addComponent(basicGeneralSeparator)
             .addLabeledComponent(dialectLabel, dialectCombo)
-            .addLabeledComponent(presetLabel, presetCombo)
+            .addLabeledComponent(presetLabel, presetRow)
             .addLabeledComponent(indentSizeLabel, indentSizeSpinner)
-            .addComponent(useTabsCheckBox)
-            .addLabeledComponent(maxLineLengthLabel, maxLineLengthSpinner)
-            .addComponent(preserveBlankLinesCheckBox)
-            .addLabeledComponent(semicolonLabel, semicolonCombo)
-            .addSeparator()
             .addLabeledComponent(keywordCaseLabel, keywordCaseCombo)
-            .addLabeledComponent(functionCaseLabel, functionCaseCombo)
-            .addLabeledComponent(dataTypeCaseLabel, dataTypeCaseCombo)
-            .addLabeledComponent(identifierCaseLabel, identifierCaseCombo)
-            .addComponentFillVertically(new JPanel(), 0)
-            .getPanel();
-    }
-
-    private JPanel buildLayoutAndMybatisPanel() {
-        return FormBuilder.createFormBuilder()
-            .addComponent(majorClausesCheckBox)
+            .addComponent(basicCrudSeparator)
             .addLabeledComponent(selectColumnsLabel, selectColumnsCombo)
             .addLabeledComponent(insertColumnsLabel, insertColumnsCombo)
-            .addLabeledComponent(insertWidthModeLabel, insertWidthModeCombo)
-            .addLabeledComponent(insertMaxLineLengthLabel, insertMaxLineLengthSpinner)
-            .addLabeledComponent(commaPositionLabel, commaPositionCombo)
             .addComponent(joinBreakCheckBox)
-            .addComponent(joinOnNewLineCheckBox)
             .addLabeledComponent(logicalOperatorLabel, logicalOperatorCombo)
             .addComponent(subqueryNewlineCheckBox)
-            .addSeparator()
-            .addLabeledComponent(keywordAlignmentLabel, keywordAlignmentCombo)
-            .addComponent(alignAliasesCheckBox)
-            .addComponent(alignOperatorsCheckBox)
-            .addLabeledComponent(parenOpenAlignmentLabel, parenOpenAlignmentCombo)
-            .addLabeledComponent(parenCloseAlignmentLabel, parenCloseAlignmentCombo)
-            .addSeparator()
-            .addComponent(preservePlaceholdersCheckBox)
+            .addComponent(basicMybatisSeparator)
             .addComponent(formatDynamicTagsCheckBox)
-            .addLabeledComponent(dynamicTagAlignmentLabel, dynamicTagAlignmentCombo)
             .addComponent(formatAnnotationSqlCheckBox)
-            .addLabeledComponent(annotationSqlStyleLabel, annotationSqlStyleCombo)
-            .addLabeledComponent(configFileOrderLabel, configFileOrderField)
             .addComponentFillVertically(new JPanel(), 0)
             .getPanel();
+        panel.setBorder(JBUI.Borders.emptyTop(4));
+        return panel;
     }
 
-    private JPanel buildCustomDialectsPanel() {
-        customDialectTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        customDialectTable.setFillsViewportHeight(true);
+    private JPanel buildAdvancedPanel() {
+        advancedSettingsTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        advancedSettingsTable.setFillsViewportHeight(true);
+        advancedSettingsTable.setRowHeight(28);
+        advancedSettingsTable.putClientProperty("terminateEditOnFocusLost", Boolean.TRUE);
+        configureAdvancedTableColumns();
 
-        JPanel decoratorPanel = ToolbarDecorator.createDecorator(customDialectTable)
-            .setAddAction(button -> addCustomDialect())
-            .setEditAction(button -> editSelectedCustomDialect())
-            .setRemoveAction(button -> removeSelectedCustomDialect())
-            .createPanel();
+        JPanel toolbar = new JPanel(new BorderLayout(8, 0));
+        toolbar.add(advancedSearchField, BorderLayout.CENTER);
+        JPanel rightActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
+        rightActions.add(resetAdvancedButton);
+        rightActions.add(customDialectsButton);
+        toolbar.add(rightActions, BorderLayout.EAST);
+
+        JPanel header = new JPanel(new BorderLayout(0, 6));
+        header.add(advancedHintLabel, BorderLayout.NORTH);
+        header.add(toolbar, BorderLayout.CENTER);
+
+        JBScrollPane tableScroll = new JBScrollPane(advancedSettingsTable);
+        tableScroll.setPreferredSize(new Dimension(-1, 240));
 
         JPanel panel = new JPanel(new BorderLayout(0, 6));
         panel.setBorder(JBUI.Borders.emptyTop(6));
-        panel.add(customDialectsDescLabel, BorderLayout.NORTH);
-        panel.add(decoratorPanel, BorderLayout.CENTER);
+        panel.add(header, BorderLayout.NORTH);
+        panel.add(tableScroll, BorderLayout.CENTER);
         return panel;
+    }
+
+    private void configureAdvancedTableColumns() {
+        if (advancedSettingsTable.getColumnModel().getColumnCount() < 3) {
+            return;
+        }
+        advancedSettingsTable.getColumnModel().getColumn(0).setPreferredWidth(180);
+        advancedSettingsTable.getColumnModel().getColumn(0).setCellRenderer(new AdvancedNameCellRenderer());
+        advancedSettingsTable.getColumnModel().getColumn(1).setPreferredWidth(360);
+        advancedSettingsTable.getColumnModel().getColumn(1).setCellRenderer(new AdvancedDescriptionCellRenderer());
+        advancedSettingsTable.getColumnModel().getColumn(2).setPreferredWidth(210);
+        advancedSettingsTable.getColumnModel().getColumn(2).setCellRenderer(new AdvancedValueCellRenderer());
+        advancedSettingsTable.getColumnModel().getColumn(2).setCellEditor(new AdvancedValueCellEditor());
     }
 
     private void installListeners() {
@@ -498,6 +449,7 @@ public class SqlFormatterSettingsPanel {
             }
         };
 
+        enableSqlFormatCheckBox.addActionListener(e -> updateFormattingEnabledState());
         dialectCombo.addActionListener(previewTrigger);
         presetCombo.addActionListener(e -> {
             if (!updatingUi) {
@@ -509,72 +461,31 @@ public class SqlFormatterSettingsPanel {
                 updatePreview();
             }
         });
-        useTabsCheckBox.addActionListener(e -> {
-            updateIndentSizeLabel();
-            if (!updatingUi) {
-                updatePreview();
-            }
-        });
-        maxLineLengthSpinner.addChangeListener(e -> {
-            if (!updatingUi) {
-                updatePreview();
-            }
-        });
-        preserveBlankLinesCheckBox.addActionListener(previewTrigger);
-        semicolonCombo.addActionListener(previewTrigger);
-
         keywordCaseCombo.addActionListener(previewTrigger);
-        functionCaseCombo.addActionListener(previewTrigger);
-        dataTypeCaseCombo.addActionListener(previewTrigger);
-        identifierCaseCombo.addActionListener(previewTrigger);
 
-        majorClausesCheckBox.addActionListener(previewTrigger);
         selectColumnsCombo.addActionListener(previewTrigger);
         insertColumnsCombo.addActionListener(e -> {
-            updateInsertWidthControls();
             if (!updatingUi) {
+                advancedTableModel.fireTableDataChanged();
                 updatePreview();
             }
         });
-        insertWidthModeCombo.addActionListener(e -> {
-            updateInsertWidthControls();
-            if (!updatingUi) {
-                updatePreview();
-            }
-        });
-        insertMaxLineLengthSpinner.addChangeListener(e -> {
-            if (!updatingUi) {
-                updatePreview();
-            }
-        });
-        commaPositionCombo.addActionListener(previewTrigger);
         joinBreakCheckBox.addActionListener(previewTrigger);
-        joinOnNewLineCheckBox.addActionListener(previewTrigger);
         logicalOperatorCombo.addActionListener(previewTrigger);
         subqueryNewlineCheckBox.addActionListener(previewTrigger);
 
-        keywordAlignmentCombo.addActionListener(previewTrigger);
-        alignAliasesCheckBox.addActionListener(previewTrigger);
-        alignOperatorsCheckBox.addActionListener(previewTrigger);
-        parenOpenAlignmentCombo.addActionListener(previewTrigger);
-        parenCloseAlignmentCombo.addActionListener(previewTrigger);
-
-        preservePlaceholdersCheckBox.addActionListener(previewTrigger);
-        formatDynamicTagsCheckBox.addActionListener(e -> {
-            updateDynamicTagControls();
-            if (!updatingUi) {
-                updatePreview();
-            }
-        });
-        dynamicTagAlignmentCombo.addActionListener(previewTrigger);
-        formatAnnotationSqlCheckBox.addActionListener(e -> {
-            updateAnnotationStyleControls();
-            if (!updatingUi) {
-                updatePreview();
-            }
-        });
-        annotationSqlStyleCombo.addActionListener(previewTrigger);
+        formatDynamicTagsCheckBox.addActionListener(previewTrigger);
+        formatAnnotationSqlCheckBox.addActionListener(previewTrigger);
         previewModeCombo.addActionListener(previewTrigger);
+
+        advancedSearchField.getDocument().addDocumentListener(new DocumentAdapter() {
+            @Override
+            protected void textChanged(DocumentEvent e) {
+                advancedTableModel.refreshFilter();
+            }
+        });
+        resetAdvancedButton.addActionListener(e -> resetAdvancedSettings());
+        customDialectsButton.addActionListener(e -> openCustomDialectsDialog());
     }
 
     private void applyPresetBaseline(StylePreset preset) {
@@ -584,60 +495,139 @@ public class SqlFormatterSettingsPanel {
         try {
             presetCombo.setSelectedItem(target);
             indentSizeSpinner.setNumber(baseline.getIndentSize());
-            useTabsCheckBox.setSelected(baseline.isUseTabs());
-            maxLineLengthSpinner.setNumber(baseline.getMaxLineLength());
-            semicolonCombo.setSelectedItem(baseline.getSemicolon());
-
             keywordCaseCombo.setSelectedItem(baseline.getKeywordCase());
-            functionCaseCombo.setSelectedItem(baseline.getFunctionCase());
-            dataTypeCaseCombo.setSelectedItem(baseline.getDataTypeCase());
-            identifierCaseCombo.setSelectedItem(baseline.getIdentifierCase());
 
-            majorClausesCheckBox.setSelected(baseline.isMajorClauses());
             selectColumnsCombo.setSelectedItem(baseline.getSelectColumns());
             insertColumnsCombo.setSelectedItem(baseline.getInsertColumns());
-            insertWidthModeCombo.setSelectedItem(baseline.getInsertWidthMode());
-            insertMaxLineLengthSpinner.setNumber(baseline.getInsertMaxLineLength());
-            commaPositionCombo.setSelectedItem(baseline.getCommaPosition());
             joinBreakCheckBox.setSelected(baseline.isJoinBreak());
-            joinOnNewLineCheckBox.setSelected(baseline.isJoinOnNewLine());
             logicalOperatorCombo.setSelectedItem(baseline.getLogicalOperator());
             subqueryNewlineCheckBox.setSelected(baseline.isSubqueryNewline());
 
-            keywordAlignmentCombo.setSelectedItem(baseline.getKeywordAlignment());
-            alignAliasesCheckBox.setSelected(baseline.isAlignAliases());
-            alignOperatorsCheckBox.setSelected(baseline.isAlignOperators());
-            parenOpenAlignmentCombo.setSelectedItem(baseline.getParenOpenAlignment());
-            parenCloseAlignmentCombo.setSelectedItem(baseline.getParenCloseAlignment());
+            for (AdvancedSettingId id : AdvancedSettingId.values()) {
+                if (id.presetControlled) {
+                    advancedValues.put(id, id.extractFrom(baseline, null));
+                }
+            }
+            advancedTableModel.fireTableDataChanged();
         } finally {
             updatingUi = false;
         }
         updateIndentSizeLabel();
-        updateInsertWidthControls();
-        updateDynamicTagControls();
-        updateAnnotationStyleControls();
         updatePreview();
     }
 
+    private void resetAdvancedSettings() {
+        StylePreset target = (StylePreset) presetCombo.getSelectedItem();
+        ResolvedFormatConfig baseline = SqlFormatterConfig.presetDefaults(target == null ? StylePreset.STANDARD : target);
+        String defaultOrder = ConfigLoader.formatConfigFileDiscoveryOrder(ConfigLoader.parseConfigFileDiscoveryOrder(null));
+        if (advancedSettingsTable.isEditing() && advancedSettingsTable.getCellEditor() != null) {
+            advancedSettingsTable.getCellEditor().cancelCellEditing();
+        }
+        updatingUi = true;
+        try {
+            for (AdvancedSettingId id : AdvancedSettingId.values()) {
+                advancedValues.put(id, id.extractFrom(baseline, defaultOrder));
+            }
+            advancedTableModel.fireTableDataChanged();
+        } finally {
+            updatingUi = false;
+        }
+        updateIndentSizeLabel();
+        updatePreview();
+    }
+
+    private void openCustomDialectsDialog() {
+        customDialectTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        customDialectTable.setFillsViewportHeight(true);
+        JPanel decoratorPanel = ToolbarDecorator.createDecorator(customDialectTable)
+            .setAddAction(button -> addCustomDialect())
+            .setEditAction(button -> editSelectedCustomDialect())
+            .setRemoveAction(button -> removeSelectedCustomDialect())
+            .createPanel();
+
+        JPanel content = new JPanel(new BorderLayout(0, 6));
+        content.add(customDialectsDescLabel, BorderLayout.NORTH);
+        content.add(decoratorPanel, BorderLayout.CENTER);
+        content.setPreferredSize(new Dimension(620, 280));
+
+        DialogWrapper dialog = new DialogWrapper(rootPanel, true) {
+            {
+                setTitle(MybatisXBundle.message("sqlFormatter.advanced.dialog.customDialectsTitle"));
+                setOKButtonText(MybatisXBundle.message("common.button.ok"));
+                init();
+            }
+
+            @Override
+            protected @Nullable JComponent createCenterPanel() {
+                return content;
+            }
+
+            @Override
+            protected javax.swing.Action @NotNull [] createActions() {
+                return new javax.swing.Action[]{getOKAction()};
+            }
+        };
+        dialog.show();
+    }
+
+    private void updateFormattingEnabledState() {
+        boolean enabled = enableSqlFormatCheckBox.isSelected();
+        if (!enabled && advancedSettingsTable.isEditing() && advancedSettingsTable.getCellEditor() != null) {
+            advancedSettingsTable.getCellEditor().cancelCellEditing();
+        }
+        exportSqlFormatButton.setEnabled(enabled);
+        setComponentTreeEnabled(tabbedPane, enabled);
+        setComponentTreeEnabled(previewPanel, enabled);
+        advancedSettingsTable.repaint();
+    }
+
+    private static void setComponentTreeEnabled(Component root, boolean enabled) {
+        if (root == null) {
+            return;
+        }
+        root.setEnabled(enabled);
+        if (root instanceof java.awt.Container container) {
+            for (Component child : container.getComponents()) {
+                setComponentTreeEnabled(child, enabled);
+            }
+        }
+    }
+
+    private boolean isAdvancedSettingEnabled(AdvancedSettingId id) {
+        if (!enableSqlFormatCheckBox.isSelected()) {
+            return false;
+        }
+        if (id == AdvancedSettingId.INSERT_WIDTH_MODE || id == AdvancedSettingId.INSERT_MAX_LINE_LENGTH) {
+            if (insertColumnsCombo.getSelectedItem() != SelectColumnsMode.AUTO) {
+                return false;
+            }
+        }
+        if (id == AdvancedSettingId.INSERT_MAX_LINE_LENGTH) {
+            return advancedValues.get(AdvancedSettingId.INSERT_WIDTH_MODE) == InsertWidthMode.FIXED;
+        }
+        return true;
+    }
+
+    private @Nullable String getAdvancedDisabledReason(AdvancedSettingId id) {
+        if (!enableSqlFormatCheckBox.isSelected()) {
+            return null;
+        }
+        if ((id == AdvancedSettingId.INSERT_WIDTH_MODE || id == AdvancedSettingId.INSERT_MAX_LINE_LENGTH)
+            && insertColumnsCombo.getSelectedItem() != SelectColumnsMode.AUTO) {
+            return MybatisXBundle.message("sqlFormatter.advanced.disabled.insertColumnsNotAuto");
+        }
+        if (id == AdvancedSettingId.INSERT_MAX_LINE_LENGTH
+            && advancedValues.get(AdvancedSettingId.INSERT_WIDTH_MODE) != InsertWidthMode.FIXED) {
+            return MybatisXBundle.message("sqlFormatter.advanced.disabled.insertWidthNotFixed");
+        }
+        return null;
+    }
+
     private void updateIndentSizeLabel() {
+        boolean useTabs = Boolean.TRUE.equals(advancedValues.get(AdvancedSettingId.USE_TABS));
         indentSizeLabel.setText(MybatisXBundle.message(
-            useTabsCheckBox.isSelected() ? "sqlFormatter.label.tabWidth" : "sqlFormatter.label.indentSize"
+            useTabs ? "sqlFormatter.label.tabWidth" : "sqlFormatter.label.indentSize"
         ));
-    }
-
-    private void updateInsertWidthControls() {
-        boolean auto = insertColumnsCombo.getSelectedItem() == SelectColumnsMode.AUTO;
-        insertWidthModeCombo.setEnabled(auto);
-        boolean fixed = auto && insertWidthModeCombo.getSelectedItem() == InsertWidthMode.FIXED;
-        insertMaxLineLengthSpinner.setEnabled(fixed);
-    }
-
-    private void updateDynamicTagControls() {
-        dynamicTagAlignmentCombo.setEnabled(formatDynamicTagsCheckBox.isSelected());
-    }
-
-    private void updateAnnotationStyleControls() {
-        annotationSqlStyleCombo.setEnabled(formatAnnotationSqlCheckBox.isSelected());
     }
 
     private void addCustomDialect() {
@@ -943,7 +933,13 @@ public class SqlFormatterSettingsPanel {
         SqlFormatterSettingsState effective = state == null ? new SqlFormatterSettingsState() : state;
         SqlFormatterConfig cfg = effective.toSqlFormatterConfig();
         ResolvedFormatConfig resolved = cfg.resolve();
+        String normalizedOrder = ConfigLoader.formatConfigFileDiscoveryOrder(
+            ConfigLoader.parseConfigFileDiscoveryOrder(effective.getConfigFileOrder())
+        );
 
+        if (advancedSettingsTable.isEditing() && advancedSettingsTable.getCellEditor() != null) {
+            advancedSettingsTable.getCellEditor().cancelCellEditing();
+        }
         updatingUi = true;
         try {
             customDialects.clear();
@@ -955,48 +951,25 @@ public class SqlFormatterSettingsPanel {
 
             presetCombo.setSelectedItem(resolved.getPreset());
             indentSizeSpinner.setNumber(resolved.getIndentSize());
-            useTabsCheckBox.setSelected(resolved.isUseTabs());
-            maxLineLengthSpinner.setNumber(resolved.getMaxLineLength());
-            preserveBlankLinesCheckBox.setSelected(resolved.isPreserveBlankLines());
-            semicolonCombo.setSelectedItem(resolved.getSemicolon());
-
             keywordCaseCombo.setSelectedItem(resolved.getKeywordCase());
-            functionCaseCombo.setSelectedItem(resolved.getFunctionCase());
-            dataTypeCaseCombo.setSelectedItem(resolved.getDataTypeCase());
-            identifierCaseCombo.setSelectedItem(resolved.getIdentifierCase());
 
-            majorClausesCheckBox.setSelected(resolved.isMajorClauses());
             selectColumnsCombo.setSelectedItem(resolved.getSelectColumns());
             insertColumnsCombo.setSelectedItem(resolved.getInsertColumns());
-            insertWidthModeCombo.setSelectedItem(resolved.getInsertWidthMode());
-            insertMaxLineLengthSpinner.setNumber(resolved.getInsertMaxLineLength());
-            commaPositionCombo.setSelectedItem(resolved.getCommaPosition());
             joinBreakCheckBox.setSelected(resolved.isJoinBreak());
-            joinOnNewLineCheckBox.setSelected(resolved.isJoinOnNewLine());
             logicalOperatorCombo.setSelectedItem(resolved.getLogicalOperator());
             subqueryNewlineCheckBox.setSelected(resolved.isSubqueryNewline());
 
-            keywordAlignmentCombo.setSelectedItem(resolved.getKeywordAlignment());
-            alignAliasesCheckBox.setSelected(resolved.isAlignAliases());
-            alignOperatorsCheckBox.setSelected(resolved.isAlignOperators());
-            parenOpenAlignmentCombo.setSelectedItem(resolved.getParenOpenAlignment());
-            parenCloseAlignmentCombo.setSelectedItem(resolved.getParenCloseAlignment());
-
-            preservePlaceholdersCheckBox.setSelected(resolved.isPreservePlaceholders());
             formatDynamicTagsCheckBox.setSelected(resolved.isFormatDynamicTags());
-            dynamicTagAlignmentCombo.setSelectedItem(resolved.getDynamicTagAlignment());
             formatAnnotationSqlCheckBox.setSelected(resolved.isFormatAnnotationSql());
-            annotationSqlStyleCombo.setSelectedItem(resolved.getAnnotationSqlStyle());
-            configFileOrderField.setText(ConfigLoader.formatConfigFileDiscoveryOrder(
-                ConfigLoader.parseConfigFileDiscoveryOrder(effective.getConfigFileOrder())
-            ));
+
+            for (AdvancedSettingId id : AdvancedSettingId.values()) {
+                advancedValues.put(id, id.extractFrom(resolved, normalizedOrder));
+            }
+            advancedTableModel.fireTableDataChanged();
         } finally {
             updatingUi = false;
         }
         updateIndentSizeLabel();
-        updateInsertWidthControls();
-        updateDynamicTagControls();
-        updateAnnotationStyleControls();
         updatePreview();
     }
 
@@ -1010,42 +983,45 @@ public class SqlFormatterSettingsPanel {
         SqlFormatterConfig.StyleConfig style = cfg.getStyle();
         style.setPreset((StylePreset) presetCombo.getSelectedItem());
         style.setIndentSize(indentSizeSpinner.getNumber());
-        style.setUseTabs(useTabsCheckBox.isSelected());
-        style.setMaxLineLength(maxLineLengthSpinner.getNumber());
-        style.setPreserveBlankLines(preserveBlankLinesCheckBox.isSelected());
-        style.setSemicolon((SemicolonMode) semicolonCombo.getSelectedItem());
+        style.setUseTabs(getBoolAdv(AdvancedSettingId.USE_TABS));
+        style.setMaxLineLength(getIntAdv(AdvancedSettingId.MAX_LINE_LENGTH));
+        style.setPreserveBlankLines(getBoolAdv(AdvancedSettingId.PRESERVE_BLANK_LINES));
+        style.setSemicolon(getEnumAdv(AdvancedSettingId.SEMICOLON, SemicolonMode.class));
 
         SqlFormatterConfig.CaseConfig caseCfg = style.getCaseConfig();
         caseCfg.setKeywords((CaseOption) keywordCaseCombo.getSelectedItem());
-        caseCfg.setFunctions((CaseOption) functionCaseCombo.getSelectedItem());
-        caseCfg.setDataTypes((CaseOption) dataTypeCaseCombo.getSelectedItem());
-        caseCfg.setIdentifiers((CaseOption) identifierCaseCombo.getSelectedItem());
+        caseCfg.setFunctions(getEnumAdv(AdvancedSettingId.FUNCTION_CASE, CaseOption.class));
+        caseCfg.setDataTypes(getEnumAdv(AdvancedSettingId.DATA_TYPE_CASE, CaseOption.class));
+        caseCfg.setIdentifiers(getEnumAdv(AdvancedSettingId.IDENTIFIER_CASE, CaseOption.class));
 
         SqlFormatterConfig.NewlinesConfig nl = style.getNewlines();
-        nl.setMajorClauses(majorClausesCheckBox.isSelected());
+        nl.setMajorClauses(getBoolAdv(AdvancedSettingId.MAJOR_CLAUSES));
         nl.setSelectColumns((SelectColumnsMode) selectColumnsCombo.getSelectedItem());
         nl.setInsertColumns((SelectColumnsMode) insertColumnsCombo.getSelectedItem());
-        nl.setInsertWidthMode((InsertWidthMode) insertWidthModeCombo.getSelectedItem());
-        nl.setInsertMaxLineLength(insertMaxLineLengthSpinner.getNumber());
-        nl.setCommaPosition((CommaPosition) commaPositionCombo.getSelectedItem());
+        nl.setInsertWidthMode(getEnumAdv(AdvancedSettingId.INSERT_WIDTH_MODE, InsertWidthMode.class));
+        nl.setInsertMaxLineLength(getIntAdv(AdvancedSettingId.INSERT_MAX_LINE_LENGTH));
+        nl.setCommaPosition(getEnumAdv(AdvancedSettingId.COMMA_POSITION, CommaPosition.class));
         nl.setJoinBreak(joinBreakCheckBox.isSelected());
-        nl.setJoinOnNewLine(joinOnNewLineCheckBox.isSelected());
+        nl.setJoinOnNewLine(getBoolAdv(AdvancedSettingId.JOIN_ON_NEW_LINE));
         nl.setLogicalOperator((OperatorPosition) logicalOperatorCombo.getSelectedItem());
         nl.setSubqueryNewline(subqueryNewlineCheckBox.isSelected());
+        nl.setWindowOverWrap(getEnumAdv(AdvancedSettingId.WINDOW_OVER_WRAP, SelectColumnsMode.class));
 
         SqlFormatterConfig.AlignmentConfig align = style.getAlignment();
-        align.setKeywords((KeywordAlignment) keywordAlignmentCombo.getSelectedItem());
-        align.setAliases(alignAliasesCheckBox.isSelected());
-        align.setOperators(alignOperatorsCheckBox.isSelected());
-        align.setParenOpen((ParenOpenAlignment) parenOpenAlignmentCombo.getSelectedItem());
-        align.setParenClose((ParenCloseAlignment) parenCloseAlignmentCombo.getSelectedItem());
+        align.setKeywords(getEnumAdv(AdvancedSettingId.KEYWORD_ALIGNMENT, KeywordAlignment.class));
+        align.setAliases(getBoolAdv(AdvancedSettingId.ALIGN_ALIASES));
+        align.setOperators(getBoolAdv(AdvancedSettingId.ALIGN_OPERATORS));
+        align.setParenOpen(getEnumAdv(AdvancedSettingId.PAREN_OPEN_ALIGNMENT, ParenOpenAlignment.class));
+        align.setParenClose(getEnumAdv(AdvancedSettingId.PAREN_CLOSE_ALIGNMENT, ParenCloseAlignment.class));
 
         SqlFormatterConfig.MybatisConfig mybatis = cfg.getMybatis();
-        mybatis.setPreservePlaceholders(preservePlaceholdersCheckBox.isSelected());
+        mybatis.setPreservePlaceholders(getBoolAdv(AdvancedSettingId.PRESERVE_PLACEHOLDERS));
         mybatis.setFormatDynamicTags(formatDynamicTagsCheckBox.isSelected());
-        mybatis.setDynamicTagAlignment((DynamicTagAlignment) dynamicTagAlignmentCombo.getSelectedItem());
+        mybatis.setDynamicTagAlignment(getEnumAdv(AdvancedSettingId.DYNAMIC_TAG_ALIGNMENT, DynamicTagAlignment.class));
+        mybatis.setBranchTagBodyIndent(getEnumAdv(AdvancedSettingId.BRANCH_TAG_BODY_INDENT, DynamicTagBodyIndent.class));
+        mybatis.setContainerTagBodyIndent(getEnumAdv(AdvancedSettingId.CONTAINER_TAG_BODY_INDENT, DynamicTagBodyIndent.class));
         mybatis.setFormatAnnotationSql(formatAnnotationSqlCheckBox.isSelected());
-        mybatis.setAnnotationSqlStyle((AnnotationSqlStyle) annotationSqlStyleCombo.getSelectedItem());
+        mybatis.setAnnotationSqlStyle(getEnumAdv(AdvancedSettingId.ANNOTATION_SQL_STYLE, AnnotationSqlStyle.class));
 
         return cfg;
     }
@@ -1053,10 +1029,398 @@ public class SqlFormatterSettingsPanel {
     public SqlFormatterSettingsState toSettingsState() {
         SqlFormatterSettingsState state = new SqlFormatterSettingsState();
         state.applyFrom(toSqlFormatterConfig());
+        String orderVal = getStringAdv(AdvancedSettingId.CONFIG_FILE_ORDER);
         state.setConfigFileOrder(ConfigLoader.formatConfigFileDiscoveryOrder(
-            ConfigLoader.parseConfigFileDiscoveryOrder(configFileOrderField.getText())
+            ConfigLoader.parseConfigFileDiscoveryOrder(orderVal)
         ));
         return state;
+    }
+
+    private boolean getBoolAdv(AdvancedSettingId id) {
+        return Boolean.TRUE.equals(advancedValues.get(id));
+    }
+
+    private int getIntAdv(AdvancedSettingId id) {
+        Object val = advancedValues.get(id);
+        return val instanceof Number ? ((Number) val).intValue() : id.min;
+    }
+
+    private <E extends Enum<E>> E getEnumAdv(AdvancedSettingId id, Class<E> enumClass) {
+        Object val = advancedValues.get(id);
+        if (enumClass.isInstance(val)) {
+            return enumClass.cast(val);
+        }
+        return enumClass.getEnumConstants()[0];
+    }
+
+    private String getStringAdv(AdvancedSettingId id) {
+        Object val = advancedValues.get(id);
+        return val == null ? "" : String.valueOf(val);
+    }
+
+    private enum AdvancedValueType {
+        BOOLEAN,
+        INT,
+        ENUM,
+        STRING
+    }
+
+    private enum AdvancedSettingId {
+        USE_TABS("style.useTabs", "sqlFormatter.checkbox.useTabs", "sqlFormatter.advanced.desc.useTabs",
+            AdvancedValueType.BOOLEAN, true, 0, 0, null, null),
+        MAX_LINE_LENGTH("style.maxLineLength", "sqlFormatter.label.maxLineLength", "sqlFormatter.advanced.desc.maxLineLength",
+            AdvancedValueType.INT, true, 20, 500, null, null),
+        PRESERVE_BLANK_LINES("style.preserveBlankLines", "sqlFormatter.checkbox.preserveBlankLines", "sqlFormatter.advanced.desc.preserveBlankLines",
+            AdvancedValueType.BOOLEAN, true, 0, 0, null, null),
+        SEMICOLON("style.semicolon", "sqlFormatter.label.semicolon", "sqlFormatter.advanced.desc.semicolon",
+            AdvancedValueType.ENUM, true, 0, 0, SemicolonMode.class, "sqlFormatter.enum.semicolon."),
+        FUNCTION_CASE("style.case.functions", "sqlFormatter.label.functionCase", "sqlFormatter.advanced.desc.functionCase",
+            AdvancedValueType.ENUM, true, 0, 0, CaseOption.class, "sqlFormatter.enum.case."),
+        DATA_TYPE_CASE("style.case.dataTypes", "sqlFormatter.label.dataTypeCase", "sqlFormatter.advanced.desc.dataTypeCase",
+            AdvancedValueType.ENUM, true, 0, 0, CaseOption.class, "sqlFormatter.enum.case."),
+        IDENTIFIER_CASE("style.case.identifiers", "sqlFormatter.label.identifierCase", "sqlFormatter.advanced.desc.identifierCase",
+            AdvancedValueType.ENUM, true, 0, 0, CaseOption.class, "sqlFormatter.enum.case."),
+        MAJOR_CLAUSES("style.newlines.majorClauses", "sqlFormatter.checkbox.majorClauses", "sqlFormatter.advanced.desc.majorClauses",
+            AdvancedValueType.BOOLEAN, true, 0, 0, null, null),
+        INSERT_WIDTH_MODE("style.newlines.insertWidthMode", "sqlFormatter.label.insertWidthMode", "sqlFormatter.advanced.desc.insertWidthMode",
+            AdvancedValueType.ENUM, true, 0, 0, InsertWidthMode.class, "sqlFormatter.enum.insertWidthMode."),
+        INSERT_MAX_LINE_LENGTH("style.newlines.insertMaxLineLength", "sqlFormatter.label.insertMaxLineLength", "sqlFormatter.advanced.desc.insertMaxLineLength",
+            AdvancedValueType.INT, true, 20, 500, null, null),
+        COMMA_POSITION("style.newlines.commaPosition", "sqlFormatter.label.commaPosition", "sqlFormatter.advanced.desc.commaPosition",
+            AdvancedValueType.ENUM, true, 0, 0, CommaPosition.class, "sqlFormatter.enum.commaPosition."),
+        JOIN_ON_NEW_LINE("style.newlines.joinOnNewLine", "sqlFormatter.checkbox.joinOnNewLine", "sqlFormatter.advanced.desc.joinOnNewLine",
+            AdvancedValueType.BOOLEAN, true, 0, 0, null, null),
+        WINDOW_OVER_WRAP("style.newlines.windowOverWrap", "sqlFormatter.label.windowOverWrap", "sqlFormatter.advanced.desc.windowOverWrap",
+            AdvancedValueType.ENUM, true, 0, 0, SelectColumnsMode.class, "sqlFormatter.enum.selectColumns."),
+        KEYWORD_ALIGNMENT("style.alignment.keywords", "sqlFormatter.label.keywordAlignment", "sqlFormatter.advanced.desc.keywordAlignment",
+            AdvancedValueType.ENUM, true, 0, 0, KeywordAlignment.class, "sqlFormatter.enum.keywordAlignment."),
+        ALIGN_ALIASES("style.alignment.aliases", "sqlFormatter.checkbox.alignAliases", "sqlFormatter.advanced.desc.alignAliases",
+            AdvancedValueType.BOOLEAN, true, 0, 0, null, null),
+        ALIGN_OPERATORS("style.alignment.operators", "sqlFormatter.checkbox.alignOperators", "sqlFormatter.advanced.desc.alignOperators",
+            AdvancedValueType.BOOLEAN, true, 0, 0, null, null),
+        PAREN_OPEN_ALIGNMENT("style.alignment.parenOpen", "sqlFormatter.label.parenOpenAlignment", "sqlFormatter.advanced.desc.parenOpenAlignment",
+            AdvancedValueType.ENUM, true, 0, 0, ParenOpenAlignment.class, "sqlFormatter.enum.parenOpenAlignment."),
+        PAREN_CLOSE_ALIGNMENT("style.alignment.parenClose", "sqlFormatter.label.parenCloseAlignment", "sqlFormatter.advanced.desc.parenCloseAlignment",
+            AdvancedValueType.ENUM, true, 0, 0, ParenCloseAlignment.class, "sqlFormatter.enum.parenCloseAlignment."),
+        PRESERVE_PLACEHOLDERS("mybatis.preservePlaceholders", "sqlFormatter.checkbox.preservePlaceholders", "sqlFormatter.advanced.desc.preservePlaceholders",
+            AdvancedValueType.BOOLEAN, false, 0, 0, null, null),
+        DYNAMIC_TAG_ALIGNMENT("mybatis.dynamicTagAlignment", "sqlFormatter.label.dynamicTagAlignment", "sqlFormatter.advanced.desc.dynamicTagAlignment",
+            AdvancedValueType.ENUM, false, 0, 0, DynamicTagAlignment.class, "sqlFormatter.enum.dynamicTagAlignment."),
+        BRANCH_TAG_BODY_INDENT("mybatis.branchTagBodyIndent", "sqlFormatter.label.branchTagBodyIndent", "sqlFormatter.advanced.desc.branchTagBodyIndent",
+            AdvancedValueType.ENUM, false, 0, 0, DynamicTagBodyIndent.class, "sqlFormatter.enum.dynamicTagBodyIndent."),
+        CONTAINER_TAG_BODY_INDENT("mybatis.containerTagBodyIndent", "sqlFormatter.label.containerTagBodyIndent", "sqlFormatter.advanced.desc.containerTagBodyIndent",
+            AdvancedValueType.ENUM, false, 0, 0, DynamicTagBodyIndent.class, "sqlFormatter.enum.dynamicTagBodyIndent."),
+        ANNOTATION_SQL_STYLE("mybatis.annotationSqlStyle", "sqlFormatter.label.annotationSqlStyle", "sqlFormatter.advanced.desc.annotationSqlStyle",
+            AdvancedValueType.ENUM, false, 0, 0, AnnotationSqlStyle.class, "sqlFormatter.enum.annotationSqlStyle."),
+        CONFIG_FILE_ORDER("configFileOrder", "sqlFormatter.label.configFileOrder", "sqlFormatter.advanced.desc.configFileOrder",
+            AdvancedValueType.STRING, false, 0, 0, null, null);
+
+        final String yamlKey;
+        final String nameKey;
+        final String descKey;
+        final AdvancedValueType type;
+        final boolean presetControlled;
+        final int min;
+        final int max;
+        final @Nullable Class<? extends Enum<?>> enumClass;
+        final @Nullable String enumI18nPrefix;
+
+        AdvancedSettingId(String yamlKey,
+                          String nameKey,
+                          String descKey,
+                          AdvancedValueType type,
+                          boolean presetControlled,
+                          int min,
+                          int max,
+                          @Nullable Class<? extends Enum<?>> enumClass,
+                          @Nullable String enumI18nPrefix) {
+            this.yamlKey = yamlKey;
+            this.nameKey = nameKey;
+            this.descKey = descKey;
+            this.type = type;
+            this.presetControlled = presetControlled;
+            this.min = min;
+            this.max = max;
+            this.enumClass = enumClass;
+            this.enumI18nPrefix = enumI18nPrefix;
+        }
+
+        String displayName() {
+            String raw = MybatisXBundle.message(nameKey).trim();
+            if (raw.endsWith(":") || raw.endsWith("：")) {
+                return raw.substring(0, raw.length() - 1).trim();
+            }
+            return raw;
+        }
+
+        String description() {
+            return MybatisXBundle.message(descKey);
+        }
+
+        String formatEnum(Object value) {
+            if (value instanceof Enum<?> e && enumI18nPrefix != null) {
+                return MybatisXBundle.message(enumI18nPrefix + e.name());
+            }
+            return value == null ? "" : String.valueOf(value);
+        }
+
+        Object extractFrom(ResolvedFormatConfig cfg, @Nullable String configFileOrder) {
+            return switch (this) {
+                case USE_TABS -> cfg.isUseTabs();
+                case MAX_LINE_LENGTH -> cfg.getMaxLineLength();
+                case PRESERVE_BLANK_LINES -> cfg.isPreserveBlankLines();
+                case SEMICOLON -> cfg.getSemicolon();
+                case FUNCTION_CASE -> cfg.getFunctionCase();
+                case DATA_TYPE_CASE -> cfg.getDataTypeCase();
+                case IDENTIFIER_CASE -> cfg.getIdentifierCase();
+                case MAJOR_CLAUSES -> cfg.isMajorClauses();
+                case INSERT_WIDTH_MODE -> cfg.getInsertWidthMode();
+                case INSERT_MAX_LINE_LENGTH -> cfg.getInsertMaxLineLength();
+                case COMMA_POSITION -> cfg.getCommaPosition();
+                case JOIN_ON_NEW_LINE -> cfg.isJoinOnNewLine();
+                case WINDOW_OVER_WRAP -> cfg.getWindowOverWrap();
+                case KEYWORD_ALIGNMENT -> cfg.getKeywordAlignment();
+                case ALIGN_ALIASES -> cfg.isAlignAliases();
+                case ALIGN_OPERATORS -> cfg.isAlignOperators();
+                case PAREN_OPEN_ALIGNMENT -> cfg.getParenOpenAlignment();
+                case PAREN_CLOSE_ALIGNMENT -> cfg.getParenCloseAlignment();
+                case PRESERVE_PLACEHOLDERS -> cfg.isPreservePlaceholders();
+                case DYNAMIC_TAG_ALIGNMENT -> cfg.getDynamicTagAlignment();
+                case BRANCH_TAG_BODY_INDENT -> cfg.getBranchTagBodyIndent();
+                case CONTAINER_TAG_BODY_INDENT -> cfg.getContainerTagBodyIndent();
+                case ANNOTATION_SQL_STYLE -> cfg.getAnnotationSqlStyle();
+                case CONFIG_FILE_ORDER -> configFileOrder == null
+                    ? ConfigLoader.formatConfigFileDiscoveryOrder(ConfigLoader.parseConfigFileDiscoveryOrder(null))
+                    : configFileOrder;
+            };
+        }
+    }
+
+    private final class AdvancedSettingsTableModel extends AbstractTableModel {
+        private final String[] columnKeys = {
+            "sqlFormatter.advanced.column.name",
+            "sqlFormatter.advanced.column.description",
+            "sqlFormatter.advanced.column.value"
+        };
+        private final List<AdvancedSettingId> visibleRows = new ArrayList<>(Arrays.asList(AdvancedSettingId.values()));
+
+        void refreshFilter() {
+            String query = advancedSearchField.getText() == null
+                ? ""
+                : advancedSearchField.getText().trim().toLowerCase(Locale.ROOT);
+            visibleRows.clear();
+            for (AdvancedSettingId id : AdvancedSettingId.values()) {
+                if (query.isEmpty()
+                    || id.displayName().toLowerCase(Locale.ROOT).contains(query)
+                    || id.description().toLowerCase(Locale.ROOT).contains(query)
+                    || id.yamlKey.toLowerCase(Locale.ROOT).contains(query)) {
+                    visibleRows.add(id);
+                }
+            }
+            fireTableDataChanged();
+        }
+
+        AdvancedSettingId getSettingAt(int row) {
+            return visibleRows.get(row);
+        }
+
+        boolean isModifiedFromBaseline(AdvancedSettingId id) {
+            StylePreset preset = (StylePreset) presetCombo.getSelectedItem();
+            ResolvedFormatConfig baseline = SqlFormatterConfig.presetDefaults(preset == null ? StylePreset.STANDARD : preset);
+            String defaultOrder = ConfigLoader.formatConfigFileDiscoveryOrder(ConfigLoader.parseConfigFileDiscoveryOrder(null));
+            Object baselineVal = id.extractFrom(baseline, defaultOrder);
+            return !Objects.equals(advancedValues.get(id), baselineVal);
+        }
+
+        @Override
+        public int getRowCount() {
+            return visibleRows.size();
+        }
+
+        @Override
+        public int getColumnCount() {
+            return columnKeys.length;
+        }
+
+        @Override
+        public String getColumnName(int column) {
+            return MybatisXBundle.message(columnKeys[column]);
+        }
+
+        @Override
+        public boolean isCellEditable(int rowIndex, int columnIndex) {
+            return columnIndex == 2 && rowIndex >= 0 && rowIndex < visibleRows.size()
+                && isAdvancedSettingEnabled(visibleRows.get(rowIndex));
+        }
+
+        @Override
+        public Object getValueAt(int rowIndex, int columnIndex) {
+            AdvancedSettingId id = visibleRows.get(rowIndex);
+            return switch (columnIndex) {
+                case 0 -> id.displayName();
+                case 1 -> id.description();
+                case 2 -> advancedValues.get(id);
+                default -> "";
+            };
+        }
+
+        @Override
+        public void setValueAt(Object aValue, int rowIndex, int columnIndex) {
+            if (columnIndex != 2 || rowIndex < 0 || rowIndex >= visibleRows.size()) {
+                return;
+            }
+            AdvancedSettingId id = visibleRows.get(rowIndex);
+            Object normalized = switch (id.type) {
+                case BOOLEAN -> Boolean.TRUE.equals(aValue);
+                case INT -> {
+                    int parsed = aValue instanceof Number n ? n.intValue() : Integer.parseInt(String.valueOf(aValue).trim());
+                    yield Math.max(id.min, Math.min(id.max, parsed));
+                }
+                case ENUM -> aValue;
+                case STRING -> aValue == null ? "" : String.valueOf(aValue).trim();
+            };
+            advancedValues.put(id, normalized);
+            fireTableCellUpdated(rowIndex, 0);
+            fireTableCellUpdated(rowIndex, 2);
+            if (id == AdvancedSettingId.USE_TABS) {
+                updateIndentSizeLabel();
+            } else if (id == AdvancedSettingId.INSERT_WIDTH_MODE) {
+                fireTableDataChanged();
+            }
+            if (!updatingUi) {
+                updatePreview();
+            }
+        }
+    }
+
+    private void applyRowDisabledStyle(Component comp, JTable table, boolean isSelected, @Nullable AdvancedSettingId id) {
+        boolean rowEnabled = id == null || isAdvancedSettingEnabled(id);
+        comp.setEnabled(rowEnabled);
+        if (!rowEnabled) {
+            comp.setForeground(UIManager.getColor("Label.disabledForeground"));
+        } else {
+            comp.setForeground(isSelected ? table.getSelectionForeground() : table.getForeground());
+        }
+        if (comp instanceof JComponent jc && id != null) {
+            String disabledReason = getAdvancedDisabledReason(id);
+            jc.setToolTipText(disabledReason != null ? disabledReason : id.yamlKey);
+        }
+    }
+
+    private final class AdvancedNameCellRenderer extends DefaultTableCellRenderer {
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+            Component comp = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+            if (row >= 0 && row < advancedTableModel.getRowCount()) {
+                AdvancedSettingId id = advancedTableModel.getSettingAt(row);
+                boolean modified = advancedTableModel.isModifiedFromBaseline(id);
+                comp.setFont(comp.getFont().deriveFont(modified ? Font.BOLD : Font.PLAIN));
+                applyRowDisabledStyle(comp, table, isSelected, id);
+            }
+            return comp;
+        }
+    }
+
+    private final class AdvancedDescriptionCellRenderer extends DefaultTableCellRenderer {
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+            Component comp = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+            AdvancedSettingId id = (row >= 0 && row < advancedTableModel.getRowCount())
+                ? advancedTableModel.getSettingAt(row)
+                : null;
+            applyRowDisabledStyle(comp, table, isSelected, id);
+            return comp;
+        }
+    }
+
+    private final class AdvancedValueCellRenderer implements TableCellRenderer {
+        private final DefaultTableCellRenderer textRenderer = new DefaultTableCellRenderer();
+        private final JCheckBox checkBox = new JCheckBox();
+
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+            AdvancedSettingId id = (row >= 0 && row < advancedTableModel.getRowCount())
+                ? advancedTableModel.getSettingAt(row)
+                : null;
+            boolean rowEnabled = id == null || isAdvancedSettingEnabled(id);
+            if (id != null && id.type == AdvancedValueType.BOOLEAN) {
+                checkBox.setSelected(Boolean.TRUE.equals(value));
+                checkBox.setOpaque(true);
+                checkBox.setBackground(isSelected ? table.getSelectionBackground() : table.getBackground());
+                applyRowDisabledStyle(checkBox, table, isSelected, id);
+                checkBox.setEnabled(rowEnabled);
+                return checkBox;
+            }
+            String display = id != null && id.type == AdvancedValueType.ENUM
+                ? id.formatEnum(value)
+                : (value == null ? "" : String.valueOf(value));
+            Component comp = textRenderer.getTableCellRendererComponent(table, display, isSelected, hasFocus, row, column);
+            applyRowDisabledStyle(comp, table, isSelected, id);
+            return comp;
+        }
+    }
+
+    private final class AdvancedValueCellEditor extends AbstractCellEditor implements TableCellEditor {
+        private final JCheckBox checkBox = new JCheckBox();
+        private final ComboBox<Object> comboBox = new ComboBox<>();
+        private final JBIntSpinner intSpinner = new JBIntSpinner(100, 1, 500);
+        private final JBTextField textField = new JBTextField();
+        private @Nullable AdvancedSettingId currentId;
+
+        AdvancedValueCellEditor() {
+            checkBox.addActionListener(e -> stopCellEditing());
+            comboBox.addActionListener(e -> {
+                if (currentId != null && currentId.type == AdvancedValueType.ENUM) {
+                    stopCellEditing();
+                }
+            });
+        }
+
+        @Override
+        public Component getTableCellEditorComponent(JTable table, Object value, boolean isSelected, int row, int column) {
+            currentId = advancedTableModel.getSettingAt(row);
+            return switch (currentId.type) {
+                case BOOLEAN -> {
+                    checkBox.setSelected(Boolean.TRUE.equals(value));
+                    checkBox.setBackground(table.getSelectionBackground());
+                    yield checkBox;
+                }
+                case ENUM -> {
+                    Enum<?>[] constants = currentId.enumClass == null ? new Enum<?>[0] : currentId.enumClass.getEnumConstants();
+                    final AdvancedSettingId idRef = currentId;
+                    currentId = null;
+                    comboBox.setModel(new DefaultComboBoxModel<>(constants));
+                    comboBox.setRenderer(SimpleListCellRenderer.create("", idRef::formatEnum));
+                    comboBox.setSelectedItem(value);
+                    currentId = idRef;
+                    yield comboBox;
+                }
+                case INT -> {
+                    intSpinner.setMin(currentId.min);
+                    intSpinner.setMax(currentId.max);
+                    int val = value instanceof Number n ? n.intValue() : currentId.min;
+                    intSpinner.setNumber(Math.max(currentId.min, Math.min(currentId.max, val)));
+                    yield intSpinner;
+                }
+                case STRING -> {
+                    textField.setText(value == null ? "" : String.valueOf(value));
+                    yield textField;
+                }
+            };
+        }
+
+        @Override
+        public Object getCellEditorValue() {
+            if (currentId == null) {
+                return "";
+            }
+            return switch (currentId.type) {
+                case BOOLEAN -> checkBox.isSelected();
+                case ENUM -> comboBox.getSelectedItem();
+                case INT -> intSpinner.getNumber();
+                case STRING -> textField.getText();
+            };
+        }
     }
 
     private final class CustomDialectTableModel extends AbstractTableModel {

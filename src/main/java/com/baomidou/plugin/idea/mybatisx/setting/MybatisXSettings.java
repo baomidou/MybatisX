@@ -47,10 +47,6 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private Boolean enableSqlFormatter;
     /**
-     * 是否显示 "Format SQL (MyBatisX)" 菜单动作（默认开启，在 SQL Formatter 页面中控制）
-     */
-    private Boolean showFormatSqlAction;
-    /**
      * SQL 格式化全局配置
      */
     private SqlFormatterSettingsState sqlFormatter;
@@ -99,9 +95,6 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         }
         if (service.enableSqlFormatter == null) {
             service.enableSqlFormatter = Boolean.TRUE;
-        }
-        if (service.showFormatSqlAction == null) {
-            service.showFormatSqlAction = Boolean.TRUE;
         }
         if (service.sqlFormatter == null) {
             service.sqlFormatter = new SqlFormatterSettingsState();
@@ -153,10 +146,6 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
 
     public boolean isSqlFormatterEnabled() {
         return !Boolean.FALSE.equals(enableSqlFormatter);
-    }
-
-    public boolean isShowFormatSqlAction() {
-        return !Boolean.FALSE.equals(showFormatSqlAction);
     }
 
     public SqlFormatterSettingsState getSqlFormatter() {

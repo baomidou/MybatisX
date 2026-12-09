@@ -48,7 +48,6 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
         panel.applyTexts();
         panel.loadFrom(settings.getSqlFormatter());
         panel.setSqlFormattingEnabled(settings.isSqlFormatterEnabled());
-        panel.setShowFormatSqlAction(settings.isShowFormatSqlAction());
         return panel.getRootPanel();
     }
 
@@ -58,7 +57,6 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
             return false;
         }
         return panel.isSqlFormattingEnabled() != settings.isSqlFormatterEnabled()
-            || panel.isShowFormatSqlAction() != settings.isShowFormatSqlAction()
             || !panel.toSettingsState().normalized().equals(settings.getSqlFormatter().normalized());
     }
 
@@ -71,7 +69,6 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
             var cfg = panel.toSqlFormatterConfig();
             cfg.resolve();
             settings.setEnableSqlFormatter(panel.isSqlFormattingEnabled());
-            settings.setShowFormatSqlAction(panel.isShowFormatSqlAction());
             settings.getSqlFormatter().applyFrom(cfg);
             settings.getSqlFormatter().setConfigFileOrder(panel.toSettingsState().getConfigFileOrder());
         } catch (ConfigValidationException ex) {
@@ -85,7 +82,6 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
             panel.applyTexts();
             panel.loadFrom(settings.getSqlFormatter());
             panel.setSqlFormattingEnabled(settings.isSqlFormatterEnabled());
-            panel.setShowFormatSqlAction(settings.isShowFormatSqlAction());
         }
     }
 

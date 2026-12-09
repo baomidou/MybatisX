@@ -151,13 +151,16 @@ public class MybatisXLocalizationTest extends LightJavaCodeInsightFixtureTestCas
             SqlFormatterSettingsPanel formatterPanel = extractFormatterPanelViaConfigurable(formatterConfigurable);
             assertNotNull(formatterPanel);
             assertEquals("启用 SQL 格式化", extractField(formatterPanel, "enableSqlFormatCheckBox", JCheckBox.class).getText());
-            assertEquals("显示 \"格式化 SQL (MyBatisX)\" 菜单按钮", extractField(formatterPanel, "showFormatSqlActionCheckBox", JCheckBox.class).getText());
             assertEquals("重置为预设风格", extractField(formatterPanel, "resetPresetButton", JButton.class).getText());
-            assertEquals("复制为 .sqlformat", extractField(formatterPanel, "copyYamlButton", JButton.class).getText());
+            assertEquals("生成 .sqlformat", extractField(formatterPanel, "generateFileAction", javax.swing.Action.class).getValue(javax.swing.Action.NAME));
+            assertEquals("复制为 .sqlformat", extractField(formatterPanel, "copyYamlAction", javax.swing.Action.class).getValue(javax.swing.Action.NAME));
             JTabbedPane tabs = extractField(formatterPanel, "tabbedPane", JTabbedPane.class);
-            assertEquals("常规与大小写", tabs.getTitleAt(0));
-            assertEquals("布局与 MyBatis", tabs.getTitleAt(1));
-            assertEquals("自定义方言", tabs.getTitleAt(2));
+            assertEquals("基础设置", tabs.getTitleAt(0));
+            assertEquals("高级设置", tabs.getTitleAt(1));
+            TableModel advancedModel = extractField(formatterPanel, "advancedTableModel", TableModel.class);
+            assertEquals("配置项", advancedModel.getColumnName(0));
+            assertEquals("配置含义", advancedModel.getColumnName(1));
+            assertEquals("配置值", advancedModel.getColumnName(2));
             TableModel dialectModel = extractField(formatterPanel, "customDialectTableModel", TableModel.class);
             assertEquals("名称", dialectModel.getColumnName(0));
 
@@ -181,10 +184,12 @@ public class MybatisXLocalizationTest extends LightJavaCodeInsightFixtureTestCas
             assertEquals(PluginLanguage.ENGLISH, settings.getLanguageOption());
             assertEquals("SQL Formatter", formatterConfigurable.getDisplayName());
             assertEquals("Enable SQL Formatter", extractField(formatterPanel, "enableSqlFormatCheckBox", JCheckBox.class).getText());
-            assertEquals("Show \"Format SQL (MyBatisX)\" menu action", extractField(formatterPanel, "showFormatSqlActionCheckBox", JCheckBox.class).getText());
             assertEquals("Reset Style to Preset", extractField(formatterPanel, "resetPresetButton", JButton.class).getText());
-            assertEquals("Copy as .sqlformat", extractField(formatterPanel, "copyYamlButton", JButton.class).getText());
-            assertEquals("General & Case", tabs.getTitleAt(0));
+            assertEquals("Generate .sqlformat", extractField(formatterPanel, "generateFileAction", javax.swing.Action.class).getValue(javax.swing.Action.NAME));
+            assertEquals("Copy as .sqlformat", extractField(formatterPanel, "copyYamlAction", javax.swing.Action.class).getValue(javax.swing.Action.NAME));
+            assertEquals("Basic Settings", tabs.getTitleAt(0));
+            assertEquals("Advanced Settings", tabs.getTitleAt(1));
+            assertEquals("Setting", advancedModel.getColumnName(0));
             assertEquals("Name", dialectModel.getColumnName(0));
 
             formatPresentation = myFixture.testAction(new FormatSqlAction());
