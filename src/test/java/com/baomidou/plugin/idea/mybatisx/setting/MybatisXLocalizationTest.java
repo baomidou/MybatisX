@@ -137,7 +137,6 @@ public class MybatisXLocalizationTest extends LightJavaCodeInsightFixtureTestCas
             assertEquals("默认", form.defaultRadioButton.getText());
             assertEquals("是", form.yesRadioButton.getText());
             assertEquals("否", form.noRadioButton.getText());
-            assertEquals("JDK 17+ 文本块 (\"\"\" ... \"\"\")", form.jdk17PlusRadioButton.getText());
             assertEquals("JPA Optional 模式", form.jpaOptionalLabel.getText());
             assertEquals("开", form.jpaOptionalOnRadioButton.getText());
             assertEquals("关", form.jpaOptionalOffRadioButton.getText());

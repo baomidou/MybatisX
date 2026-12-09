@@ -91,9 +91,18 @@ public final class SqlFormatterCli {
     public static int execute(String[] args, PrintStream out, PrintStream err) {
         try {
             CliOptions opts = parseArgs(args);
+            List<String> configWarnings = new ArrayList<>();
             SqlFormatterConfig config;
             if (opts.configPath != null) {
-                config = ConfigLoader.load(opts.configPath);
+                if (opts.strict) {
+                    config = ConfigLoader.load(opts.configPath, true);
+                } else {
+                    ConfigLoader.LoadResult loaded = ConfigLoader.loadWithWarnings(opts.configPath);
+                    config = loaded.getConfig();
+                    for (String w : loaded.getWarnings()) {
+                        configWarnings.add(opts.configPath + ": " + w);
+                    }
+                }
             } else {
                 Path cwd = Paths.get("").toAbsolutePath().normalize();
                 Path firstTarget = opts.targets.isEmpty() ? null : opts.targets.get(0).toAbsolutePath().normalize();
@@ -102,9 +111,22 @@ public final class SqlFormatterCli {
                     Path targetDir = Files.isDirectory(firstTarget) ? firstTarget : firstTarget.getParent();
                     discovered.addAll(ConfigLoader.discoverProjectConfigFiles(targetDir, null));
                 }
-                config = discovered.isEmpty()
-                    ? SqlFormatterConfig.defaults()
-                    : ConfigLoader.loadMerged(SqlFormatterConfig.defaults(), discovered.toArray(new Path[0]));
+                config = SqlFormatterConfig.defaults();
+                for (Path cfgFile : discovered) {
+                    if (cfgFile != null && Files.isRegularFile(cfgFile)) {
+                        if (opts.strict) {
+                            SqlFormatterConfig overlay = ConfigLoader.load(cfgFile, true);
+                            config = SqlFormatterConfig.merge(config, overlay);
+                        } else {
+                            ConfigLoader.LoadResult overlay = ConfigLoader.loadWithWarnings(cfgFile);
+                            config = SqlFormatterConfig.merge(config, overlay.getConfig());
+                            for (String w : overlay.getWarnings()) {
+                                configWarnings.add(cfgFile + ": " + w);
+                            }
+                        }
+                    }
+                }
+                config.resolve();
             }
 
             if (opts.dialect != null && !opts.dialect.isBlank()) {
@@ -116,6 +138,7 @@ public final class SqlFormatterCli {
 
             SqlFormatterFacade facade = new SqlFormatterFacade(config);
             ExecutionReport report = runBatch(opts, facade);
+            report.warnings.addAll(0, configWarnings);
 
             for (String w : report.warnings) {
                 err.println("[WARN] " + w);
@@ -251,6 +274,7 @@ public final class SqlFormatterCli {
         public Path configPath;
         public String dialect;
         public String preset;
+        public boolean strict;
         public List<Path> targets = new ArrayList<>();
         public List<String> includes = new ArrayList<>(List.of("*.sql", "*.xml", "**/*.sql", "**/*.xml"));
         public List<String> excludes = new ArrayList<>(List.of("**/build/**", "**/.gradle/**", "**/.git/**", "**/.idea/**"));
@@ -289,6 +313,7 @@ public final class SqlFormatterCli {
                     }
                     case "--dialect" -> opts.dialect = value;
                     case "--preset" -> opts.preset = value;
+                    case "--strict" -> opts.strict = true;
                     case "--target" -> {
                         if (value != null && !value.isBlank()) {
                             for (String part : value.split(",")) {

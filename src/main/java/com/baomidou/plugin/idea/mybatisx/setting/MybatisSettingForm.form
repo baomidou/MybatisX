@@ -150,31 +150,6 @@
               <text value="No"/>
             </properties>
           </component>
-          <component id="e3f10" class="javax.swing.JLabel" binding="annotationSqlLabel">
-            <constraints>
-              <grid row="7" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
-            </constraints>
-            <properties>
-              <text value="Annotation SQL"/>
-            </properties>
-          </component>
-          <component id="e3f11" class="javax.swing.JRadioButton" binding="beforeJdk17RadioButton">
-            <constraints>
-              <grid row="7" column="1" row-span="1" col-span="1" vsize-policy="0" hsize-policy="3" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
-            </constraints>
-            <properties>
-              <text value="Before JDK 17 (&quot;...&quot; + &quot;...&quot;)"/>
-            </properties>
-          </component>
-          <component id="e3f12" class="javax.swing.JRadioButton" binding="jdk17PlusRadioButton">
-            <constraints>
-              <grid row="7" column="2" row-span="1" col-span="1" vsize-policy="0" hsize-policy="3" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
-            </constraints>
-            <properties>
-              <selected value="true"/>
-              <text value="JDK 17+ (&quot;&quot;&quot; ... &quot;&quot;&quot;)"/>
-            </properties>
-          </component>
           <component id="f2b10" class="javax.swing.JLabel" binding="jpaOptionalLabel">
             <constraints>
               <grid row="8" column="0" row-span="1" col-span="1" vsize-policy="0" hsize-policy="0" anchor="8" fill="0" indent="0" use-parent-layout="false"/>
@@ -227,10 +202,6 @@
     <group name="forceFindFieldGroup">
       <member id="2c996"/>
       <member id="ab079"/>
-    </group>
-    <group name="annotationJdkGroup">
-      <member id="e3f11"/>
-      <member id="e3f12"/>
     </group>
     <group name="jpaOptionalGroup">
       <member id="f2b11"/>

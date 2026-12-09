@@ -1,11 +1,15 @@
 package com.baomidou.plugin.idea.mybatisx.smartjpa.operate.generate;
 
 import com.baomidou.plugin.idea.mybatisx.dom.model.Mapper;
+import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterProjectResolver;
+import com.baomidou.plugin.idea.mybatisx.format.config.AnnotationSqlStyle;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.common.MapperClassGenerateFactory;
 import com.baomidou.plugin.idea.mybatisx.smartjpa.component.TxField;
 import com.intellij.openapi.project.Project;
+import com.intellij.pom.java.LanguageLevel;
 import com.intellij.psi.PsiClass;
+import com.intellij.psi.util.PsiUtil;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
@@ -64,11 +68,62 @@ public class MybatisAnnotationGenerator implements Generator {
 
     private String formatAnnotation(String annotationName, String value) {
         String text = "<script>" + value + "</script>";
-        if (MybatisXSettings.getInstance().isUseJdk17TextBlock()) {
-            String escaped = text.replace("\"\"\"", "\\\"\"\"");
-            return "@" + annotationName + "(\"\"\"\n" + escaped + "\n\"\"\")";
+        AnnotationSqlStyle style = resolveEffectiveAnnotationStyle();
+        return switch (style) {
+            case TEXT_BLOCK -> {
+                String escaped = text.replace("\"\"\"", "\\\"\"\"");
+                yield "@" + annotationName + "(\"\"\"\n" + escaped + "\n\"\"\")";
+            }
+            case STRING_ARRAY -> "@" + annotationName + "(" + renderStringArray(text) + ")";
+            case STRING_CONCAT, PRESERVE -> "@" + annotationName + "(\"" + wrappedText(text) + "\")";
+        };
+    }
+
+    private AnnotationSqlStyle resolveEffectiveAnnotationStyle() {
+        AnnotationSqlStyle configured = SqlFormatterProjectResolver.resolve(project)
+            .getConfig().resolve().getAnnotationSqlStyle();
+        boolean textBlocksSupported = isTextBlockSupported();
+        if (configured == AnnotationSqlStyle.PRESERVE) {
+            if (Boolean.FALSE.equals(MybatisXSettings.getInstance().getUseJdk17TextBlock())) {
+                return AnnotationSqlStyle.STRING_CONCAT;
+            }
+            return textBlocksSupported ? AnnotationSqlStyle.TEXT_BLOCK : AnnotationSqlStyle.STRING_CONCAT;
         }
-        return "@" + annotationName + "(\"" + wrappedText(text) + "\")";
+        if (configured == AnnotationSqlStyle.TEXT_BLOCK && !textBlocksSupported) {
+            return AnnotationSqlStyle.STRING_CONCAT;
+        }
+        return configured;
+    }
+
+    private boolean isTextBlockSupported() {
+        try {
+            LanguageLevel level;
+            if (mapperClassGenerateFactory != null && mapperClassGenerateFactory.getMapperClass() != null) {
+                level = PsiUtil.getLanguageLevel(mapperClassGenerateFactory.getMapperClass());
+            } else if (mapper != null && mapper.getXmlTag() != null) {
+                level = PsiUtil.getLanguageLevel(mapper.getXmlTag());
+            } else {
+                level = PsiUtil.getLanguageLevel(project);
+            }
+            return level.isAtLeast(LanguageLevel.JDK_15);
+        } catch (RuntimeException ignored) {
+            return true;
+        }
+    }
+
+    private String renderStringArray(String text) {
+        String escaped = text.replace("\"", "\\\"");
+        String[] split = escaped.split("\n", -1);
+        StringBuilder sb = new StringBuilder("{\n");
+        for (int i = 0; i < split.length; i++) {
+            sb.append('"').append(split[i]).append('"');
+            if (i < split.length - 1) {
+                sb.append(',');
+            }
+            sb.append('\n');
+        }
+        sb.append('}');
+        return sb.toString();
     }
 
     private String wrappedText(String text) {

@@ -55,7 +55,7 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private SqlFormatterSettingsState sqlFormatter;
     /**
-     * Annotation 生成 SQL 时是否使用 JDK 17+ Text Block（"""）语法（默认开启）
+     * @deprecated Unified into {@code sqlFormatter.annotationSqlStyle}; kept for XML migration compatibility.
      */
     private Boolean useJdk17TextBlock;
     /**
@@ -105,9 +105,6 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         }
         if (service.sqlFormatter == null) {
             service.sqlFormatter = new SqlFormatterSettingsState();
-        }
-        if (service.useJdk17TextBlock == null) {
-            service.useJdk17TextBlock = Boolean.TRUE;
         }
         if (service.jpaOptionalMode == null) {
             service.jpaOptionalMode = Boolean.FALSE;
@@ -177,7 +174,17 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
 
     @Override
     public void loadState(@NotNull MybatisXSettings state) {
+        Boolean legacyFlag = state.getUseJdk17TextBlock();
         XmlSerializerUtil.copyBean(state, this);
+        // One-time silent migration from legacy useJdk17TextBlock=false to unified annotationSqlStyle
+        if (Boolean.FALSE.equals(this.useJdk17TextBlock) || Boolean.FALSE.equals(legacyFlag)) {
+            if (getSqlFormatter().getAnnotationSqlStyle() == null) {
+                getSqlFormatter().setAnnotationSqlStyle(
+                    com.baomidou.plugin.idea.mybatisx.format.config.AnnotationSqlStyle.STRING_CONCAT.name()
+                );
+            }
+            this.useJdk17TextBlock = null;
+        }
     }
 
     public enum MapperIcon {

@@ -153,4 +153,34 @@ public class ConfigLoaderTest {
         String json = "{\"style\": {\"preset\": \"unknown_preset\"}}";
         ConfigLoader.loadFromJson(json);
     }
+
+    @Test
+    public void testUnknownKeysEmitSpellcheckWarningsWithoutBlockingValidFieldsAndThrowInStrictMode() {
+        String yamlWithTypos = """
+            dialect: mysql
+            indentSize: 2
+            style:
+              indent_size: 2
+              case:
+                keyword: lower
+            mybatis:
+              dynamicTagAlign: with_sql
+            """;
+
+        ConfigLoader.LoadResult res = ConfigLoader.loadAutoWithWarnings(yamlWithTypos, ".sqlformat");
+        assertEquals("mysql", res.getConfig().resolve().getDialect());
+        List<String> warnings = res.getWarnings();
+        assertEquals(4, warnings.size());
+        assertTrue(warnings.stream().anyMatch(w -> w.contains("indentSize") && w.contains("style.indentSize")));
+        assertTrue(warnings.stream().anyMatch(w -> w.contains("style.indent_size") && w.contains("style.indentSize")));
+        assertTrue(warnings.stream().anyMatch(w -> w.contains("style.case.keyword") && w.contains("style.case.keywords")));
+        assertTrue(warnings.stream().anyMatch(w -> w.contains("mybatis.dynamicTagAlign") && w.contains("mybatis.dynamicTagAlignment")));
+
+        try {
+            ConfigLoader.loadAuto(yamlWithTypos, ".sqlformat", true);
+            org.junit.Assert.fail("Expected ConfigValidationException in strict mode");
+        } catch (ConfigValidationException expected) {
+            assertTrue(expected.getMessage().contains("Unknown key"));
+        }
+    }
 }

@@ -115,6 +115,26 @@ public class MybatisAnnotationGeneratorTest extends LightJavaCodeInsightFixtureT
             deleteText.contains("@Delete(\"<script>\"") && deleteText.contains("+ \"</script>\""));
     }
 
+    @Test
+    public void testJavaAnnotationGenerationHonorsUnifiedAnnotationSqlStyle() {
+        String prevStyle = MybatisXSettings.getInstance().getSqlFormatter().getAnnotationSqlStyle();
+        try {
+            MybatisXSettings.getInstance().getSqlFormatter().setAnnotationSqlStyle("STRING_ARRAY");
+            String arrayText = generateMethodInJavaMapper("selectByTitle",
+                gen -> gen.generateSelect("selectByTitle", "\nselect id, title\nfrom blog\n", true, null, "java.lang.String", Collections.emptyList(), null));
+            assertTrue("Expected @Select string array style, got:\n" + arrayText,
+                arrayText.contains("@Select({") && arrayText.contains("\"select id, title\","));
+
+            MybatisXSettings.getInstance().getSqlFormatter().setAnnotationSqlStyle("STRING_CONCAT");
+            String concatText = generateMethodInJavaMapper("deleteBlog",
+                gen -> gen.generateDelete("deleteBlog", "\ndelete from blog\nwhere id = #{id}\n"));
+            assertTrue("Expected @Delete string concatenation style, got:\n" + concatText,
+                concatText.contains("@Delete(\"<script>\"") && concatText.contains("+ \"delete from blog\""));
+        } finally {
+            MybatisXSettings.getInstance().getSqlFormatter().setAnnotationSqlStyle(prevStyle);
+        }
+    }
+
     private String generateMethodInJavaMapper(String methodName, java.util.function.Consumer<MybatisAnnotationGenerator> action) {
         myFixture.configureByText(methodName + "Mapper.java",
             "package com.example;\n\n" +

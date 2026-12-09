@@ -3,6 +3,7 @@ package com.baomidou.plugin.idea.mybatisx.setting;
 import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterFacade;
 import com.baomidou.plugin.idea.mybatisx.format.config.AnnotationSqlStyle;
 import com.baomidou.plugin.idea.mybatisx.format.config.CaseOption;
+import com.baomidou.plugin.idea.mybatisx.format.config.ConfigLoader;
 import com.baomidou.plugin.idea.mybatisx.format.ide.MybatisSqlPostFormatProcessor;
 import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
@@ -19,13 +20,21 @@ import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig.Resolv
 import com.baomidou.plugin.idea.mybatisx.format.config.StylePreset;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.intellij.ide.DataManager;
+import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.editor.colors.EditorColorsManager;
 import com.intellij.openapi.editor.colors.EditorFontType;
 import com.intellij.openapi.ide.CopyPasteManager;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.DialogWrapper;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.ValidationInfo;
+import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.JBIntSpinner;
 import com.intellij.ui.SimpleListCellRenderer;
 import com.intellij.ui.ToolbarDecorator;
@@ -61,6 +70,11 @@ import java.awt.datatransfer.StringSelection;
 import java.awt.event.ActionListener;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -118,6 +132,7 @@ public class SqlFormatterSettingsPanel {
     private final JBLabel hintLabel = new JBLabel();
     private final JButton resetPresetButton = new JButton();
     private final JButton copyYamlButton = new JButton();
+    private final JButton generateFileButton = new JButton();
     private final JBTabbedPane tabbedPane = new JBTabbedPane();
 
     private final JBLabel dialectLabel = new JBLabel();
@@ -205,8 +220,10 @@ public class SqlFormatterSettingsPanel {
         JPanel bannerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         resetPresetButton.addActionListener(e -> applyPresetBaseline((StylePreset) presetCombo.getSelectedItem()));
         copyYamlButton.addActionListener(e -> copyAsYaml());
+        generateFileButton.addActionListener(e -> generateProjectSqlFormatFile());
         bannerActions.add(resetPresetButton);
         bannerActions.add(copyYamlButton);
+        bannerActions.add(generateFileButton);
         JPanel togglesPanel = new JPanel(new GridLayout(2, 1, 0, 2));
         togglesPanel.add(enableSqlFormatCheckBox);
         togglesPanel.add(showFormatSqlActionCheckBox);
@@ -320,6 +337,8 @@ public class SqlFormatterSettingsPanel {
         hintLabel.setText(MybatisXBundle.message("sqlFormatter.hint"));
         resetPresetButton.setText(MybatisXBundle.message("sqlFormatter.button.resetPreset"));
         copyYamlButton.setText(MybatisXBundle.message("sqlFormatter.button.copyYaml"));
+        generateFileButton.setText(MybatisXBundle.message("sqlFormatter.button.generateFile"));
+        generateFileButton.setToolTipText(MybatisXBundle.message("sqlFormatter.tooltip.generateFile"));
 
         tabbedPane.setTitleAt(0, MybatisXBundle.message("sqlFormatter.tab.general"));
         tabbedPane.setTitleAt(1, MybatisXBundle.message("sqlFormatter.tab.layout"));
@@ -692,6 +711,81 @@ public class SqlFormatterSettingsPanel {
             CopyPasteManager.getInstance().setContents(new StringSelection(yaml));
         } catch (RuntimeException ignored) {
         }
+    }
+
+    private void generateProjectSqlFormatFile() {
+        Project project = resolveActiveProject();
+        if (project == null || project.getBasePath() == null) {
+            Messages.showWarningDialog(
+                rootPanel,
+                MybatisXBundle.message("sqlFormatter.dialog.generateFile.noProject"),
+                MybatisXBundle.message("sqlFormatter.dialog.generateFile.title")
+            );
+            return;
+        }
+        String yaml;
+        try {
+            yaml = toSqlFormatterConfig().toYaml();
+        } catch (RuntimeException ex) {
+            Messages.showErrorDialog(
+                rootPanel,
+                MybatisXBundle.message("sqlFormatter.preview.invalidConfig", ex.getMessage()),
+                MybatisXBundle.message("sqlFormatter.dialog.generateFile.title")
+            );
+            return;
+        }
+        Path targetPath = Paths.get(project.getBasePath(), ConfigLoader.PROJECT_CONFIG_FILE_NAME);
+        if (Files.exists(targetPath)) {
+            int choice = Messages.showYesNoDialog(
+                rootPanel,
+                MybatisXBundle.message("sqlFormatter.dialog.generateFile.overwriteConfirm", targetPath.toString()),
+                MybatisXBundle.message("sqlFormatter.dialog.generateFile.title"),
+                Messages.getQuestionIcon()
+            );
+            if (choice != Messages.YES) {
+                return;
+            }
+        }
+        try {
+            WriteAction.run(() -> writeProjectConfigFile(Paths.get(project.getBasePath()), yaml));
+            VirtualFile vf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(targetPath);
+            if (vf != null) {
+                vf.refresh(false, false);
+            }
+            Messages.showInfoMessage(
+                rootPanel,
+                MybatisXBundle.message("sqlFormatter.dialog.generateFile.success", targetPath.toString()),
+                MybatisXBundle.message("sqlFormatter.dialog.generateFile.title")
+            );
+        } catch (IOException ex) {
+            Messages.showErrorDialog(
+                rootPanel,
+                MybatisXBundle.message("sqlFormatter.dialog.generateFile.failed", ex.getMessage()),
+                MybatisXBundle.message("sqlFormatter.dialog.generateFile.title")
+            );
+        }
+    }
+
+    public static Path writeProjectConfigFile(Path projectRoot, String yamlContent) throws IOException {
+        Path targetPath = projectRoot.resolve(ConfigLoader.PROJECT_CONFIG_FILE_NAME);
+        if (targetPath.getParent() != null) {
+            Files.createDirectories(targetPath.getParent());
+        }
+        Files.writeString(targetPath, yamlContent, StandardCharsets.UTF_8);
+        return targetPath;
+    }
+
+    private @Nullable Project resolveActiveProject() {
+        Project project = CommonDataKeys.PROJECT.getData(DataManager.getInstance().getDataContext(rootPanel));
+        if (project != null && !project.isDisposed()) {
+            return project;
+        }
+        for (Project open : ProjectManager.getInstance().getOpenProjects()) {
+            if (!open.isDisposed()) {
+                return open;
+            }
+        }
+        return null;
     }
 
     private void updatePreview() {

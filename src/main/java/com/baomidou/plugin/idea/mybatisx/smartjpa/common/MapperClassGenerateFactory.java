@@ -59,6 +59,10 @@ public class MapperClassGenerateFactory {
         this.returnDescriptor = returnDescriptor;
     }
 
+    public PsiClass getMapperClass() {
+        return mapperClass;
+    }
+
     /**
      * Whether this factory targets a Kotlin mapper interface.
      */

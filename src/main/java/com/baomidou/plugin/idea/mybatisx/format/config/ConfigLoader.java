@@ -5,9 +5,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Loads and validates {@link SqlFormatterConfig} from YAML/JSON files or strings.
@@ -15,15 +18,79 @@ import java.util.Map;
 public final class ConfigLoader {
     public static final String PROJECT_CONFIG_FILE_NAME = ".sqlformat";
 
+    private static final Set<String> ROOT_KEYS = Set.of("dialect", "customDialects", "style", "mybatis");
+    private static final Set<String> CUSTOM_DIALECT_KEYS = Set.of(
+        "extends", "extendsDialect", "extraKeywords", "extraFunctions", "identifierQuote", "stringQuote"
+    );
+    private static final Set<String> STYLE_KEYS = Set.of(
+        "preset", "indentSize", "useTabs", "maxLineLength", "case", "newlines", "alignment", "semicolon"
+    );
+    private static final Set<String> CASE_KEYS = Set.of(
+        "keywords", "functions", "dataTypes", "identifiers"
+    );
+    private static final Set<String> NEWLINES_KEYS = Set.of(
+        "majorClauses", "selectColumns", "insertColumns", "insertWidthMode", "insertMaxLineLength",
+        "commaPosition", "joinBreak", "joinOnNewLine", "logicalOperator", "subqueryNewline"
+    );
+    private static final Set<String> ALIGNMENT_KEYS = Set.of(
+        "keywords", "aliases", "operators", "parenOpen", "parenClose"
+    );
+    private static final Set<String> MYBATIS_KEYS = Set.of(
+        "preservePlaceholders", "formatDynamicTags", "dynamicTagAlignment", "formatAnnotationSql", "annotationSqlStyle"
+    );
+    private static final List<String> ALL_QUALIFIED_KEYS = List.of(
+        "dialect", "customDialects", "style", "mybatis",
+        "style.preset", "style.indentSize", "style.useTabs", "style.maxLineLength", "style.semicolon",
+        "style.case.keywords", "style.case.functions", "style.case.dataTypes", "style.case.identifiers",
+        "style.newlines.majorClauses", "style.newlines.selectColumns", "style.newlines.insertColumns",
+        "style.newlines.insertWidthMode", "style.newlines.insertMaxLineLength", "style.newlines.commaPosition",
+        "style.newlines.joinBreak", "style.newlines.joinOnNewLine", "style.newlines.logicalOperator",
+        "style.newlines.subqueryNewline",
+        "style.alignment.keywords", "style.alignment.aliases", "style.alignment.operators",
+        "style.alignment.parenOpen", "style.alignment.parenClose",
+        "mybatis.preservePlaceholders", "mybatis.formatDynamicTags", "mybatis.dynamicTagAlignment",
+        "mybatis.formatAnnotationSql", "mybatis.annotationSqlStyle"
+    );
+
+    public static final class LoadResult {
+        private final SqlFormatterConfig config;
+        private final List<String> warnings;
+
+        public LoadResult(SqlFormatterConfig config, List<String> warnings) {
+            this.config = config;
+            this.warnings = Collections.unmodifiableList(new ArrayList<>(warnings));
+        }
+
+        public SqlFormatterConfig getConfig() {
+            return config;
+        }
+
+        public List<String> getWarnings() {
+            return warnings;
+        }
+    }
+
     private ConfigLoader() {
     }
 
     public static SqlFormatterConfig load(Path path) throws IOException {
+        return load(path, false);
+    }
+
+    public static SqlFormatterConfig load(Path path, boolean strict) throws IOException {
         if (path == null) {
             return SqlFormatterConfig.defaults();
         }
         String content = Files.readString(path, StandardCharsets.UTF_8);
-        return loadAuto(content, path.getFileName().toString());
+        return loadAuto(content, path.getFileName().toString(), strict);
+    }
+
+    public static LoadResult loadWithWarnings(Path path) throws IOException {
+        if (path == null) {
+            return new LoadResult(SqlFormatterConfig.defaults(), List.of());
+        }
+        String content = Files.readString(path, StandardCharsets.UTF_8);
+        return loadAutoWithWarnings(content, path.getFileName().toString());
     }
 
     public static SqlFormatterConfig loadMerged(SqlFormatterConfig globalBase, Path... overridePaths) throws IOException {
@@ -41,15 +108,19 @@ public final class ConfigLoader {
     }
 
     public static SqlFormatterConfig mergeFromContent(SqlFormatterConfig globalBase, String content, String fileNameHint) {
+        return mergeFromContentWithWarnings(globalBase, content, fileNameHint).getConfig();
+    }
+
+    public static LoadResult mergeFromContentWithWarnings(SqlFormatterConfig globalBase, String content, String fileNameHint) {
         SqlFormatterConfig base = globalBase == null ? SqlFormatterConfig.defaults() : globalBase.copy();
         if (content == null || content.isBlank()) {
             base.resolve();
-            return base;
+            return new LoadResult(base, List.of());
         }
-        SqlFormatterConfig overlay = loadAuto(content, fileNameHint);
-        SqlFormatterConfig merged = SqlFormatterConfig.merge(base, overlay);
+        LoadResult overlay = loadAutoWithWarnings(content, fileNameHint);
+        SqlFormatterConfig merged = SqlFormatterConfig.merge(base, overlay.getConfig());
         merged.resolve();
-        return merged;
+        return new LoadResult(merged, overlay.getWarnings());
     }
 
     public static List<Path> discoverProjectConfigFiles(Path projectRoot, Path targetFile) {
@@ -91,25 +162,45 @@ public final class ConfigLoader {
     }
 
     public static SqlFormatterConfig loadFromYaml(String yamlContent) {
+        return loadFromYamlWithWarnings(yamlContent).getConfig();
+    }
+
+    public static LoadResult loadFromYamlWithWarnings(String yamlContent) {
         Map<String, Object> root = StructuredConfigParser.parseYaml(yamlContent);
-        return bindRoot(root);
+        return bindRootWithWarnings(root, false);
     }
 
     public static SqlFormatterConfig loadFromJson(String jsonContent) {
+        return loadFromJsonWithWarnings(jsonContent).getConfig();
+    }
+
+    public static LoadResult loadFromJsonWithWarnings(String jsonContent) {
         Map<String, Object> root = StructuredConfigParser.parseJson(jsonContent);
-        return bindRoot(root);
+        return bindRootWithWarnings(root, false);
     }
 
     public static SqlFormatterConfig loadAuto(String content, String fileNameHint) {
-        Map<String, Object> root = StructuredConfigParser.parseAuto(content, fileNameHint);
-        return bindRoot(root);
+        return loadAuto(content, fileNameHint, false);
     }
 
-    private static SqlFormatterConfig bindRoot(Map<String, Object> root) {
+    public static SqlFormatterConfig loadAuto(String content, String fileNameHint, boolean strict) {
+        Map<String, Object> root = StructuredConfigParser.parseAuto(content, fileNameHint);
+        return bindRootWithWarnings(root, strict).getConfig();
+    }
+
+    public static LoadResult loadAutoWithWarnings(String content, String fileNameHint) {
+        Map<String, Object> root = StructuredConfigParser.parseAuto(content, fileNameHint);
+        return bindRootWithWarnings(root, false);
+    }
+
+    private static LoadResult bindRootWithWarnings(Map<String, Object> root, boolean strict) {
         SqlFormatterConfig config = new SqlFormatterConfig();
+        List<String> warnings = new ArrayList<>();
         if (root == null || root.isEmpty()) {
-            return config;
+            return new LoadResult(config, warnings);
         }
+
+        checkUnknownKeys(root, ROOT_KEYS, "", warnings, strict);
 
         if (root.containsKey("dialect")) {
             config.setDialect(asString(root.get("dialect"), "dialect"));
@@ -122,27 +213,29 @@ public final class ConfigLoader {
             for (Map.Entry<String, Object> entry : customMap.entrySet()) {
                 String dialectName = entry.getKey();
                 Map<String, Object> body = asMap(entry.getValue(), "customDialects." + dialectName);
-                dialects.put(dialectName, bindCustomDialect(body, "customDialects." + dialectName));
+                dialects.put(dialectName, bindCustomDialect(body, "customDialects." + dialectName, warnings, strict));
             }
             config.setCustomDialects(dialects);
         }
 
         Object styleRaw = root.get("style");
         if (styleRaw != null) {
-            config.setStyle(bindStyle(asMap(styleRaw, "style")));
+            config.setStyle(bindStyle(asMap(styleRaw, "style"), warnings, strict));
         }
 
         Object mybatisRaw = root.get("mybatis");
         if (mybatisRaw != null) {
-            config.setMybatis(bindMybatis(asMap(mybatisRaw, "mybatis")));
+            config.setMybatis(bindMybatis(asMap(mybatisRaw, "mybatis"), warnings, strict));
         }
 
         // Validate immediately by attempting resolution
         config.resolve();
-        return config;
+        return new LoadResult(config, warnings);
     }
 
-    private static CustomDialectConfig bindCustomDialect(Map<String, Object> map, String path) {
+    private static CustomDialectConfig bindCustomDialect(Map<String, Object> map, String path,
+                                                         List<String> warnings, boolean strict) {
+        checkUnknownKeys(map, CUSTOM_DIALECT_KEYS, path, warnings, strict);
         CustomDialectConfig custom = new CustomDialectConfig();
         if (map.containsKey("extends")) {
             custom.setExtendsDialect(asString(map.get("extends"), path + ".extends"));
@@ -164,7 +257,9 @@ public final class ConfigLoader {
         return custom;
     }
 
-    private static SqlFormatterConfig.StyleConfig bindStyle(Map<String, Object> map) {
+    private static SqlFormatterConfig.StyleConfig bindStyle(Map<String, Object> map,
+                                                            List<String> warnings, boolean strict) {
+        checkUnknownKeys(map, STYLE_KEYS, "style", warnings, strict);
         SqlFormatterConfig.StyleConfig style = new SqlFormatterConfig.StyleConfig();
         if (map.containsKey("preset")) {
             style.setPreset(StylePreset.fromString(asString(map.get("preset"), "style.preset"), StylePreset.STANDARD));
@@ -179,13 +274,13 @@ public final class ConfigLoader {
             style.setMaxLineLength(asInteger(map.get("maxLineLength"), "style.maxLineLength"));
         }
         if (map.containsKey("case")) {
-            style.setCaseConfig(bindCase(asMap(map.get("case"), "style.case")));
+            style.setCaseConfig(bindCase(asMap(map.get("case"), "style.case"), warnings, strict));
         }
         if (map.containsKey("newlines")) {
-            style.setNewlines(bindNewlines(asMap(map.get("newlines"), "style.newlines")));
+            style.setNewlines(bindNewlines(asMap(map.get("newlines"), "style.newlines"), warnings, strict));
         }
         if (map.containsKey("alignment")) {
-            style.setAlignment(bindAlignment(asMap(map.get("alignment"), "style.alignment")));
+            style.setAlignment(bindAlignment(asMap(map.get("alignment"), "style.alignment"), warnings, strict));
         }
         if (map.containsKey("semicolon")) {
             style.setSemicolon(SemicolonMode.fromString(asString(map.get("semicolon"), "style.semicolon"), null));
@@ -193,7 +288,9 @@ public final class ConfigLoader {
         return style;
     }
 
-    private static SqlFormatterConfig.CaseConfig bindCase(Map<String, Object> map) {
+    private static SqlFormatterConfig.CaseConfig bindCase(Map<String, Object> map,
+                                                          List<String> warnings, boolean strict) {
+        checkUnknownKeys(map, CASE_KEYS, "style.case", warnings, strict);
         SqlFormatterConfig.CaseConfig c = new SqlFormatterConfig.CaseConfig();
         if (map.containsKey("keywords")) {
             c.setKeywords(CaseOption.fromString(asString(map.get("keywords"), "style.case.keywords"), null, "style.case.keywords"));
@@ -210,7 +307,9 @@ public final class ConfigLoader {
         return c;
     }
 
-    private static SqlFormatterConfig.NewlinesConfig bindNewlines(Map<String, Object> map) {
+    private static SqlFormatterConfig.NewlinesConfig bindNewlines(Map<String, Object> map,
+                                                                  List<String> warnings, boolean strict) {
+        checkUnknownKeys(map, NEWLINES_KEYS, "style.newlines", warnings, strict);
         SqlFormatterConfig.NewlinesConfig n = new SqlFormatterConfig.NewlinesConfig();
         if (map.containsKey("majorClauses")) {
             n.setMajorClauses(asBoolean(map.get("majorClauses"), "style.newlines.majorClauses"));
@@ -257,7 +356,9 @@ public final class ConfigLoader {
         return n;
     }
 
-    private static SqlFormatterConfig.AlignmentConfig bindAlignment(Map<String, Object> map) {
+    private static SqlFormatterConfig.AlignmentConfig bindAlignment(Map<String, Object> map,
+                                                                    List<String> warnings, boolean strict) {
+        checkUnknownKeys(map, ALIGNMENT_KEYS, "style.alignment", warnings, strict);
         SqlFormatterConfig.AlignmentConfig a = new SqlFormatterConfig.AlignmentConfig();
         if (map.containsKey("keywords")) {
             a.setKeywords(KeywordAlignment.fromString(asString(map.get("keywords"), "style.alignment.keywords"), null));
@@ -277,7 +378,9 @@ public final class ConfigLoader {
         return a;
     }
 
-    private static SqlFormatterConfig.MybatisConfig bindMybatis(Map<String, Object> map) {
+    private static SqlFormatterConfig.MybatisConfig bindMybatis(Map<String, Object> map,
+                                                                List<String> warnings, boolean strict) {
+        checkUnknownKeys(map, MYBATIS_KEYS, "mybatis", warnings, strict);
         SqlFormatterConfig.MybatisConfig m = new SqlFormatterConfig.MybatisConfig();
         if (map.containsKey("preservePlaceholders")) {
             m.setPreservePlaceholders(asBoolean(map.get("preservePlaceholders"), "mybatis.preservePlaceholders"));
@@ -379,6 +482,85 @@ public final class ConfigLoader {
             return result;
         }
         throw new ConfigValidationException(path, "Expected list of strings, got: " + describe(value));
+    }
+
+    private static void checkUnknownKeys(Map<String, Object> map,
+                                         Set<String> validKeys,
+                                         String sectionPrefix,
+                                         List<String> warnings,
+                                         boolean strict) {
+        for (String key : map.keySet()) {
+            if (key == null || validKeys.contains(key)) {
+                continue;
+            }
+            String fullPath = sectionPrefix.isEmpty() ? key : sectionPrefix + "." + key;
+            String suggestion = suggestKey(key, validKeys, sectionPrefix);
+            String msg = suggestion != null
+                ? "Unknown key '" + fullPath + "' (did you mean '" + suggestion + "'?)"
+                : "Unknown key '" + fullPath + "'";
+            if (strict) {
+                throw new ConfigValidationException(fullPath, msg);
+            }
+            warnings.add(msg);
+        }
+    }
+
+    private static String suggestKey(String unknownKey, Set<String> sameLevelKeys, String sectionPrefix) {
+        String normUnknown = normalizeKey(unknownKey);
+        String best = null;
+        int bestDist = Integer.MAX_VALUE;
+        for (String candidate : sameLevelKeys) {
+            if (normalizeKey(candidate).equals(normUnknown)) {
+                return sectionPrefix.isEmpty() ? candidate : sectionPrefix + "." + candidate;
+            }
+            int d = levenshtein(unknownKey.toLowerCase(Locale.ROOT), candidate.toLowerCase(Locale.ROOT));
+            if (d < bestDist) {
+                bestDist = d;
+                best = sectionPrefix.isEmpty() ? candidate : sectionPrefix + "." + candidate;
+            }
+        }
+        int threshold = Math.max(2, unknownKey.length() / 2);
+        if (best != null && bestDist <= threshold) {
+            return best;
+        }
+        // Check cross-section qualified keys (e.g., indentSize placed at root instead of style.indentSize)
+        for (String qualified : ALL_QUALIFIED_KEYS) {
+            String leaf = qualified.contains(".") ? qualified.substring(qualified.lastIndexOf('.') + 1) : qualified;
+            if (normalizeKey(leaf).equals(normUnknown)) {
+                return qualified;
+            }
+        }
+        return null;
+    }
+
+    private static String normalizeKey(String key) {
+        StringBuilder sb = new StringBuilder(key.length());
+        for (int i = 0; i < key.length(); i++) {
+            char c = key.charAt(i);
+            if (c != '_' && c != '-') {
+                sb.append(Character.toLowerCase(c));
+            }
+        }
+        return sb.toString();
+    }
+
+    private static int levenshtein(String a, String b) {
+        int[] prev = new int[b.length() + 1];
+        int[] curr = new int[b.length() + 1];
+        for (int j = 0; j <= b.length(); j++) {
+            prev[j] = j;
+        }
+        for (int i = 1; i <= a.length(); i++) {
+            curr[0] = i;
+            for (int j = 1; j <= b.length(); j++) {
+                int cost = a.charAt(i - 1) == b.charAt(j - 1) ? 0 : 1;
+                curr[j] = Math.min(Math.min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            int[] tmp = prev;
+            prev = curr;
+            curr = tmp;
+        }
+        return prev[b.length()];
     }
 
     private static String describe(Object value) {

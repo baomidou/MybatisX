@@ -48,8 +48,6 @@ public class MybatisSettingForm {
     public JRadioButton birdRadioButton;
     public JRadioButton yesRadioButton;
     public JRadioButton noRadioButton;
-    public JRadioButton beforeJdk17RadioButton;
-    public JRadioButton jdk17PlusRadioButton;
     public JRadioButton jpaOptionalOnRadioButton;
     public JRadioButton jpaOptionalOffRadioButton;
 
@@ -60,7 +58,6 @@ public class MybatisSettingForm {
     public JLabel selectLabel;
     public JLabel mapperIconLabel;
     public JLabel forceFindFieldLabel;
-    public JLabel annotationSqlLabel;
     public JLabel jpaOptionalLabel;
     public JLabel languageLabel;
     public JComboBox<PluginLanguage> languageComboBox;
@@ -123,9 +120,6 @@ public class MybatisSettingForm {
         forceFindFieldLabel.setText(MybatisXBundle.message(displayLanguage, "settings.mybatisx.forceFindField"));
         yesRadioButton.setText(MybatisXBundle.message(displayLanguage, "settings.mybatisx.yes"));
         noRadioButton.setText(MybatisXBundle.message(displayLanguage, "settings.mybatisx.no"));
-        annotationSqlLabel.setText(MybatisXBundle.message(displayLanguage, "settings.mybatisx.annotationSql"));
-        beforeJdk17RadioButton.setText(MybatisXBundle.message(displayLanguage, "settings.mybatisx.annotationSql.beforeJdk17"));
-        jdk17PlusRadioButton.setText(MybatisXBundle.message(displayLanguage, "settings.mybatisx.annotationSql.jdk17Plus"));
         jpaOptionalLabel.setText(MybatisXBundle.message(displayLanguage, "settings.mybatisx.jpaOptionalMode"));
         jpaOptionalOnRadioButton.setText(MybatisXBundle.message(displayLanguage, "settings.mybatisx.jpaOptionalMode.on"));
         jpaOptionalOffRadioButton.setText(MybatisXBundle.message(displayLanguage, "settings.mybatisx.jpaOptionalMode.off"));

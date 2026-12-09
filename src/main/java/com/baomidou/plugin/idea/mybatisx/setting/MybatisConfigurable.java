@@ -88,7 +88,6 @@ public class MybatisConfigurable implements SearchableConfigurable, Configurable
             MybatisXSettings.MapperIcon.BIRD.name().equals(mybatisXSettings.getMapperIcon())
             : MybatisXSettings.MapperIcon.DEFAULT.name().equals(mybatisXSettings.getMapperIcon()))
             || (mybatisSettingForm.yesRadioButton.isSelected() != mybatisXSettings.getForceFindField())
-            || (mybatisSettingForm.jdk17PlusRadioButton.isSelected() != mybatisXSettings.isUseJdk17TextBlock())
             || (mybatisSettingForm.jpaOptionalOnRadioButton.isSelected() != mybatisXSettings.isJpaOptionalMode())
             || !Objects.equals(mybatisXSettings.getLanguageOption(), mybatisSettingForm.getSelectedLanguage());
     }
@@ -108,7 +107,6 @@ public class MybatisConfigurable implements SearchableConfigurable, Configurable
             MybatisXSettings.MapperIcon.BIRD.name();
         mybatisXSettings.setMapperIcon(mapperIcon);
         mybatisXSettings.setForceFindField(mybatisSettingForm.yesRadioButton.isSelected());
-        mybatisXSettings.setUseJdk17TextBlock(mybatisSettingForm.jdk17PlusRadioButton.isSelected());
         mybatisXSettings.setJpaOptionalMode(mybatisSettingForm.jpaOptionalOnRadioButton.isSelected());
         PluginLanguage selectedLanguage = mybatisSettingForm.getSelectedLanguage();
         mybatisXSettings.setLanguageOption(selectedLanguage);
@@ -132,9 +130,6 @@ public class MybatisConfigurable implements SearchableConfigurable, Configurable
         jRadioButton.setSelected(true);
         mybatisSettingForm.yesRadioButton.setSelected(mybatisXSettings.getForceFindField());
         mybatisSettingForm.noRadioButton.setSelected(!mybatisXSettings.getForceFindField());
-        boolean useJdk17TextBlock = mybatisXSettings.isUseJdk17TextBlock();
-        mybatisSettingForm.jdk17PlusRadioButton.setSelected(useJdk17TextBlock);
-        mybatisSettingForm.beforeJdk17RadioButton.setSelected(!useJdk17TextBlock);
         boolean jpaOptionalMode = mybatisXSettings.isJpaOptionalMode();
         mybatisSettingForm.jpaOptionalOnRadioButton.setSelected(jpaOptionalMode);
         mybatisSettingForm.jpaOptionalOffRadioButton.setSelected(!jpaOptionalMode);

@@ -102,7 +102,13 @@ public final class SqlFormatterProjectResolver {
             try {
                 String content = readConfigContent(configFile, useIdeaVfs);
                 if (content != null && !content.isBlank()) {
-                    current = ConfigLoader.mergeFromContent(current, content, configFile.getFileName().toString());
+                    ConfigLoader.LoadResult mergeRes = ConfigLoader.mergeFromContentWithWarnings(
+                        current, content, configFile.getFileName().toString()
+                    );
+                    current = mergeRes.getConfig();
+                    for (String w : mergeRes.getWarnings()) {
+                        warnings.add(configFile.getFileName() + ": " + w);
+                    }
                     appliedFiles.add(configFile);
                 }
             } catch (ConfigValidationException | IOException ex) {

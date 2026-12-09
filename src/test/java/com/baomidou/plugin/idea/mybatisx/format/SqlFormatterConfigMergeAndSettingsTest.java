@@ -441,4 +441,29 @@ public class SqlFormatterConfigMergeAndSettingsTest {
         assertEquals(ParenCloseAlignment.WITH_OPENING, reparsed.getParenCloseAlignment());
         assertEquals(DynamicTagAlignment.WITH_SQL, reparsed.getDynamicTagAlignment());
     }
+
+    @Test
+    public void testGenerateProjectSqlFormatFileAndLegacyAnnotationMigration() throws Exception {
+        Path projectRoot = tempFolder.newFolder("gen-sqlformat").toPath();
+        SqlFormatterConfig cfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        cfg.getStyle().setIndentSize(2);
+        Path generated = SqlFormatterSettingsPanel.writeProjectConfigFile(projectRoot, cfg.toYaml());
+        assertTrue(Files.isRegularFile(generated));
+        assertEquals(ConfigLoader.PROJECT_CONFIG_FILE_NAME, generated.getFileName().toString());
+
+        ConfigLoader.LoadResult loaded = ConfigLoader.loadWithWarnings(generated);
+        assertTrue(loaded.getWarnings().isEmpty());
+        assertEquals("mysql", loaded.getConfig().resolve().getDialect());
+        assertEquals(2, loaded.getConfig().resolve().getIndentSize());
+
+        // Legacy MybatisXSettings migration: useJdk17TextBlock=false -> annotationSqlStyle=STRING_CONCAT
+        com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings legacy =
+            new com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings();
+        legacy.setUseJdk17TextBlock(Boolean.FALSE);
+        com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings target =
+            new com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings();
+        target.loadState(legacy);
+        assertEquals("STRING_CONCAT", target.getSqlFormatter().getAnnotationSqlStyle());
+        assertNull(target.getUseJdk17TextBlock());
+    }
 }
