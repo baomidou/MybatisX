@@ -466,4 +466,48 @@ public class SqlFormatterConfigMergeAndSettingsTest {
         assertEquals("STRING_CONCAT", target.getSqlFormatter().getAnnotationSqlStyle());
         assertNull(target.getUseJdk17TextBlock());
     }
+
+    @Test
+    public void testAdaptiveInsertWidthFallbackNullPresetMergeAndLegacyNullState() throws Exception {
+        // #7: ADAPTIVE mode without active editor width falls back to maxLineLength (ignoring insertMaxLineLength)
+        SqlFormatterConfig adaptiveCfg = SqlFormatterConfig.defaults();
+        adaptiveCfg.getStyle().setMaxLineLength(96);
+        adaptiveCfg.getStyle().getNewlines().setInsertWidthMode(InsertWidthMode.ADAPTIVE);
+        adaptiveCfg.getStyle().getNewlines().setInsertMaxLineLength(64);
+        ResolvedFormatConfig adaptiveResolved = adaptiveCfg.resolve();
+        assertEquals(96, adaptiveResolved.resolveEffectiveInsertWidth(null));
+        assertEquals(72, adaptiveResolved.resolveEffectiveInsertWidth(72));
+
+        adaptiveCfg.getStyle().getNewlines().setInsertWidthMode(InsertWidthMode.FIXED);
+        assertEquals(64, adaptiveCfg.resolve().resolveEffectiveInsertWidth(72));
+
+        // #8: style.preset: null in .sqlformat must not override global ALIGNED preset
+        SqlFormatterConfig globalAligned = SqlFormatterConfig.defaults();
+        globalAligned.getStyle().setPreset(StylePreset.ALIGNED);
+        Path projectRoot = tempFolder.newFolder("null-preset").toPath();
+        Files.writeString(projectRoot.resolve(".sqlformat"), """
+            style:
+              preset: null
+              indentSize: 2
+            """, StandardCharsets.UTF_8);
+        ResolveResult nullPresetResult = SqlFormatterProjectResolver.resolve(globalAligned, projectRoot, null);
+        assertEquals(StylePreset.ALIGNED, nullPresetResult.getConfig().resolve().getPreset());
+        assertEquals(2, nullPresetResult.getConfig().resolve().getIndentSize());
+
+        // #9: Legacy deserialized null fields compare equal to panel state after normalization
+        SqlFormatterSettingsState legacyNullState = new SqlFormatterSettingsState();
+        legacyNullState.setDialect(null);
+        legacyNullState.setPreset(null);
+        legacyNullState.setPreservePlaceholders(null);
+        legacyNullState.setFormatDynamicTags(null);
+        legacyNullState.setFormatAnnotationSql(null);
+
+        SqlFormatterSettingsPanel panel = new SqlFormatterSettingsPanel();
+        try {
+            panel.loadFrom(legacyNullState);
+            assertEquals(legacyNullState.normalized(), panel.toSettingsState().normalized());
+        } finally {
+            panel.dispose();
+        }
+    }
 }

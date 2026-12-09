@@ -262,7 +262,10 @@ public final class ConfigLoader {
         checkUnknownKeys(map, STYLE_KEYS, "style", warnings, strict);
         SqlFormatterConfig.StyleConfig style = new SqlFormatterConfig.StyleConfig();
         if (map.containsKey("preset")) {
-            style.setPreset(StylePreset.fromString(asString(map.get("preset"), "style.preset"), StylePreset.STANDARD));
+            String presetStr = asString(map.get("preset"), "style.preset");
+            if (presetStr != null && !presetStr.isBlank()) {
+                style.setPreset(StylePreset.fromString(presetStr, StylePreset.STANDARD));
+            }
         }
         if (map.containsKey("indentSize")) {
             style.setIndentSize(asInteger(map.get("indentSize"), "style.indentSize"));

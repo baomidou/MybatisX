@@ -1076,7 +1076,7 @@ public class SqlFormatterConfig {
             if (adaptiveWidthColumns != null && adaptiveWidthColumns >= 20) {
                 return adaptiveWidthColumns;
             }
-            return insertMaxLineLength;
+            return maxLineLength;
         }
 
         public CommaPosition getCommaPosition() {

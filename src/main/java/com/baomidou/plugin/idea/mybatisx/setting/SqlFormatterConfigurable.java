@@ -59,7 +59,7 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
         }
         return panel.isSqlFormattingEnabled() != settings.isSqlFormatterEnabled()
             || panel.isShowFormatSqlAction() != settings.isShowFormatSqlAction()
-            || !panel.toSettingsState().equals(settings.getSqlFormatter());
+            || !panel.toSettingsState().normalized().equals(settings.getSqlFormatter().normalized());
     }
 
     @Override

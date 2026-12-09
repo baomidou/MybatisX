@@ -463,6 +463,33 @@ public class SqlFormatterSettingsState implements Serializable {
         return copy;
     }
 
+    /**
+     * Returns a copy with legacy null defaults filled in so deserialized older states compare
+     * accurately against current UI state without false modification positives.
+     */
+    public SqlFormatterSettingsState normalized() {
+        SqlFormatterSettingsState copy = copy();
+        if (copy.dialect == null || copy.dialect.isBlank()) {
+            copy.dialect = "ansi";
+        }
+        if (copy.preset == null || copy.preset.isBlank()) {
+            copy.preset = StylePreset.STANDARD.name();
+        }
+        if (copy.preservePlaceholders == null) {
+            copy.preservePlaceholders = Boolean.TRUE;
+        }
+        if (copy.formatDynamicTags == null) {
+            copy.formatDynamicTags = Boolean.TRUE;
+        }
+        if (copy.formatAnnotationSql == null) {
+            copy.formatAnnotationSql = Boolean.TRUE;
+        }
+        if (copy.customDialects == null) {
+            copy.customDialects = new LinkedHashMap<>();
+        }
+        return copy;
+    }
+
     private static <T> T diff(T actual, T baseline) {
         return Objects.equals(actual, baseline) ? null : actual;
     }
