@@ -399,47 +399,60 @@ public class SqlFormatterConfigMergeAndSettingsTest {
 
     @Test
     public void testParenOpenAndDynamicTagAlignmentConfigRoundTrip() {
-        // Defaults: NEWLINE_INDENT + LINE_START + LEFTMOST
+        // Defaults: LINE_START_INDENT + LINE_START + WITH_SQL
         SqlFormatterConfig defaults = SqlFormatterConfig.defaults();
-        assertEquals(ParenOpenAlignment.NEWLINE_INDENT, defaults.resolve().getParenOpenAlignment());
+        assertEquals(ParenOpenAlignment.LINE_START_INDENT, defaults.resolve().getParenOpenAlignment());
         assertEquals(ParenCloseAlignment.LINE_START, defaults.resolve().getParenCloseAlignment());
-        assertEquals(DynamicTagAlignment.LEFTMOST, defaults.resolve().getDynamicTagAlignment());
+        assertEquals(DynamicTagAlignment.WITH_SQL, defaults.resolve().getDynamicTagAlignment());
 
         SqlFormatterSettingsState defaultState = new SqlFormatterSettingsState();
         defaultState.applyFrom(defaults);
         assertNull(defaultState.getParenOpenAlignment());
         assertNull(defaultState.getDynamicTagAlignment());
 
-        // YAML + SettingsState round-trip for AFTER_OPENING & WITH_SQL
+        // YAML + SettingsState round-trip for AFTER_OPENING & LEFTMOST
         SqlFormatterConfig customCfg = ConfigLoader.loadFromYaml("""
             style:
               alignment:
                 parenOpen: after_opening
                 parenClose: with_opening
             mybatis:
-              dynamicTagAlignment: with_sql
+              dynamicTagAlignment: leftmost
             """);
         ResolvedFormatConfig resolved = customCfg.resolve();
         assertEquals(ParenOpenAlignment.AFTER_OPENING, resolved.getParenOpenAlignment());
         assertEquals(ParenCloseAlignment.WITH_OPENING, resolved.getParenCloseAlignment());
-        assertEquals(DynamicTagAlignment.WITH_SQL, resolved.getDynamicTagAlignment());
+        assertEquals(DynamicTagAlignment.LEFTMOST, resolved.getDynamicTagAlignment());
 
         SqlFormatterSettingsState customState = new SqlFormatterSettingsState();
         customState.applyFrom(customCfg);
         assertEquals("AFTER_OPENING", customState.getParenOpenAlignment());
         assertEquals("WITH_OPENING", customState.getParenCloseAlignment());
-        assertEquals("WITH_SQL", customState.getDynamicTagAlignment());
+        assertEquals("LEFTMOST", customState.getDynamicTagAlignment());
 
         ResolvedFormatConfig restored = customState.toSqlFormatterConfig().resolve();
         assertEquals(ParenOpenAlignment.AFTER_OPENING, restored.getParenOpenAlignment());
         assertEquals(ParenCloseAlignment.WITH_OPENING, restored.getParenCloseAlignment());
-        assertEquals(DynamicTagAlignment.WITH_SQL, restored.getDynamicTagAlignment());
+        assertEquals(DynamicTagAlignment.LEFTMOST, restored.getDynamicTagAlignment());
 
         // YAML export round-trip
         ResolvedFormatConfig reparsed = ConfigLoader.loadFromYaml(customCfg.toYaml()).resolve();
         assertEquals(ParenOpenAlignment.AFTER_OPENING, reparsed.getParenOpenAlignment());
         assertEquals(ParenCloseAlignment.WITH_OPENING, reparsed.getParenCloseAlignment());
-        assertEquals(DynamicTagAlignment.WITH_SQL, reparsed.getDynamicTagAlignment());
+        assertEquals(DynamicTagAlignment.LEFTMOST, reparsed.getDynamicTagAlignment());
+
+        // YAML + SettingsState round-trip for NEWLINE_INDENT
+        SqlFormatterConfig newlineIndentCfg = ConfigLoader.loadFromYaml("""
+            style:
+              alignment:
+                parenOpen: newline_indent
+            """);
+        assertEquals(ParenOpenAlignment.NEWLINE_INDENT, newlineIndentCfg.resolve().getParenOpenAlignment());
+        SqlFormatterSettingsState newlineIndentState = new SqlFormatterSettingsState();
+        newlineIndentState.applyFrom(newlineIndentCfg);
+        assertEquals("NEWLINE_INDENT", newlineIndentState.getParenOpenAlignment());
+        assertEquals(ParenOpenAlignment.NEWLINE_INDENT, newlineIndentState.toSqlFormatterConfig().resolve().getParenOpenAlignment());
+        assertEquals(ParenOpenAlignment.NEWLINE_INDENT, ConfigLoader.loadFromYaml(newlineIndentCfg.toYaml()).resolve().getParenOpenAlignment());
     }
 
     @Test
@@ -607,6 +620,41 @@ public class SqlFormatterConfigMergeAndSettingsTest {
         try {
             panel.loadFrom(state);
             assertTrue(panel.toSqlFormatterConfig().resolve().isPreserveBlankLines());
+        } finally {
+            panel.dispose();
+        }
+    }
+
+    @Test
+    public void testTwoTierPanelAdvancedTableEditingAndFiltering() throws Exception {
+        SqlFormatterSettingsPanel panel = new SqlFormatterSettingsPanel();
+        try {
+            var tabsField = SqlFormatterSettingsPanel.class.getDeclaredField("tabbedPane");
+            tabsField.setAccessible(true);
+            javax.swing.JTabbedPane tabs = (javax.swing.JTabbedPane) tabsField.get(panel);
+            assertEquals(2, tabs.getTabCount());
+
+            var modelField = SqlFormatterSettingsPanel.class.getDeclaredField("advancedTableModel");
+            modelField.setAccessible(true);
+            javax.swing.table.TableModel model = (javax.swing.table.TableModel) modelField.get(panel);
+            assertEquals(3, model.getColumnCount());
+            int totalRows = model.getRowCount();
+            assertTrue("Expected > 15 advanced settings rows, got: " + totalRows, totalRows > 15);
+
+            // Edit maxLineLength (row 1) via table model and verify round-trip to config
+            model.setValueAt(128, 1, 2);
+            assertEquals(128, panel.toSqlFormatterConfig().resolve().getMaxLineLength());
+
+            // Verify default windowOverWrap is NEVER and can be changed via YAML & panel
+            assertEquals(com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode.NEVER,
+                panel.toSqlFormatterConfig().resolve().getWindowOverWrap());
+
+            // Filter by config key "parenOpen" and verify visible rows narrow down
+            var searchField = SqlFormatterSettingsPanel.class.getDeclaredField("advancedSearchField");
+            searchField.setAccessible(true);
+            com.intellij.ui.components.JBTextField search = (com.intellij.ui.components.JBTextField) searchField.get(panel);
+            search.setText("parenOpen");
+            assertEquals(1, model.getRowCount());
         } finally {
             panel.dispose();
         }

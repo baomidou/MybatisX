@@ -14,14 +14,12 @@ import org.jetbrains.annotations.NotNull;
 public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase {
 
     private Boolean previousEnabled;
-    private Boolean previousShowFormatSqlAction;
 
     @Override
     protected void setUp() throws Exception {
         super.setUp();
         MybatisXSettings settings = MybatisXSettings.getInstance();
         previousEnabled = settings.getEnableSqlFormatter();
-        previousShowFormatSqlAction = settings.getShowFormatSqlAction();
     }
 
     @Override
@@ -29,7 +27,6 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         try {
             MybatisXSettings settings = MybatisXSettings.getInstance();
             settings.setEnableSqlFormatter(previousEnabled);
-            settings.setShowFormatSqlAction(previousShowFormatSqlAction);
         } finally {
             super.tearDown();
         }
@@ -136,13 +133,12 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         assertEquals(sql, myFixture.getEditor().getDocument().getText());
     }
 
-    public void testDefaultsEnableFormattingAndAction() {
+    public void testDefaultsEnableFormatting() {
         MybatisXSettings settings = MybatisXSettings.getInstance();
         assertTrue("SQL formatting should be enabled by default", settings.isSqlFormatterEnabled());
-        assertTrue("Format SQL menu action should be visible by default", settings.isShowFormatSqlAction());
     }
 
-    public void testFormatSqlActionVisibilitySwitch() {
+    public void testFormatSqlActionFollowsEnableSwitch() {
         myFixture.configureByText("ActionMapper.xml", """
             <mapper namespace="com.example.ActionMapper">
                 <select id="selectById">select id from t_blog</select>
@@ -150,15 +146,9 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
             """);
         var action = new com.baomidou.plugin.idea.mybatisx.format.action.FormatSqlAction();
         MybatisXSettings.getInstance().setEnableSqlFormatter(Boolean.TRUE);
-        MybatisXSettings.getInstance().setShowFormatSqlAction(Boolean.TRUE);
         var enabledPresentation = myFixture.testAction(action);
-        assertTrue("FormatSqlAction should be visible when switch is on", enabledPresentation.isEnabledAndVisible());
+        assertTrue("FormatSqlAction should be visible when SQL Formatter is enabled", enabledPresentation.isEnabledAndVisible());
 
-        MybatisXSettings.getInstance().setShowFormatSqlAction(Boolean.FALSE);
-        var disabledPresentation = myFixture.testAction(action);
-        assertFalse("FormatSqlAction should be hidden when switch is off", disabledPresentation.isEnabledAndVisible());
-
-        MybatisXSettings.getInstance().setShowFormatSqlAction(Boolean.TRUE);
         MybatisXSettings.getInstance().setEnableSqlFormatter(Boolean.FALSE);
         var formatterDisabledPresentation = myFixture.testAction(action);
         assertFalse("FormatSqlAction should be disabled when SQL Formatter is disabled", formatterDisabledPresentation.isEnabledAndVisible());
@@ -251,7 +241,6 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
 
     public void testFormatSqlActionSelectionInsideTagOnlyFormatsThatTag() {
         MybatisXSettings.getInstance().setEnableSqlFormatter(Boolean.TRUE);
-        MybatisXSettings.getInstance().setShowFormatSqlAction(Boolean.TRUE);
         String mapper = """
             <mapper namespace="com.example.SelectionMapper">
                 <select id="selectById">select id, title from t_blog where id = #{id} and status = 1</select>

@@ -68,7 +68,7 @@ style:
     keywords: none        # none | left | right
     aliases: false
     operators: false
-    parenOpen: newline_indent # after_opening | newline_indent
+    parenOpen: newline_indent # after_opening | newline_indent | line_start_indent
     parenClose: line_start  # line_start | with_opening
 
   semicolon: preserve     # preserve | always | never

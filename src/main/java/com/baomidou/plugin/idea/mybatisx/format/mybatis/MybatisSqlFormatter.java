@@ -1,6 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.format.mybatis;
 
 import com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagAlignment;
+import com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagBodyIndent;
 import com.baomidou.plugin.idea.mybatisx.format.config.SemicolonMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig.ResolvedFormatConfig;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
@@ -427,7 +428,8 @@ public final class MybatisSqlFormatter {
             return new RenderedElement(openTag, false);
         }
         String closeTag = elem.getCloseTag().trim();
-        int innerIndentLevel = config.getDynamicTagAlignment() == DynamicTagAlignment.LEFTMOST
+        int innerIndentLevel = (config.getDynamicTagAlignment() == DynamicTagAlignment.LEFTMOST
+            || config.getContainerTagBodyIndent() == DynamicTagBodyIndent.ALIGN)
             ? indentLevel
             : indentLevel + 1;
         // <selectKey> runs as an embedded sub-statement in JDBC; avoid forcing trailing ';' under ALWAYS.

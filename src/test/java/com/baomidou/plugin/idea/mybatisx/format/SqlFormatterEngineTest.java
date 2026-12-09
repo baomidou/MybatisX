@@ -516,6 +516,47 @@ public class SqlFormatterEngineTest {
         assertEquals(expectedTab2, tab2Out);
         assertIdempotent(tab2Facade, andSubSql);
 
+        // ParenOpenAlignment.LINE_START_INDENT indents subquery relative to the line start containing '('
+        SqlFormatterConfig parenLineStartCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        parenLineStartCfg.getStyle().getAlignment().setParenOpen(ParenOpenAlignment.LINE_START_INDENT);
+        SqlFormatterFacade parenLineStartFacade = new SqlFormatterFacade(parenLineStartCfg);
+        String nestedSubSql = "select a.id from (select b.id from t_b b where b.c_id in (select c.id from t_c c where c.active = 1 or c.flag = 2)) t";
+        String nestedSubOut = parenLineStartFacade.formatSql(nestedSubSql).getFormattedText();
+        String expectedLineStart = ""
+            + "SELECT a.id\n"
+            + "FROM (\n"
+            + "    SELECT b.id\n"
+            + "    FROM t_b b\n"
+            + "    WHERE b.c_id IN (\n"
+            + "        SELECT c.id\n"
+            + "        FROM t_c c\n"
+            + "        WHERE c.active = 1\n"
+            + "            OR c.flag = 2\n"
+            + "    )\n"
+            + ") t";
+        assertEquals(expectedLineStart, nestedSubOut);
+        assertIdempotent(parenLineStartFacade, nestedSubSql);
+
+        // ParenOpenAlignment.LINE_START_INDENT with useTabs=true uses tabs for each indent level
+        SqlFormatterConfig tabLineStartCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        tabLineStartCfg.getStyle().setUseTabs(true);
+        tabLineStartCfg.getStyle().getAlignment().setParenOpen(ParenOpenAlignment.LINE_START_INDENT);
+        SqlFormatterFacade tabLineStartFacade = new SqlFormatterFacade(tabLineStartCfg);
+        String tabLineStartOut = tabLineStartFacade.formatSql(andSubSql).getFormattedText();
+        String expectedTabLineStart = ""
+            + "SELECT u.id\n"
+            + "FROM t_user u\n"
+            + "WHERE u.status = 1\n"
+            + "\tAND u.age >= 18\n"
+            + "\tAND u.dept_id IN (\n"
+            + "\t\tSELECT d2.id\n"
+            + "\t\tFROM t_dept d2\n"
+            + "\t\tWHERE d2.active = 1\n"
+            + "\t\t\tOR d2.level > 2\n"
+            + "\t)";
+        assertEquals(expectedTabLineStart, tabLineStartOut);
+        assertIdempotent(tabLineStartFacade, andSubSql);
+
         // Subquery in SELECT projection continuation / leading comma indents from '(' column
         SqlFormatterConfig leadCommaCfg = SqlFormatterConfig.defaults().setDialect("mysql");
         leadCommaCfg.getStyle().getNewlines().setCommaPosition(CommaPosition.BEFORE);
@@ -758,20 +799,26 @@ public class SqlFormatterEngineTest {
 
         // 3. Long window specification OVER (PARTITION BY ... ORDER BY ...)
         String winSql = "select user_id, row_number() over (partition by dept_id, tenant_id, org_id order by create_time desc, score desc, id asc) as rn from t_emp";
-        String winAfter = afterFacade.formatSql(winSql).getFormattedText();
+        SqlFormatterConfig winAfterCfg = afterCfg.copy();
+        winAfterCfg.getStyle().getNewlines().setWindowOverWrap(SelectColumnsMode.AUTO);
+        SqlFormatterFacade winAfterFacade = new SqlFormatterFacade(winAfterCfg);
+        String winAfter = winAfterFacade.formatSql(winSql).getFormattedText();
         int winAfterOpen = columnAt(winAfter, winAfter.indexOf("OVER (") + "OVER ".length());
         int winAfterOrder = columnAt(winAfter, winAfter.indexOf("ORDER BY"));
         assertEquals(winAfterOpen + 1, winAfterOrder);
         assertEquals(winAfterOpen, columnAt(winAfter, winAfter.indexOf(')', winAfter.indexOf("id ASC"))));
-        assertIdempotent(afterFacade, winSql);
+        assertIdempotent(winAfterFacade, winSql);
 
-        String winNewline = newlineFacade.formatSql(winSql).getFormattedText();
+        SqlFormatterConfig winNlCfg = newlineCfg.copy();
+        winNlCfg.getStyle().getNewlines().setWindowOverWrap(SelectColumnsMode.AUTO);
+        SqlFormatterFacade winNlFacade = new SqlFormatterFacade(winNlCfg);
+        String winNewline = winNlFacade.formatSql(winSql).getFormattedText();
         int winNlOpen = columnAt(winNewline, winNewline.indexOf("OVER (") + "OVER ".length());
         int winNlPart = columnAt(winNewline, winNewline.indexOf("PARTITION BY"));
         int winNlOrder = columnAt(winNewline, winNewline.indexOf("ORDER BY"));
         assertEquals(winNlOpen + 4, winNlPart);
         assertEquals(winNlOpen + 4, winNlOrder);
-        assertIdempotent(newlineFacade, winSql);
+        assertIdempotent(winNlFacade, winSql);
 
         // 4. Wrapper & UNION ALL parentheses: ((SELECT ... ) UNION ALL (SELECT ... )) & (EXISTS (SELECT ...))
         String unionSql = "select * from ((select id from t_a where active = 1) union all (select id from t_b where active = 2)) t";
@@ -825,5 +872,48 @@ public class SqlFormatterEngineTest {
         assertEquals(insNlOpen + 4, columnAt(insNl, insNl.indexOf("item_name")));
         assertEquals(insNlOpen, columnAt(insNl, insNl.indexOf(')', insNl.indexOf("item_desc"))));
         assertIdempotent(insNlFacade, insSql);
+    }
+
+    @Test
+    public void testWindowOverWrapModes() {
+        String sql = "select a.id, row_number() over (partition by a.container_no order by a.create_time desc) as row_num "
+            + "from t_box a where a.id in ("
+            + "select b.id, row_number() over (partition by b.container_no order by b.create_time desc) as row_num "
+            + "from t_box b)";
+
+        // Default (NEVER): both outer and nested subquery OVER (...) stay on a single line
+        SqlFormatterConfig defaultCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        assertEquals(SelectColumnsMode.NEVER, defaultCfg.resolve().getWindowOverWrap());
+        SqlFormatterFacade neverFacade = new SqlFormatterFacade(defaultCfg);
+        String neverOut = neverFacade.formatSql(sql).getFormattedText();
+        assertTrue("Expected outer ROW_NUMBER() OVER (...) on one line:\n" + neverOut,
+            neverOut.contains("ROW_NUMBER() OVER (PARTITION BY a.container_no ORDER BY a.create_time DESC) AS row_num"));
+        assertTrue("Expected nested subquery ROW_NUMBER() OVER (...) on one line:\n" + neverOut,
+            neverOut.contains("ROW_NUMBER() OVER (PARTITION BY b.container_no ORDER BY b.create_time DESC) AS row_num"));
+        assertIdempotent(neverFacade, sql);
+
+        // AUTO: outer fits <= 85 cols (one line), deeper subquery exceeds 85 cols and wraps
+        SqlFormatterConfig autoCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        autoCfg.getStyle().setMaxLineLength(85);
+        autoCfg.getStyle().getNewlines().setWindowOverWrap(SelectColumnsMode.AUTO);
+        SqlFormatterFacade autoFacade = new SqlFormatterFacade(autoCfg);
+        String autoOut = autoFacade.formatSql(sql).getFormattedText();
+        assertTrue("Expected outer ROW_NUMBER() OVER (...) on one line in AUTO:\n" + autoOut,
+            autoOut.contains("ROW_NUMBER() OVER (PARTITION BY a.container_no ORDER BY a.create_time DESC) AS row_num"));
+        assertFalse("Expected nested subquery ROW_NUMBER() OVER (...) to wrap in AUTO:\n" + autoOut,
+            autoOut.contains("ROW_NUMBER() OVER (PARTITION BY b.container_no ORDER BY b.create_time DESC) AS row_num"));
+        assertIdempotent(autoFacade, sql);
+
+        // ALWAYS: wraps non-empty OVER (...), keeps empty OVER () on one line
+        SqlFormatterConfig alwaysCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        alwaysCfg.getStyle().getNewlines().setWindowOverWrap(SelectColumnsMode.ALWAYS);
+        SqlFormatterFacade alwaysFacade = new SqlFormatterFacade(alwaysCfg);
+        String alwaysSql = "select row_number() over (partition by a.k order by a.id) as r1, count(*) over () as r2 from t_a a";
+        String alwaysOut = alwaysFacade.formatSql(alwaysSql).getFormattedText();
+        assertTrue("Expected OVER (PARTITION BY ...) to wrap in ALWAYS:\n" + alwaysOut,
+            alwaysOut.contains("ROW_NUMBER() OVER (\n"));
+        assertTrue("Expected empty OVER () to stay on one line in ALWAYS:\n" + alwaysOut,
+            alwaysOut.contains("COUNT(*) OVER () AS r2"));
+        assertIdempotent(alwaysFacade, alwaysSql);
     }
 }

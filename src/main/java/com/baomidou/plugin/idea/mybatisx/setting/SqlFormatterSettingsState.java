@@ -50,6 +50,7 @@ public class SqlFormatterSettingsState implements Serializable {
     private Boolean joinOnNewLine;
     private String logicalOperator;
     private Boolean subqueryNewline;
+    private String windowOverWrap;
     private String keywordAlignment;
     private Boolean alignAliases;
     private Boolean alignOperators;
@@ -59,6 +60,8 @@ public class SqlFormatterSettingsState implements Serializable {
     private Boolean preservePlaceholders = Boolean.TRUE;
     private Boolean formatDynamicTags = Boolean.TRUE;
     private String dynamicTagAlignment;
+    private String branchTagBodyIndent;
+    private String containerTagBodyIndent;
     private Boolean formatAnnotationSql = Boolean.TRUE;
     private String annotationSqlStyle;
     private String configFileOrder;
@@ -227,6 +230,14 @@ public class SqlFormatterSettingsState implements Serializable {
         this.subqueryNewline = subqueryNewline;
     }
 
+    public String getWindowOverWrap() {
+        return windowOverWrap;
+    }
+
+    public void setWindowOverWrap(String windowOverWrap) {
+        this.windowOverWrap = windowOverWrap;
+    }
+
     public String getKeywordAlignment() {
         return keywordAlignment;
     }
@@ -299,6 +310,22 @@ public class SqlFormatterSettingsState implements Serializable {
         this.dynamicTagAlignment = dynamicTagAlignment;
     }
 
+    public String getBranchTagBodyIndent() {
+        return branchTagBodyIndent;
+    }
+
+    public void setBranchTagBodyIndent(String branchTagBodyIndent) {
+        this.branchTagBodyIndent = branchTagBodyIndent;
+    }
+
+    public String getContainerTagBodyIndent() {
+        return containerTagBodyIndent;
+    }
+
+    public void setContainerTagBodyIndent(String containerTagBodyIndent) {
+        this.containerTagBodyIndent = containerTagBodyIndent;
+    }
+
     public Boolean getFormatAnnotationSql() {
         return formatAnnotationSql;
     }
@@ -369,6 +396,7 @@ public class SqlFormatterSettingsState implements Serializable {
         newlines.setJoinOnNewLine(joinOnNewLine);
         newlines.setLogicalOperator(safeEnum(logicalOperator, OperatorPosition.class));
         newlines.setSubqueryNewline(subqueryNewline);
+        newlines.setWindowOverWrap(safeEnum(windowOverWrap, SelectColumnsMode.class));
 
         SqlFormatterConfig.AlignmentConfig alignment = style.getAlignment();
         alignment.setKeywords(safeEnum(keywordAlignment, KeywordAlignment.class));
@@ -381,6 +409,8 @@ public class SqlFormatterSettingsState implements Serializable {
         mybatis.setPreservePlaceholders(preservePlaceholders == null ? Boolean.TRUE : preservePlaceholders);
         mybatis.setFormatDynamicTags(formatDynamicTags == null ? Boolean.TRUE : formatDynamicTags);
         mybatis.setDynamicTagAlignment(safeEnum(dynamicTagAlignment, DynamicTagAlignment.class));
+        mybatis.setBranchTagBodyIndent(safeEnum(branchTagBodyIndent, com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagBodyIndent.class));
+        mybatis.setContainerTagBodyIndent(safeEnum(containerTagBodyIndent, com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagBodyIndent.class));
         mybatis.setFormatAnnotationSql(formatAnnotationSql == null ? Boolean.TRUE : formatAnnotationSql);
         mybatis.setAnnotationSqlStyle(safeEnum(annotationSqlStyle, AnnotationSqlStyle.class));
 
@@ -422,6 +452,7 @@ public class SqlFormatterSettingsState implements Serializable {
         this.joinOnNewLine = diff(resolved.isJoinOnNewLine(), baseline.isJoinOnNewLine());
         this.logicalOperator = diffEnumName(resolved.getLogicalOperator(), baseline.getLogicalOperator());
         this.subqueryNewline = diff(resolved.isSubqueryNewline(), baseline.isSubqueryNewline());
+        this.windowOverWrap = diffEnumName(resolved.getWindowOverWrap(), baseline.getWindowOverWrap());
         this.keywordAlignment = diffEnumName(resolved.getKeywordAlignment(), baseline.getKeywordAlignment());
         this.alignAliases = diff(resolved.isAlignAliases(), baseline.isAlignAliases());
         this.alignOperators = diff(resolved.isAlignOperators(), baseline.isAlignOperators());
@@ -430,7 +461,9 @@ public class SqlFormatterSettingsState implements Serializable {
         this.semicolon = diffEnumName(resolved.getSemicolon(), baseline.getSemicolon());
         this.preservePlaceholders = resolved.isPreservePlaceholders();
         this.formatDynamicTags = resolved.isFormatDynamicTags();
-        this.dynamicTagAlignment = diffEnumName(resolved.getDynamicTagAlignment(), DynamicTagAlignment.LEFTMOST);
+        this.dynamicTagAlignment = diffEnumName(resolved.getDynamicTagAlignment(), DynamicTagAlignment.WITH_SQL);
+        this.branchTagBodyIndent = diffEnumName(resolved.getBranchTagBodyIndent(), com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagBodyIndent.INDENT);
+        this.containerTagBodyIndent = diffEnumName(resolved.getContainerTagBodyIndent(), com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagBodyIndent.INDENT);
         this.formatAnnotationSql = resolved.isFormatAnnotationSql();
         this.annotationSqlStyle = diffEnumName(resolved.getAnnotationSqlStyle(), baseline.getAnnotationSqlStyle());
 
@@ -462,6 +495,7 @@ public class SqlFormatterSettingsState implements Serializable {
         copy.joinOnNewLine = this.joinOnNewLine;
         copy.logicalOperator = this.logicalOperator;
         copy.subqueryNewline = this.subqueryNewline;
+        copy.windowOverWrap = this.windowOverWrap;
         copy.keywordAlignment = this.keywordAlignment;
         copy.alignAliases = this.alignAliases;
         copy.alignOperators = this.alignOperators;
@@ -471,6 +505,8 @@ public class SqlFormatterSettingsState implements Serializable {
         copy.preservePlaceholders = this.preservePlaceholders;
         copy.formatDynamicTags = this.formatDynamicTags;
         copy.dynamicTagAlignment = this.dynamicTagAlignment;
+        copy.branchTagBodyIndent = this.branchTagBodyIndent;
+        copy.containerTagBodyIndent = this.containerTagBodyIndent;
         copy.formatAnnotationSql = this.formatAnnotationSql;
         copy.annotationSqlStyle = this.annotationSqlStyle;
         copy.configFileOrder = this.configFileOrder;
@@ -574,6 +610,7 @@ public class SqlFormatterSettingsState implements Serializable {
             && Objects.equals(joinOnNewLine, that.joinOnNewLine)
             && Objects.equals(logicalOperator, that.logicalOperator)
             && Objects.equals(subqueryNewline, that.subqueryNewline)
+            && Objects.equals(windowOverWrap, that.windowOverWrap)
             && Objects.equals(keywordAlignment, that.keywordAlignment)
             && Objects.equals(alignAliases, that.alignAliases)
             && Objects.equals(alignOperators, that.alignOperators)
@@ -583,6 +620,8 @@ public class SqlFormatterSettingsState implements Serializable {
             && Objects.equals(preservePlaceholders, that.preservePlaceholders)
             && Objects.equals(formatDynamicTags, that.formatDynamicTags)
             && Objects.equals(dynamicTagAlignment, that.dynamicTagAlignment)
+            && Objects.equals(branchTagBodyIndent, that.branchTagBodyIndent)
+            && Objects.equals(containerTagBodyIndent, that.containerTagBodyIndent)
             && Objects.equals(formatAnnotationSql, that.formatAnnotationSql)
             && Objects.equals(annotationSqlStyle, that.annotationSqlStyle)
             && Objects.equals(configFileOrder, that.configFileOrder)
@@ -595,9 +634,10 @@ public class SqlFormatterSettingsState implements Serializable {
             dialect, preset, indentSize, useTabs, maxLineLength, preserveBlankLines,
             keywordCase, functionCase, dataTypeCase, identifierCase,
             majorClauses, selectColumns, insertColumns, insertWidthMode, insertMaxLineLength, commaPosition, joinBreak,
-            joinOnNewLine, logicalOperator, subqueryNewline,
+            joinOnNewLine, logicalOperator, subqueryNewline, windowOverWrap,
             keywordAlignment, alignAliases, alignOperators, parenOpenAlignment, parenCloseAlignment, semicolon,
-            preservePlaceholders, formatDynamicTags, dynamicTagAlignment, formatAnnotationSql, annotationSqlStyle,
+            preservePlaceholders, formatDynamicTags, dynamicTagAlignment, branchTagBodyIndent, containerTagBodyIndent,
+            formatAnnotationSql, annotationSqlStyle,
             configFileOrder, customDialects
         );
     }

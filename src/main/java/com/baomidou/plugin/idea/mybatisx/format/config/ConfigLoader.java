@@ -35,13 +35,14 @@ public final class ConfigLoader {
     );
     private static final Set<String> NEWLINES_KEYS = Set.of(
         "majorClauses", "selectColumns", "insertColumns", "insertWidthMode", "insertMaxLineLength",
-        "commaPosition", "joinBreak", "joinOnNewLine", "logicalOperator", "subqueryNewline"
+        "commaPosition", "joinBreak", "joinOnNewLine", "logicalOperator", "subqueryNewline", "windowOverWrap"
     );
     private static final Set<String> ALIGNMENT_KEYS = Set.of(
         "keywords", "aliases", "operators", "parenOpen", "parenClose"
     );
     private static final Set<String> MYBATIS_KEYS = Set.of(
-        "preservePlaceholders", "formatDynamicTags", "dynamicTagAlignment", "formatAnnotationSql", "annotationSqlStyle"
+        "preservePlaceholders", "formatDynamicTags", "dynamicTagAlignment",
+        "branchTagBodyIndent", "containerTagBodyIndent", "formatAnnotationSql", "annotationSqlStyle"
     );
     private static final List<String> ALL_QUALIFIED_KEYS = List.of(
         "dialect", "customDialects", "style", "mybatis",
@@ -50,10 +51,11 @@ public final class ConfigLoader {
         "style.newlines.majorClauses", "style.newlines.selectColumns", "style.newlines.insertColumns",
         "style.newlines.insertWidthMode", "style.newlines.insertMaxLineLength", "style.newlines.commaPosition",
         "style.newlines.joinBreak", "style.newlines.joinOnNewLine", "style.newlines.logicalOperator",
-        "style.newlines.subqueryNewline",
+        "style.newlines.subqueryNewline", "style.newlines.windowOverWrap",
         "style.alignment.keywords", "style.alignment.aliases", "style.alignment.operators",
         "style.alignment.parenOpen", "style.alignment.parenClose",
         "mybatis.preservePlaceholders", "mybatis.formatDynamicTags", "mybatis.dynamicTagAlignment",
+        "mybatis.branchTagBodyIndent", "mybatis.containerTagBodyIndent",
         "mybatis.formatAnnotationSql", "mybatis.annotationSqlStyle"
     );
 
@@ -417,6 +419,12 @@ public final class ConfigLoader {
         if (map.containsKey("subqueryNewline")) {
             n.setSubqueryNewline(asBoolean(map.get("subqueryNewline"), "style.newlines.subqueryNewline"));
         }
+        if (map.containsKey("windowOverWrap")) {
+            n.setWindowOverWrap(SelectColumnsMode.fromString(
+                asString(map.get("windowOverWrap"), "style.newlines.windowOverWrap"),
+                null,
+                "style.newlines.windowOverWrap"));
+        }
         return n;
     }
 
@@ -455,6 +463,18 @@ public final class ConfigLoader {
         if (map.containsKey("dynamicTagAlignment")) {
             m.setDynamicTagAlignment(DynamicTagAlignment.fromString(
                 asString(map.get("dynamicTagAlignment"), "mybatis.dynamicTagAlignment"), null));
+        }
+        if (map.containsKey("branchTagBodyIndent")) {
+            m.setBranchTagBodyIndent(DynamicTagBodyIndent.fromString(
+                asString(map.get("branchTagBodyIndent"), "mybatis.branchTagBodyIndent"),
+                null,
+                "mybatis.branchTagBodyIndent"));
+        }
+        if (map.containsKey("containerTagBodyIndent")) {
+            m.setContainerTagBodyIndent(DynamicTagBodyIndent.fromString(
+                asString(map.get("containerTagBodyIndent"), "mybatis.containerTagBodyIndent"),
+                null,
+                "mybatis.containerTagBodyIndent"));
         }
         if (map.containsKey("formatAnnotationSql")) {
             m.setFormatAnnotationSql(asBoolean(map.get("formatAnnotationSql"), "mybatis.formatAnnotationSql"));

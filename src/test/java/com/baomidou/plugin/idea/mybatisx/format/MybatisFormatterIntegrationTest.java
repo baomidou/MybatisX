@@ -334,7 +334,7 @@ public class MybatisFormatterIntegrationTest {
             </mapper>
             """;
 
-        // 1. ALIGNED preset + LEFTMOST tags (default) + AFTER_OPENING + WITH_OPENING
+        // 1. ALIGNED preset + LEFTMOST tags + AFTER_OPENING + WITH_OPENING
         SqlFormatterConfig leftmostCfg = new SqlFormatterConfig();
         leftmostCfg.getStyle().setPreset(StylePreset.ALIGNED);
         leftmostCfg.getStyle().getAlignment()
@@ -407,10 +407,20 @@ public class MybatisFormatterIntegrationTest {
         assertFalse(withSqlRes.isDegraded());
         String withSqlOut = withSqlRes.getFormattedText();
 
-        // In WITH_SQL mode, <where> aligns with SELECT/FROM at 8 spaces, and <if> inside subquery aligns with subquery SELECT/WHERE
+        // In WITH_SQL mode, <where> aligns with SELECT/FROM at 8 spaces, nested tags indent one level per nesting depth,
+        // and <if> inside subquery aligns with subquery SELECT/WHERE
         int selectCol = columnAt(withSqlOut, withSqlOut.indexOf("SELECT u.id"));
         int whereTagCol = columnAt(withSqlOut, withSqlOut.indexOf("<where>"));
+        int whereCloseCol = columnAt(withSqlOut, withSqlOut.indexOf("</where>"));
         assertEquals(selectCol, whereTagCol);
+        assertEquals(whereTagCol, whereCloseCol);
+
+        int nestedIfCol = columnAt(withSqlOut, withSqlOut.indexOf("<if test=\"status != null\">"));
+        int nestedChooseCol = columnAt(withSqlOut, withSqlOut.indexOf("<choose>"));
+        int nestedWhenCol = columnAt(withSqlOut, withSqlOut.indexOf("<when test=\"type == 1\">"));
+        assertEquals(whereTagCol + 4, nestedIfCol);
+        assertEquals(whereTagCol + 4, nestedChooseCol);
+        assertEquals(nestedChooseCol + 4, nestedWhenCol);
 
         int subSelectCol = columnAt(withSqlOut, withSqlOut.indexOf("SELECT d2.id"));
         int subIfTagCol = columnAt(withSqlOut, withSqlOut.indexOf("<if test=\"orgId != null\">"));
@@ -516,6 +526,52 @@ public class MybatisFormatterIntegrationTest {
         int batchNlOpen = columnAt(nlOut, nlOut.indexOf("(\n", nlOut.indexOf("<foreach")));
         assertEquals(batchNlOpen + 4, columnAt(nlOut, nlOut.indexOf("#{it.itemId")));
         assertEquals(nlOut, newlineFacade.formatMapperXml(nlOut, "mysql", 60).getFormattedText());
+    }
+
+    @Test
+    public void testSubqueryWhereWithNestedForeachDefaultAlignment() {
+        String xml = """
+            <mapper namespace="com.example.SubqueryTagMapper">
+                <select id="selectLatestByBoxNos" resultType="java.util.Map">
+                    SELECT a.id, a.train_no
+                    FROM (
+                        SELECT a.id, a.train_no, b.id AS box_id
+                        FROM te_train_on_way_base_data_info a
+                        LEFT JOIN te_ord_order_box b ON a.container_no = b.box_no
+                            AND a.pick_up_reference = b.domestic_pickup_code
+                        <where>
+                            <foreach collection="boxNos" item="boxNo" open=" and a.container_no in (" close=")" separator=",">
+                                #{boxNo}
+                            </foreach>
+                        </where>
+                    ) a
+                    WHERE a.row_num = 1
+                </select>
+            </mapper>
+            """;
+
+        SqlFormatterFacade defaultFacade = SqlFormatterFacade.createDefault();
+        FormatResult res = defaultFacade.formatMapperXml(xml, "mysql");
+        assertFalse(res.isDegraded());
+        String out = res.getFormattedText();
+
+        int subSelectCol = columnAt(out, out.indexOf("SELECT a.id, a.train_no, b.id"));
+        int subFromCol = columnAt(out, out.indexOf("FROM te_train_on_way_base_data_info"));
+        int subLeftCol = columnAt(out, out.indexOf("LEFT JOIN te_ord_order_box"));
+        int whereOpenCol = columnAt(out, out.indexOf("<where>"));
+        int whereCloseCol = columnAt(out, out.indexOf("</where>"));
+        int foreachOpenCol = columnAt(out, out.indexOf("<foreach "));
+        int foreachCloseCol = columnAt(out, out.indexOf("</foreach>"));
+        int boxNoCol = columnAt(out, out.indexOf("#{boxNo}"));
+
+        assertEquals(subSelectCol, subFromCol);
+        assertEquals(subSelectCol, subLeftCol);
+        assertEquals(subSelectCol, whereOpenCol);
+        assertEquals(whereOpenCol, whereCloseCol);
+        assertEquals(whereOpenCol + 4, foreachOpenCol);
+        assertEquals(foreachOpenCol, foreachCloseCol);
+        assertEquals(foreachOpenCol + 4, boxNoCol);
+        assertEquals(out, defaultFacade.formatMapperXml(out, "mysql").getFormattedText());
     }
 
     @Test
@@ -649,6 +705,77 @@ public class MybatisFormatterIntegrationTest {
             Files.readString(sqlA, StandardCharsets.UTF_8).contains("select id"));
         assertTrue("Expected upper keywords from .sqlformat.json:\n" + Files.readString(sqlB),
             Files.readString(sqlB, StandardCharsets.UTF_8).contains("SELECT id"));
+    }
+
+    @Test
+    public void testBranchAndContainerTagBodyIndentModes() {
+        String xml = """
+            <mapper namespace="com.example.TagBodyIndentMapper">
+                <select id="findUsers">
+                    select id from t_user
+                    <where>
+                        <if test="a != null">and a = #{a}</if>
+                        <choose>
+                            <when test="b == 1">and b = 1</when>
+                            <otherwise>and b = 2</otherwise>
+                        </choose>
+                    </where>
+                </select>
+                <insert id="insertUser">
+                    <selectKey keyProperty="id" order="BEFORE" resultType="long">
+                        select 1
+                    </selectKey>
+                    insert into t_user(id) values (#{id})
+                </insert>
+            </mapper>
+            """;
+
+        // 1. Default (INDENT + INDENT): <if> indents inside <where>, SQL indents inside <if> and <when>, <selectKey> indents SELECT 1
+        SqlFormatterConfig defaultCfg = SqlFormatterConfig.defaults();
+        assertEquals(com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagBodyIndent.INDENT,
+            defaultCfg.resolve().getBranchTagBodyIndent());
+        assertEquals(com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagBodyIndent.INDENT,
+            defaultCfg.resolve().getContainerTagBodyIndent());
+        String indentOut = new SqlFormatterFacade(defaultCfg).formatMapperXml(xml, "mysql").getFormattedText();
+        int whereCol = columnAt(indentOut, indentOut.indexOf("<where>"));
+        int ifCol = columnAt(indentOut, indentOut.indexOf("<if test=\"a != null\">"));
+        int andACol = columnAt(indentOut, indentOut.indexOf("AND a = #{a}"));
+        int whenCol = columnAt(indentOut, indentOut.indexOf("<when test=\"b == 1\">"));
+        int andB1Col = columnAt(indentOut, indentOut.indexOf("AND b = 1"));
+        int selectKeyCol = columnAt(indentOut, indentOut.indexOf("<selectKey"));
+        int select1Col = columnAt(indentOut, indentOut.indexOf("SELECT 1"));
+        assertEquals(whereCol + 4, ifCol);
+        assertEquals(ifCol + 4, andACol);
+        assertEquals(whenCol + 4, andB1Col);
+        assertEquals(selectKeyCol + 4, select1Col);
+
+        // 2. branchTagBodyIndent=ALIGN + containerTagBodyIndent=INDENT: <if> indents inside <where>, AND a aligns with <if>
+        SqlFormatterConfig branchAlignCfg = SqlFormatterConfig.defaults();
+        branchAlignCfg.getMybatis().setBranchTagBodyIndent(com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagBodyIndent.ALIGN);
+        String branchAlignOut = new SqlFormatterFacade(branchAlignCfg).formatMapperXml(xml, "mysql").getFormattedText();
+        int baWhereCol = columnAt(branchAlignOut, branchAlignOut.indexOf("<where>"));
+        int baIfCol = columnAt(branchAlignOut, branchAlignOut.indexOf("<if test=\"a != null\">"));
+        int baAndACol = columnAt(branchAlignOut, branchAlignOut.indexOf("AND a = #{a}"));
+        int baWhenCol = columnAt(branchAlignOut, branchAlignOut.indexOf("<when test=\"b == 1\">"));
+        int baAndB1Col = columnAt(branchAlignOut, branchAlignOut.indexOf("AND b = 1"));
+        assertEquals(baWhereCol + 4, baIfCol);
+        assertEquals(baIfCol, baAndACol);
+        assertEquals(baWhenCol, baAndB1Col);
+
+        // 3. Both ALIGN: <if> aligns with <where>, AND a aligns with <if>, SELECT 1 aligns with <selectKey>
+        SqlFormatterConfig bothAlignCfg = SqlFormatterConfig.defaults();
+        bothAlignCfg.getMybatis()
+            .setBranchTagBodyIndent(com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagBodyIndent.ALIGN)
+            .setContainerTagBodyIndent(com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagBodyIndent.ALIGN);
+        String bothAlignOut = new SqlFormatterFacade(bothAlignCfg).formatMapperXml(xml, "mysql").getFormattedText();
+        int bothWhereCol = columnAt(bothAlignOut, bothAlignOut.indexOf("<where>"));
+        int bothIfCol = columnAt(bothAlignOut, bothAlignOut.indexOf("<if test=\"a != null\">"));
+        int bothAndACol = columnAt(bothAlignOut, bothAlignOut.indexOf("AND a = #{a}"));
+        int bothSelectKeyCol = columnAt(bothAlignOut, bothAlignOut.indexOf("<selectKey"));
+        int bothSelect1Col = columnAt(bothAlignOut, bothAlignOut.indexOf("SELECT 1"));
+        assertEquals(bothWhereCol, bothIfCol);
+        assertEquals(bothIfCol, bothAndACol);
+        assertEquals(bothSelectKeyCol, bothSelect1Col);
     }
 
     private static int columnAt(String text, int index) {

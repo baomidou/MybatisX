@@ -12,7 +12,9 @@ public enum ParenOpenAlignment {
     /** Continue writing content immediately after {@code (} and align subsequent lines with that column. */
     AFTER_OPENING,
     /** Break onto a new line after {@code (} and indent relative to the {@code (} column. */
-    NEWLINE_INDENT;
+    NEWLINE_INDENT,
+    /** Break onto a new line after {@code (} and indent relative to the start of the line containing {@code (}. */
+    LINE_START_INDENT;
 
     public static ParenOpenAlignment fromString(String value, ParenOpenAlignment defaultValue) {
         if (value == null || value.isBlank()) {
