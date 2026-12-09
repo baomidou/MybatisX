@@ -276,7 +276,10 @@ public final class SqlFormatterCli {
         public String preset;
         public boolean strict;
         public List<Path> targets = new ArrayList<>();
-        public List<String> includes = new ArrayList<>(List.of("*.sql", "*.xml", "**/*.sql", "**/*.xml"));
+        public List<String> includes = new ArrayList<>(List.of(
+            "*.sql", "*.xml", "*.java", "*.kt",
+            "**/*.sql", "**/*.xml", "**/*.java", "**/*.kt"
+        ));
         public List<String> excludes = new ArrayList<>(List.of("**/build/**", "**/.gradle/**", "**/.git/**", "**/.idea/**"));
     }
 

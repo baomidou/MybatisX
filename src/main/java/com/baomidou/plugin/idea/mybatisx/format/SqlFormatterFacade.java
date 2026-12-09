@@ -6,6 +6,7 @@ import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig.Resolv
 import com.baomidou.plugin.idea.mybatisx.format.dialect.DialectRegistry;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
 import com.baomidou.plugin.idea.mybatisx.format.engine.FormatResult;
+import com.baomidou.plugin.idea.mybatisx.format.mybatis.AnnotationSqlFormatter;
 import com.baomidou.plugin.idea.mybatisx.format.mybatis.MybatisSqlFormatter;
 
 import java.io.IOException;
@@ -94,8 +95,17 @@ public final class SqlFormatterFacade {
     }
 
     public FormatResult formatContent(String content, String fileName, String dialectOverride, Integer adaptiveInsertWidth) {
-        if (fileName != null && fileName.toLowerCase(Locale.ROOT).endsWith(".xml")) {
-            return formatMapperXml(content, dialectOverride, adaptiveInsertWidth);
+        if (fileName != null) {
+            String lower = fileName.toLowerCase(Locale.ROOT);
+            if (lower.endsWith(".xml")) {
+                return formatMapperXml(content, dialectOverride, adaptiveInsertWidth);
+            }
+            if (lower.endsWith(".java") || lower.endsWith(".kt")) {
+                SqlDialect dialect = resolveDialect(dialectOverride);
+                return AnnotationSqlFormatter.formatSource(
+                    content, lower.endsWith(".kt"), config, dialect, mybatisFormatter, adaptiveInsertWidth
+                );
+            }
         }
         return formatSql(content, dialectOverride, adaptiveInsertWidth);
     }

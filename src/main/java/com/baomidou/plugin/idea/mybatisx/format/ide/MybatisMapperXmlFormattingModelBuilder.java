@@ -50,7 +50,8 @@ public class MybatisMapperXmlFormattingModelBuilder implements FormattingModelBu
         FormattingModel model = delegate.createModel(formattingContext);
         if (!MybatisXSettings.getInstance().isSqlFormatterEnabled()
             || !(file instanceof XmlFile)
-            || !DomUtils.isMybatisFile(file)) {
+            || !DomUtils.isMybatisFile(file)
+            || !MybatisSqlPostFormatProcessor.isReformatCommandAllowed()) {
             return model;
         }
         Block wrappedRoot = new MapperBlockWrapper(model.getRootBlock(), false);

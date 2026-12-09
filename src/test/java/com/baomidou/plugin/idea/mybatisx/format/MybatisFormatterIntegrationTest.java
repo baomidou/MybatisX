@@ -557,6 +557,52 @@ public class MybatisFormatterIntegrationTest {
         assertEquals(formatted, facade.formatMapperXml(formatted, "mysql").getFormattedText());
     }
 
+    @Test
+    public void testCliFormatsJavaAndKotlinMapperAnnotations() throws Exception {
+        Path root = tempFolder.newFolder("cli-annotations").toPath();
+        Path javaMapper = root.resolve("UserJavaMapper.java");
+        Path ktMapper = root.resolve("UserKtMapper.kt");
+
+        Files.writeString(javaMapper, """
+            package demo;
+            import org.apache.ibatis.annotations.Select;
+            public interface UserJavaMapper {
+                @Select("select id, name from t_user where id = #{id}")
+                Object selectById(Long id);
+            }
+            """, StandardCharsets.UTF_8);
+
+        Files.writeString(ktMapper, """
+            package demo
+            import org.apache.ibatis.annotations.Update
+            interface UserKtMapper {
+                @Update(["update t_user", "set name = #{name}", "where id = #{id}"])
+                fun updateName(id: Long, name: String): Int
+            }
+            """, StandardCharsets.UTF_8);
+
+        ByteArrayOutputStream outBuf = new ByteArrayOutputStream();
+        ByteArrayOutputStream errBuf = new ByteArrayOutputStream();
+        int exit = SqlFormatterCli.execute(
+            new String[]{"--mode=format", "--target=" + root, "--dialect=mysql"},
+            new PrintStream(outBuf),
+            new PrintStream(errBuf)
+        );
+        assertEquals(0, exit);
+
+        String javaOut = Files.readString(javaMapper, StandardCharsets.UTF_8);
+        String ktOut = Files.readString(ktMapper, StandardCharsets.UTF_8);
+        assertTrue("Expected formatted Java annotation SQL:\n" + javaOut, javaOut.contains("SELECT id,"));
+        assertTrue("Expected formatted Kotlin annotation SQL:\n" + ktOut, ktOut.contains("UPDATE t_user"));
+
+        int checkExit = SqlFormatterCli.execute(
+            new String[]{"--mode=check", "--target=" + root, "--dialect=mysql"},
+            new PrintStream(outBuf),
+            new PrintStream(errBuf)
+        );
+        assertEquals(0, checkExit);
+    }
+
     private static int columnAt(String text, int index) {
         assertTrue("Expected substring index >= 0", index >= 0);
         int lastNewline = text.lastIndexOf('\n', index);

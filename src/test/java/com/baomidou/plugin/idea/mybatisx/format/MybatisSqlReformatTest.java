@@ -306,4 +306,56 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
             settings.getSqlFormatter().setAnnotationSqlStyle(prevStyle);
         }
     }
+
+    public void testKotlinMapperFormatActionSymmetryAndAnnotationPreview() {
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        Boolean prevFormatAnn = settings.getSqlFormatter().getFormatAnnotationSql();
+        String prevStyle = settings.getSqlFormatter().getAnnotationSqlStyle();
+        Integer prevIndent = settings.getSqlFormatter().getIndentSize();
+        try {
+            // #10: Symmetry helper returns false during implicit Generate / Paste commands
+            WriteCommandAction.runWriteCommandAction(getProject(), "Generate", null, () ->
+                assertFalse("Generate command should skip SQL post-format symmetrically",
+                    com.baomidou.plugin.idea.mybatisx.format.ide.MybatisSqlPostFormatProcessor.isReformatCommandAllowed())
+            );
+            assertTrue(com.baomidou.plugin.idea.mybatisx.format.ide.MybatisSqlPostFormatProcessor.isReformatCommandAllowed());
+
+            // #11: FormatSqlAction + Kotlin Mapper (.kt) annotation formatting
+            settings.getSqlFormatter().setFormatAnnotationSql(Boolean.TRUE);
+            settings.getSqlFormatter().setAnnotationSqlStyle("STRING_ARRAY");
+            myFixture.configureByText("KotlinBlogMapper.kt", """
+                package demo
+                import org.apache.ibatis.annotations.Select
+                interface KotlinBlogMapper {
+                    @Select("select id, title from t_blog where id = #{id}")
+                    fun selectById(id: Long): Any?
+                }
+                """);
+            com.baomidou.plugin.idea.mybatisx.format.action.FormatSqlAction action =
+                new com.baomidou.plugin.idea.mybatisx.format.action.FormatSqlAction();
+            var presentation = myFixture.testAction(action);
+            assertTrue("FormatSqlAction should be enabled on .kt mapper", presentation.isEnabledAndVisible());
+            String ktOut = myFixture.getEditor().getDocument().getText();
+            assertTrue("Expected Kotlin array annotation formatting, got:\n" + ktOut,
+                ktOut.contains("@Select([") && ktOut.contains("SELECT id,"));
+
+            // #12: Preview uses Java 4-space methodIndent even if SQL indentSize=2, and respects annotationSqlStyle when disabled
+            settings.getSqlFormatter().setIndentSize(2);
+            settings.getSqlFormatter().setFormatAnnotationSql(Boolean.FALSE);
+            settings.getSqlFormatter().setAnnotationSqlStyle("STRING_CONCAT");
+            var facade = new com.baomidou.plugin.idea.mybatisx.format.SqlFormatterFacade(
+                settings.getSqlFormatter().toSqlFormatterConfig()
+            );
+            String preview = com.baomidou.plugin.idea.mybatisx.format.ide.MybatisSqlPostFormatProcessor
+                .formatAnnotationPreview("select id, name\nfrom t_user", facade, null);
+            assertTrue("Preview outer @Select must use 4-space Java indent:\n" + preview,
+                preview.contains("\n    @Select("));
+            assertTrue("Preview disabled formatAnnotationSql should still reflect STRING_CONCAT:\n" + preview,
+                preview.contains("\"select id, name \" +\n            \"from t_user\""));
+        } finally {
+            settings.getSqlFormatter().setFormatAnnotationSql(prevFormatAnn);
+            settings.getSqlFormatter().setAnnotationSqlStyle(prevStyle);
+            settings.getSqlFormatter().setIndentSize(prevIndent);
+        }
+    }
 }

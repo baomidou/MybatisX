@@ -10,6 +10,7 @@ import com.baomidou.plugin.idea.mybatisx.format.mybatis.MybatisXmlScanner;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.util.DomUtils;
+import com.intellij.application.options.CodeStyle;
 import com.intellij.notification.NotificationGroup;
 import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.NotificationType;
@@ -217,8 +218,25 @@ public class FormatSqlAction extends AnAction {
     }
 
     private void formatDocument(Project project, Document document, VirtualFile file) {
-        String original = document.getText();
+        String lowerName = file.getName().toLowerCase(Locale.ROOT);
         ResolveResult resolved = SqlFormatterProjectResolver.resolve(project, file);
+        if (lowerName.endsWith(".java") || lowerName.endsWith(".kt")) {
+            if (!resolved.getWarnings().isEmpty()) {
+                notifyWarnings(project, resolved.getWarnings());
+            }
+            PsiDocumentManager documentManager = PsiDocumentManager.getInstance(project);
+            PsiFile psiFile = documentManager.getPsiFile(document);
+            if (psiFile != null) {
+                WriteCommandAction.runWriteCommandAction(
+                    project,
+                    MybatisXBundle.message("action.mybatisx.formatSql.command.document"),
+                    null,
+                    () -> MybatisSqlPostFormatProcessor.formatFile(psiFile, document, CodeStyle.getSettings(psiFile))
+                );
+            }
+            return;
+        }
+        String original = document.getText();
         Integer adaptiveInsertWidth = EditorViewportWidthResolver.resolveColumns(project, document);
         FormatResult result = resolved.getFacade().formatContent(original, file.getName(), null, adaptiveInsertWidth);
 
@@ -243,7 +261,10 @@ public class FormatSqlAction extends AnAction {
             return false;
         }
         String name = file.getName().toLowerCase(Locale.ROOT);
-        return name.endsWith(".sql") || name.endsWith(".xml");
+        return name.endsWith(".sql")
+            || name.endsWith(".xml")
+            || name.endsWith(".java")
+            || name.endsWith(".kt");
     }
 
     private static void notifyWarnings(Project project, List<String> warnings) {
