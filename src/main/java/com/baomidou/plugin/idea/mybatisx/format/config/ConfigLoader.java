@@ -17,6 +17,9 @@ import java.util.Set;
  */
 public final class ConfigLoader {
     public static final String PROJECT_CONFIG_FILE_NAME = ".sqlformat";
+    public static final List<String> DEFAULT_CONFIG_FILE_NAMES = List.of(
+        ".sqlformat", ".sqlformat.yml", ".sqlformat.yaml", ".sqlformat.json"
+    );
 
     private static final Set<String> ROOT_KEYS = Set.of("dialect", "customDialects", "style", "mybatis");
     private static final Set<String> CUSTOM_DIALECT_KEYS = Set.of(
@@ -123,12 +126,36 @@ public final class ConfigLoader {
         return new LoadResult(merged, overlay.getWarnings());
     }
 
+    public static List<String> parseConfigFileDiscoveryOrder(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return DEFAULT_CONFIG_FILE_NAMES;
+        }
+        List<String> parsed = new ArrayList<>();
+        for (String part : raw.split("[,;\\r\\n]+")) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty() && !parsed.contains(trimmed)) {
+                parsed.add(trimmed);
+            }
+        }
+        return parsed.isEmpty() ? DEFAULT_CONFIG_FILE_NAMES : Collections.unmodifiableList(parsed);
+    }
+
+    public static String formatConfigFileDiscoveryOrder(List<String> order) {
+        List<String> effective = (order == null || order.isEmpty()) ? DEFAULT_CONFIG_FILE_NAMES : order;
+        return String.join(", ", effective);
+    }
+
     public static List<Path> discoverProjectConfigFiles(Path projectRoot, Path targetFile) {
+        return discoverProjectConfigFiles(projectRoot, targetFile, DEFAULT_CONFIG_FILE_NAMES);
+    }
+
+    public static List<Path> discoverProjectConfigFiles(Path projectRoot, Path targetFile, List<String> fileOrder) {
+        List<String> effectiveOrder = (fileOrder == null || fileOrder.isEmpty()) ? DEFAULT_CONFIG_FILE_NAMES : fileOrder;
         List<Path> found = new ArrayList<>();
         Path normalizedRoot = projectRoot != null ? projectRoot.toAbsolutePath().normalize() : null;
         if (normalizedRoot != null) {
-            Path rootCfg = normalizedRoot.resolve(PROJECT_CONFIG_FILE_NAME);
-            if (Files.isRegularFile(rootCfg)) {
+            Path rootCfg = resolveConfigFileInDirectory(normalizedRoot, effectiveOrder);
+            if (rootCfg != null) {
                 found.add(rootCfg);
             }
         }
@@ -145,8 +172,8 @@ public final class ConfigLoader {
                 if (normalizedRoot != null && !dir.startsWith(normalizedRoot)) {
                     break;
                 }
-                Path candidate = dir.resolve(PROJECT_CONFIG_FILE_NAME);
-                if (Files.isRegularFile(candidate)) {
+                Path candidate = resolveConfigFileInDirectory(dir, effectiveOrder);
+                if (candidate != null) {
                     nested.add(candidate);
                 }
                 if (normalizedRoot == null) {
@@ -159,6 +186,22 @@ public final class ConfigLoader {
             }
         }
         return found;
+    }
+
+    private static Path resolveConfigFileInDirectory(Path dir, List<String> fileOrder) {
+        if (dir == null || fileOrder == null) {
+            return null;
+        }
+        for (String name : fileOrder) {
+            if (name == null || name.isBlank()) {
+                continue;
+            }
+            Path candidate = dir.resolve(name.trim());
+            if (Files.isRegularFile(candidate)) {
+                return candidate;
+            }
+        }
+        return null;
     }
 
     public static SqlFormatterConfig loadFromYaml(String yamlContent) {

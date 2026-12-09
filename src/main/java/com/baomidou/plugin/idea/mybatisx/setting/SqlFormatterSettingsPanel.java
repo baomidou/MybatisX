@@ -20,6 +20,7 @@ import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig.Resolv
 import com.baomidou.plugin.idea.mybatisx.format.config.StylePreset;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import java.util.Locale;
 import com.intellij.ide.DataManager;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.application.ApplicationManager;
@@ -190,6 +191,8 @@ public class SqlFormatterSettingsPanel {
     private final JBCheckBox formatAnnotationSqlCheckBox = new JBCheckBox();
     private final JBLabel annotationSqlStyleLabel = new JBLabel();
     private final ComboBox<AnnotationSqlStyle> annotationSqlStyleCombo = new ComboBox<>(AnnotationSqlStyle.values());
+    private final JBLabel configFileOrderLabel = new JBLabel();
+    private final JBTextField configFileOrderField = new JBTextField();
 
     private final JBLabel customDialectsDescLabel = new JBLabel();
     private final Map<String, CustomDialectConfig> customDialects = new LinkedHashMap<>();
@@ -376,6 +379,8 @@ public class SqlFormatterSettingsPanel {
         dynamicTagAlignmentLabel.setText(MybatisXBundle.message("sqlFormatter.label.dynamicTagAlignment"));
         formatAnnotationSqlCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.formatAnnotationSql"));
         annotationSqlStyleLabel.setText(MybatisXBundle.message("sqlFormatter.label.annotationSqlStyle"));
+        configFileOrderLabel.setText(MybatisXBundle.message("sqlFormatter.label.configFileOrder"));
+        configFileOrderField.setToolTipText(MybatisXBundle.message("sqlFormatter.tooltip.configFileOrder"));
 
         customDialectsDescLabel.setText(MybatisXBundle.message("sqlFormatter.customDialects.description"));
         customDialectTableModel.fireTableStructureChanged();
@@ -461,6 +466,7 @@ public class SqlFormatterSettingsPanel {
             .addLabeledComponent(dynamicTagAlignmentLabel, dynamicTagAlignmentCombo)
             .addComponent(formatAnnotationSqlCheckBox)
             .addLabeledComponent(annotationSqlStyleLabel, annotationSqlStyleCombo)
+            .addLabeledComponent(configFileOrderLabel, configFileOrderField)
             .addComponentFillVertically(new JPanel(), 0)
             .getPanel();
     }
@@ -631,7 +637,7 @@ public class SqlFormatterSettingsPanel {
     }
 
     private void addCustomDialect() {
-        CustomDialectEditorDialog dialog = new CustomDialectEditorDialog(rootPanel, null, null);
+        CustomDialectEditorDialog dialog = new CustomDialectEditorDialog(rootPanel, null, null, collectKnownDialectIds(null));
         if (dialog.showAndGet()) {
             String name = dialog.getDialectName();
             customDialects.put(name, dialog.toCustomDialectConfig());
@@ -648,7 +654,7 @@ public class SqlFormatterSettingsPanel {
         }
         String oldName = customDialectTableModel.getKeyAt(row);
         CustomDialectConfig existing = customDialects.get(oldName);
-        CustomDialectEditorDialog dialog = new CustomDialectEditorDialog(rootPanel, oldName, existing);
+        CustomDialectEditorDialog dialog = new CustomDialectEditorDialog(rootPanel, oldName, existing, collectKnownDialectIds(oldName));
         if (dialog.showAndGet()) {
             String newName = dialog.getDialectName();
             if (!oldName.equals(newName)) {
@@ -659,6 +665,16 @@ public class SqlFormatterSettingsPanel {
             refreshDialectCombo(getSelectedDialect());
             updatePreview();
         }
+    }
+
+    private java.util.Set<String> collectKnownDialectIds(@Nullable String excludeCustomName) {
+        java.util.Set<String> ids = new java.util.LinkedHashSet<>(BuiltInDialects.all().keySet());
+        for (String key : customDialects.keySet()) {
+            if (excludeCustomName == null || !key.equalsIgnoreCase(excludeCustomName)) {
+                ids.add(key.toLowerCase(Locale.ROOT));
+            }
+        }
+        return ids;
     }
 
     private void removeSelectedCustomDialect() {
@@ -822,7 +838,11 @@ public class SqlFormatterSettingsPanel {
                     resultText = MybatisSqlPostFormatProcessor.formatAnnotationPreview(
                         PREVIEW_ANNOTATION_SELECT_SQL, facade, previewAdaptiveWidth);
                 } else {
-                    resultText = facade.formatMapperXml(previewSample, null, previewAdaptiveWidth).getFormattedText();
+                    var formatResult = facade.formatMapperXml(previewSample, null, previewAdaptiveWidth);
+                    resultText = formatResult.getFormattedText();
+                    if (!formatResult.getWarnings().isEmpty()) {
+                        resultText = "<!-- WARNING: " + String.join(" | ", formatResult.getWarnings()) + " -->\n" + resultText;
+                    }
                 }
             } catch (RuntimeException ex) {
                 resultText = MybatisXBundle.message("sqlFormatter.preview.invalidConfig", ex.getMessage());
@@ -962,6 +982,9 @@ public class SqlFormatterSettingsPanel {
             dynamicTagAlignmentCombo.setSelectedItem(resolved.getDynamicTagAlignment());
             formatAnnotationSqlCheckBox.setSelected(resolved.isFormatAnnotationSql());
             annotationSqlStyleCombo.setSelectedItem(resolved.getAnnotationSqlStyle());
+            configFileOrderField.setText(ConfigLoader.formatConfigFileDiscoveryOrder(
+                ConfigLoader.parseConfigFileDiscoveryOrder(effective.getConfigFileOrder())
+            ));
         } finally {
             updatingUi = false;
         }
@@ -1024,6 +1047,9 @@ public class SqlFormatterSettingsPanel {
     public SqlFormatterSettingsState toSettingsState() {
         SqlFormatterSettingsState state = new SqlFormatterSettingsState();
         state.applyFrom(toSqlFormatterConfig());
+        state.setConfigFileOrder(ConfigLoader.formatConfigFileDiscoveryOrder(
+            ConfigLoader.parseConfigFileDiscoveryOrder(configFileOrderField.getText())
+        ));
         return state;
     }
 
@@ -1086,9 +1112,14 @@ public class SqlFormatterSettingsPanel {
         private final JBTextField strQuoteField = new JBTextField();
         private final JBTextField extraKeywordsField = new JBTextField();
         private final JBTextField extraFunctionsField = new JBTextField();
+        private final java.util.Set<String> knownDialects;
 
-        CustomDialectEditorDialog(JComponent parent, @Nullable String name, @Nullable CustomDialectConfig existing) {
+        CustomDialectEditorDialog(JComponent parent,
+                                  @Nullable String name,
+                                  @Nullable CustomDialectConfig existing,
+                                  java.util.Set<String> knownDialects) {
             super(parent, true);
+            this.knownDialects = knownDialects == null ? java.util.Set.of() : knownDialects;
             setTitle(MybatisXBundle.message(name == null
                 ? "sqlFormatter.customDialect.dialog.addTitle"
                 : "sqlFormatter.customDialect.dialog.editTitle"));
@@ -1125,8 +1156,29 @@ public class SqlFormatterSettingsPanel {
 
         @Override
         protected @Nullable ValidationInfo doValidate() {
-            if (nameField.getText() == null || nameField.getText().isBlank()) {
+            String name = nameField.getText() == null ? "" : nameField.getText().trim();
+            if (name.isEmpty()) {
                 return new ValidationInfo(MybatisXBundle.message("sqlFormatter.customDialect.dialog.nameEmpty"), nameField);
+            }
+            String parentDialect = extendsField.getText() == null ? "" : extendsField.getText().trim();
+            if (!parentDialect.isEmpty()) {
+                if (parentDialect.equalsIgnoreCase(name)) {
+                    return new ValidationInfo(MybatisXBundle.message("sqlFormatter.customDialect.dialog.extendsSelf"), extendsField);
+                }
+                if (!knownDialects.contains(parentDialect.toLowerCase(Locale.ROOT))) {
+                    return new ValidationInfo(
+                        MybatisXBundle.message("sqlFormatter.customDialect.dialog.extendsUnknown", parentDialect),
+                        extendsField
+                    );
+                }
+            }
+            String idQuote = idQuoteField.getText() == null ? "" : idQuoteField.getText().trim();
+            if (!idQuote.isEmpty() && idQuote.length() != 1 && !"[]".equals(idQuote)) {
+                return new ValidationInfo(MybatisXBundle.message("sqlFormatter.customDialect.dialog.quoteInvalid"), idQuoteField);
+            }
+            String strQuote = strQuoteField.getText() == null ? "" : strQuoteField.getText().trim();
+            if (!strQuote.isEmpty() && strQuote.length() != 1) {
+                return new ValidationInfo(MybatisXBundle.message("sqlFormatter.customDialect.dialog.quoteInvalid"), strQuoteField);
             }
             return null;
         }

@@ -73,6 +73,7 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
             settings.setEnableSqlFormatter(panel.isSqlFormattingEnabled());
             settings.setShowFormatSqlAction(panel.isShowFormatSqlAction());
             settings.getSqlFormatter().applyFrom(cfg);
+            settings.getSqlFormatter().setConfigFileOrder(panel.toSettingsState().getConfigFileOrder());
         } catch (ConfigValidationException ex) {
             throw new ConfigurationException(ex.getMessage());
         }

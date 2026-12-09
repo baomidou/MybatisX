@@ -152,8 +152,8 @@ public class SqlFormatterConfig {
 
         boolean useTabs = pick(effectiveStyle.getUseTabs(), baseline.useTabs);
         int maxLineLength = pick(effectiveStyle.getMaxLineLength(), baseline.maxLineLength);
-        if (maxLineLength < 20) {
-            throw new ConfigValidationException("style.maxLineLength", "Must be >= 20, got: " + maxLineLength);
+        if (maxLineLength < 20 || maxLineLength > 500) {
+            throw new ConfigValidationException("style.maxLineLength", "Must be between 20 and 500, got: " + maxLineLength);
         }
 
         CaseConfig c = effectiveStyle.getCaseConfig();
@@ -168,8 +168,8 @@ public class SqlFormatterConfig {
         SelectColumnsMode insertColumns = pick(n == null ? null : n.getInsertColumns(), baseline.insertColumns);
         InsertWidthMode insertWidthMode = pick(n == null ? null : n.getInsertWidthMode(), baseline.insertWidthMode);
         int insertMaxLineLength = pick(n == null ? null : n.getInsertMaxLineLength(), baseline.insertMaxLineLength);
-        if (insertMaxLineLength < 20) {
-            throw new ConfigValidationException("style.newlines.insertMaxLineLength", "Must be >= 20, got: " + insertMaxLineLength);
+        if (insertMaxLineLength < 20 || insertMaxLineLength > 500) {
+            throw new ConfigValidationException("style.newlines.insertMaxLineLength", "Must be between 20 and 500, got: " + insertMaxLineLength);
         }
         CommaPosition commaPosition = pick(n == null ? null : n.getCommaPosition(), baseline.commaPosition);
         boolean joinBreak = pick(n == null ? null : n.getJoinBreak(), baseline.joinBreak);
@@ -201,6 +201,7 @@ public class SqlFormatterConfig {
                 }
             }
         }
+        validateCustomDialects(customCopy);
 
         return new ResolvedFormatConfig(
             this.dialect == null || this.dialect.isBlank() ? "ansi" : this.dialect.trim(),
@@ -312,11 +313,68 @@ public class SqlFormatterConfig {
         return sb.toString();
     }
 
+    private static void validateCustomDialects(Map<String, CustomDialectConfig> customDialects) {
+        for (Map.Entry<String, CustomDialectConfig> entry : customDialects.entrySet()) {
+            String name = entry.getKey();
+            CustomDialectConfig cfg = entry.getValue();
+            validateQuoteChar(name, "identifierQuote", cfg.getIdentifierQuote());
+            validateQuoteChar(name, "stringQuote", cfg.getStringQuote());
+
+            java.util.Set<String> visited = new java.util.HashSet<>();
+            String current = name.toLowerCase(Locale.ROOT);
+            visited.add(current);
+            CustomDialectConfig cursor = cfg;
+            while (cursor != null && cursor.getExtendsDialect() != null && !cursor.getExtendsDialect().isBlank()) {
+                String parent = cursor.getExtendsDialect().trim().toLowerCase(Locale.ROOT);
+                if (!visited.add(parent)) {
+                    throw new ConfigValidationException(
+                        "customDialects." + name + ".extends",
+                        "Circular dialect inheritance detected involving: " + cursor.getExtendsDialect()
+                    );
+                }
+                cursor = customDialects.get(parent);
+                if (cursor == null) {
+                    for (Map.Entry<String, CustomDialectConfig> candidate : customDialects.entrySet()) {
+                        if (candidate.getKey().equalsIgnoreCase(parent)) {
+                            cursor = candidate.getValue();
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private static void validateQuoteChar(String dialectName, String field, String quote) {
+        if (quote == null || quote.isEmpty()) {
+            return;
+        }
+        boolean validBracketPair = "identifierQuote".equals(field) && "[]".equals(quote);
+        if (!validBracketPair && (quote.length() != 1 || Character.isWhitespace(quote.charAt(0)))) {
+            throw new ConfigValidationException(
+                "customDialects." + dialectName + "." + field,
+                "Quote must be a single non-whitespace character (or [] for identifierQuote), got: '" + quote + "'"
+            );
+        }
+    }
+
     private static String yamlScalar(String value) {
         if (value == null) {
             return "null";
         }
+        String lower = value.toLowerCase(Locale.ROOT);
+        boolean reservedOrNumeric = "true".equals(lower)
+            || "false".equals(lower)
+            || "null".equals(lower)
+            || "yes".equals(lower)
+            || "no".equals(lower)
+            || "on".equals(lower)
+            || "off".equals(lower)
+            || "~".equals(value)
+            || value.matches("[-+]?(?:\\d+(?:\\.\\d*)?|\\.\\d+)(?:[eE][-+]?\\d+)?")
+            || value.matches("0[xXoObB][0-9a-fA-F_]+");
         if (value.isEmpty()
+            || reservedOrNumeric
             || value.contains(":")
             || value.contains("#")
             || value.contains("'")

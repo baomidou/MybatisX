@@ -510,4 +510,64 @@ public class SqlFormatterConfigMergeAndSettingsTest {
             panel.dispose();
         }
     }
+
+    @Test
+    public void testValidationBoundsYamlScalarAndDiscoveryOrderSettings() throws Exception {
+        // #14: maxLineLength > 500 throws ConfigValidationException
+        SqlFormatterConfig tooWide = SqlFormatterConfig.defaults();
+        tooWide.getStyle().setMaxLineLength(501);
+        try {
+            tooWide.resolve();
+            org.junit.Assert.fail("Expected ConfigValidationException for maxLineLength > 500");
+        } catch (ConfigValidationException expected) {
+            assertTrue(expected.getMessage().contains("500"));
+        }
+
+        // #14: Circular custom dialect inheritance throws ConfigValidationException
+        SqlFormatterConfig circular = SqlFormatterConfig.defaults();
+        CustomDialectConfig d1 = new CustomDialectConfig();
+        d1.setExtendsDialect("d2");
+        CustomDialectConfig d2 = new CustomDialectConfig();
+        d2.setExtendsDialect("d1");
+        circular.putCustomDialect("d1", d1);
+        circular.putCustomDialect("d2", d2);
+        try {
+            circular.resolve();
+            org.junit.Assert.fail("Expected ConfigValidationException for circular custom dialect inheritance");
+        } catch (ConfigValidationException expected) {
+            assertTrue(expected.getMessage().toLowerCase().contains("circular"));
+        }
+
+        // #14: yamlScalar quotes reserved words and numeric literals
+        SqlFormatterConfig scalarCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        CustomDialectConfig custom = new CustomDialectConfig();
+        custom.setExtendsDialect("true");
+        custom.setExtraKeywords(List.of("null", "123"));
+        scalarCfg.putCustomDialect("demo", custom);
+        String yaml = scalarCfg.toYaml();
+        assertTrue("Expected quoted YAML scalars:\n" + yaml,
+            yaml.contains("'true'") && yaml.contains("'null'") && yaml.contains("'123'"));
+
+        // #15: Configurable project config discovery order
+        Path root = tempFolder.newFolder("discovery-order").toPath();
+        Files.writeString(root.resolve(".sqlformat"), "dialect: mysql\n", StandardCharsets.UTF_8);
+        Files.writeString(root.resolve(".sqlformat.yml"), "dialect: postgresql\n", StandardCharsets.UTF_8);
+
+        List<Path> defaultOrder = ConfigLoader.discoverProjectConfigFiles(root, null);
+        assertEquals(List.of(root.resolve(".sqlformat")), defaultOrder);
+
+        List<String> ymlFirst = ConfigLoader.parseConfigFileDiscoveryOrder(".sqlformat.yml, .sqlformat");
+        List<Path> customOrder = ConfigLoader.discoverProjectConfigFiles(root, null, ymlFirst);
+        assertEquals(List.of(root.resolve(".sqlformat.yml")), customOrder);
+
+        SqlFormatterSettingsState state = new SqlFormatterSettingsState();
+        state.setConfigFileOrder(".sqlformat.yml, .sqlformat.json");
+        SqlFormatterSettingsPanel panel = new SqlFormatterSettingsPanel();
+        try {
+            panel.loadFrom(state);
+            assertEquals(".sqlformat.yml, .sqlformat.json", panel.toSettingsState().getConfigFileOrder());
+        } finally {
+            panel.dispose();
+        }
+    }
 }

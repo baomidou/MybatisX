@@ -60,6 +60,7 @@ public class SqlFormatterSettingsState implements Serializable {
     private String dynamicTagAlignment;
     private Boolean formatAnnotationSql = Boolean.TRUE;
     private String annotationSqlStyle;
+    private String configFileOrder;
     private Map<String, CustomDialectState> customDialects = new LinkedHashMap<>();
 
     public SqlFormatterSettingsState() {
@@ -305,6 +306,14 @@ public class SqlFormatterSettingsState implements Serializable {
         this.annotationSqlStyle = annotationSqlStyle;
     }
 
+    public String getConfigFileOrder() {
+        return configFileOrder;
+    }
+
+    public void setConfigFileOrder(String configFileOrder) {
+        this.configFileOrder = configFileOrder;
+    }
+
     public Map<String, CustomDialectState> getCustomDialects() {
         return customDialects;
     }
@@ -452,6 +461,7 @@ public class SqlFormatterSettingsState implements Serializable {
         copy.dynamicTagAlignment = this.dynamicTagAlignment;
         copy.formatAnnotationSql = this.formatAnnotationSql;
         copy.annotationSqlStyle = this.annotationSqlStyle;
+        copy.configFileOrder = this.configFileOrder;
         copy.customDialects = new LinkedHashMap<>();
         if (this.customDialects != null) {
             for (Map.Entry<String, CustomDialectState> entry : this.customDialects.entrySet()) {
@@ -483,6 +493,13 @@ public class SqlFormatterSettingsState implements Serializable {
         }
         if (copy.formatAnnotationSql == null) {
             copy.formatAnnotationSql = Boolean.TRUE;
+        }
+        if (copy.configFileOrder == null || copy.configFileOrder.isBlank()) {
+            copy.configFileOrder = com.baomidou.plugin.idea.mybatisx.format.config.ConfigLoader.formatConfigFileDiscoveryOrder(null);
+        } else {
+            copy.configFileOrder = com.baomidou.plugin.idea.mybatisx.format.config.ConfigLoader.formatConfigFileDiscoveryOrder(
+                com.baomidou.plugin.idea.mybatisx.format.config.ConfigLoader.parseConfigFileDiscoveryOrder(copy.configFileOrder)
+            );
         }
         if (copy.customDialects == null) {
             copy.customDialects = new LinkedHashMap<>();
@@ -555,6 +572,7 @@ public class SqlFormatterSettingsState implements Serializable {
             && Objects.equals(dynamicTagAlignment, that.dynamicTagAlignment)
             && Objects.equals(formatAnnotationSql, that.formatAnnotationSql)
             && Objects.equals(annotationSqlStyle, that.annotationSqlStyle)
+            && Objects.equals(configFileOrder, that.configFileOrder)
             && Objects.equals(customDialects, that.customDialects);
     }
 
@@ -566,7 +584,8 @@ public class SqlFormatterSettingsState implements Serializable {
             majorClauses, selectColumns, insertColumns, insertWidthMode, insertMaxLineLength, commaPosition, joinBreak,
             joinOnNewLine, logicalOperator, subqueryNewline,
             keywordAlignment, alignAliases, alignOperators, parenOpenAlignment, parenCloseAlignment, semicolon,
-            preservePlaceholders, formatDynamicTags, dynamicTagAlignment, formatAnnotationSql, annotationSqlStyle, customDialects
+            preservePlaceholders, formatDynamicTags, dynamicTagAlignment, formatAnnotationSql, annotationSqlStyle,
+            configFileOrder, customDialects
         );
     }
 

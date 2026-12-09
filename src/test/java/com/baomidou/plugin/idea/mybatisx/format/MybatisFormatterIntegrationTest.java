@@ -603,6 +603,54 @@ public class MybatisFormatterIntegrationTest {
         assertEquals(0, checkExit);
     }
 
+    @Test
+    public void testLeftAlignedLeadingCommaIndependentFromClauseAndCliHelpMultiTarget() throws Exception {
+        // #13: keywordAlignment = LEFT + commaPosition = BEFORE uses left-aligned leading comma,
+        // and selectColumns = ALWAYS does not force FROM multi-table comma breaks
+        SqlFormatterConfig leftCfg = ConfigLoader.loadFromYaml("""
+            dialect: mysql
+            style:
+              newlines:
+                selectColumns: always
+                commaPosition: before
+              alignment:
+                keywords: left
+            """);
+        SqlFormatterFacade leftFacade = new SqlFormatterFacade(leftCfg);
+        String formatted = leftFacade.formatSql("select id, name from t_user a, t_dept b where a.dept_id = b.id").getFormattedText();
+        assertTrue("Expected left-aligned leading comma without river padding:\n" + formatted,
+            formatted.contains("\n, name\n"));
+        assertTrue("Expected FROM multi-table clause not forced to break by selectColumns=ALWAYS:\n" + formatted,
+            formatted.contains("FROM   t_user a, t_dept b") || formatted.contains("FROM t_user a, t_dept b"));
+
+        // #15: CLI --help exits 0 and multi-target discovers per-target .sqlformat.yml / .sqlformat.json
+        ByteArrayOutputStream helpOut = new ByteArrayOutputStream();
+        ByteArrayOutputStream helpErr = new ByteArrayOutputStream();
+        int helpExit = SqlFormatterCli.execute(new String[]{"--help"}, new PrintStream(helpOut), new PrintStream(helpErr));
+        assertEquals(0, helpExit);
+        assertTrue(helpOut.toString(StandardCharsets.UTF_8).contains("Usage: SqlFormatterCli"));
+
+        Path dirA = tempFolder.newFolder("target-a").toPath();
+        Path dirB = tempFolder.newFolder("target-b").toPath();
+        Files.writeString(dirA.resolve(".sqlformat.yml"), "style:\n  case:\n    keywords: lower\n", StandardCharsets.UTF_8);
+        Files.writeString(dirB.resolve(".sqlformat.json"), "{\"style\":{\"case\":{\"keywords\":\"upper\"}}}\n", StandardCharsets.UTF_8);
+        Path sqlA = dirA.resolve("a.sql");
+        Path sqlB = dirB.resolve("b.sql");
+        Files.writeString(sqlA, "Select id from t_a;", StandardCharsets.UTF_8);
+        Files.writeString(sqlB, "select id from t_b;", StandardCharsets.UTF_8);
+
+        int multiExit = SqlFormatterCli.execute(
+            new String[]{"--mode=format", "--target=" + dirA + "," + dirB},
+            new PrintStream(new ByteArrayOutputStream()),
+            new PrintStream(new ByteArrayOutputStream())
+        );
+        assertEquals(0, multiExit);
+        assertTrue("Expected lower keywords from .sqlformat.yml:\n" + Files.readString(sqlA),
+            Files.readString(sqlA, StandardCharsets.UTF_8).contains("select id"));
+        assertTrue("Expected upper keywords from .sqlformat.json:\n" + Files.readString(sqlB),
+            Files.readString(sqlB, StandardCharsets.UTF_8).contains("SELECT id"));
+    }
+
     private static int columnAt(String text, int index) {
         assertTrue("Expected substring index >= 0", index >= 0);
         int lastNewline = text.lastIndexOf('\n', index);

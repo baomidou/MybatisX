@@ -79,6 +79,16 @@ public final class SqlFormatterCli {
             }
             return mode != Mode.CHECK || checkFailures.isEmpty();
         }
+
+        private void mergeFrom(ExecutionReport other) {
+            this.scannedFiles += other.scannedFiles;
+            this.changedFiles += other.changedFiles;
+            this.skippedFiles += other.skippedFiles;
+            this.degradedFiles += other.degradedFiles;
+            this.checkFailures.addAll(other.checkFailures);
+            this.idempotencyFailures.addAll(other.idempotencyFailures);
+            this.warnings.addAll(other.warnings);
+        }
     }
 
     public static void main(String[] args) {
@@ -91,53 +101,41 @@ public final class SqlFormatterCli {
     public static int execute(String[] args, PrintStream out, PrintStream err) {
         try {
             CliOptions opts = parseArgs(args);
+            if (opts.help) {
+                printHelp(out);
+                return 0;
+            }
             List<String> configWarnings = new ArrayList<>();
-            SqlFormatterConfig config;
+            ExecutionReport report = new ExecutionReport();
+            String resolvedDialectLabel = "ansi";
+            String resolvedPresetLabel = "standard";
+
             if (opts.configPath != null) {
-                if (opts.strict) {
-                    config = ConfigLoader.load(opts.configPath, true);
-                } else {
-                    ConfigLoader.LoadResult loaded = ConfigLoader.loadWithWarnings(opts.configPath);
-                    config = loaded.getConfig();
-                    for (String w : loaded.getWarnings()) {
-                        configWarnings.add(opts.configPath + ": " + w);
-                    }
-                }
+                SqlFormatterConfig config = loadExplicitConfig(opts, configWarnings);
+                applyCliOverrides(config, opts);
+                SqlFormatterFacade facade = new SqlFormatterFacade(config);
+                resolvedDialectLabel = facade.getConfig().getDialect();
+                resolvedPresetLabel = facade.getConfig().getPreset().name().toLowerCase(Locale.ROOT);
+                report = runBatch(opts, opts.targets, facade);
+            } else if (opts.targets.size() <= 1) {
+                Path target = opts.targets.isEmpty() ? null : opts.targets.get(0);
+                SqlFormatterConfig config = discoverConfigForTarget(target, opts.strict, configWarnings);
+                applyCliOverrides(config, opts);
+                SqlFormatterFacade facade = new SqlFormatterFacade(config);
+                resolvedDialectLabel = facade.getConfig().getDialect();
+                resolvedPresetLabel = facade.getConfig().getPreset().name().toLowerCase(Locale.ROOT);
+                report = runBatch(opts, opts.targets, facade);
             } else {
-                Path cwd = Paths.get("").toAbsolutePath().normalize();
-                Path firstTarget = opts.targets.isEmpty() ? null : opts.targets.get(0).toAbsolutePath().normalize();
-                List<Path> discovered = ConfigLoader.discoverProjectConfigFiles(cwd, firstTarget);
-                if (firstTarget != null && !firstTarget.startsWith(cwd)) {
-                    Path targetDir = Files.isDirectory(firstTarget) ? firstTarget : firstTarget.getParent();
-                    discovered.addAll(ConfigLoader.discoverProjectConfigFiles(targetDir, null));
+                for (Path target : opts.targets) {
+                    SqlFormatterConfig config = discoverConfigForTarget(target, opts.strict, configWarnings);
+                    applyCliOverrides(config, opts);
+                    SqlFormatterFacade facade = new SqlFormatterFacade(config);
+                    resolvedDialectLabel = facade.getConfig().getDialect();
+                    resolvedPresetLabel = facade.getConfig().getPreset().name().toLowerCase(Locale.ROOT);
+                    ExecutionReport partial = runBatch(opts, List.of(target), facade);
+                    report.mergeFrom(partial);
                 }
-                config = SqlFormatterConfig.defaults();
-                for (Path cfgFile : discovered) {
-                    if (cfgFile != null && Files.isRegularFile(cfgFile)) {
-                        if (opts.strict) {
-                            SqlFormatterConfig overlay = ConfigLoader.load(cfgFile, true);
-                            config = SqlFormatterConfig.merge(config, overlay);
-                        } else {
-                            ConfigLoader.LoadResult overlay = ConfigLoader.loadWithWarnings(cfgFile);
-                            config = SqlFormatterConfig.merge(config, overlay.getConfig());
-                            for (String w : overlay.getWarnings()) {
-                                configWarnings.add(cfgFile + ": " + w);
-                            }
-                        }
-                    }
-                }
-                config.resolve();
             }
-
-            if (opts.dialect != null && !opts.dialect.isBlank()) {
-                config.setDialect(opts.dialect);
-            }
-            if (opts.preset != null && !opts.preset.isBlank()) {
-                config.getStyle().setPreset(StylePreset.fromString(opts.preset, StylePreset.STANDARD));
-            }
-
-            SqlFormatterFacade facade = new SqlFormatterFacade(config);
-            ExecutionReport report = runBatch(opts, facade);
             report.warnings.addAll(0, configWarnings);
 
             for (String w : report.warnings) {
@@ -147,8 +145,8 @@ public final class SqlFormatterCli {
                 Locale.ROOT,
                 "[sql-formatter] mode=%s dialect=%s preset=%s scanned=%d changed=%d skipped=%d degraded=%d%n",
                 opts.mode.name().toLowerCase(Locale.ROOT),
-                facade.getConfig().getDialect(),
-                facade.getConfig().getPreset().name().toLowerCase(Locale.ROOT),
+                resolvedDialectLabel,
+                resolvedPresetLabel,
                 report.scannedFiles,
                 report.changedFiles,
                 report.skippedFiles,
@@ -172,9 +170,79 @@ public final class SqlFormatterCli {
         }
     }
 
+    private static SqlFormatterConfig loadExplicitConfig(CliOptions opts, List<String> configWarnings) throws IOException {
+        if (opts.strict) {
+            return ConfigLoader.load(opts.configPath, true);
+        }
+        ConfigLoader.LoadResult loaded = ConfigLoader.loadWithWarnings(opts.configPath);
+        for (String w : loaded.getWarnings()) {
+            configWarnings.add(opts.configPath + ": " + w);
+        }
+        return loaded.getConfig();
+    }
+
+    private static SqlFormatterConfig discoverConfigForTarget(Path rawTarget, boolean strict, List<String> configWarnings) throws IOException {
+        Path cwd = Paths.get("").toAbsolutePath().normalize();
+        Path normalizedTarget = rawTarget == null ? null : rawTarget.toAbsolutePath().normalize();
+        List<Path> discovered = ConfigLoader.discoverProjectConfigFiles(cwd, normalizedTarget);
+        if (normalizedTarget != null && !normalizedTarget.startsWith(cwd)) {
+            Path targetDir = Files.isDirectory(normalizedTarget) ? normalizedTarget : normalizedTarget.getParent();
+            discovered.addAll(ConfigLoader.discoverProjectConfigFiles(targetDir, null));
+        }
+        SqlFormatterConfig config = SqlFormatterConfig.defaults();
+        for (Path cfgFile : discovered) {
+            if (cfgFile != null && Files.isRegularFile(cfgFile)) {
+                if (strict) {
+                    SqlFormatterConfig overlay = ConfigLoader.load(cfgFile, true);
+                    config = SqlFormatterConfig.merge(config, overlay);
+                } else {
+                    ConfigLoader.LoadResult overlay = ConfigLoader.loadWithWarnings(cfgFile);
+                    config = SqlFormatterConfig.merge(config, overlay.getConfig());
+                    for (String w : overlay.getWarnings()) {
+                        String entry = cfgFile + ": " + w;
+                        if (!configWarnings.contains(entry)) {
+                            configWarnings.add(entry);
+                        }
+                    }
+                }
+            }
+        }
+        config.resolve();
+        return config;
+    }
+
+    private static void applyCliOverrides(SqlFormatterConfig config, CliOptions opts) {
+        if (opts.dialect != null && !opts.dialect.isBlank()) {
+            config.setDialect(opts.dialect);
+        }
+        if (opts.preset != null && !opts.preset.isBlank()) {
+            config.getStyle().setPreset(StylePreset.fromString(opts.preset, StylePreset.STANDARD));
+        }
+    }
+
+    private static void printHelp(PrintStream out) {
+        out.println("""
+            Usage: SqlFormatterCli [options]
+            Options:
+              --mode <format|check|idempotency>   Execution mode (default: format)
+              --target <path[,path...]>           Target file(s) or directory(ies)
+              --config <path>                     Explicit .sqlformat / YAML / JSON config file
+              --dialect <id>                      Override SQL dialect
+              --preset <standard|aligned|compact> Override style preset
+              --include <glob[,glob...]>         Include file patterns
+              --exclude <glob[,glob...]>         Exclude file patterns
+              --strict                            Fail on unknown keys in config files
+              -h, --help                          Show this help message
+            Config auto-discovery order: .sqlformat, .sqlformat.yml, .sqlformat.yaml, .sqlformat.json""");
+    }
+
     public static ExecutionReport runBatch(CliOptions opts, SqlFormatterFacade facade) throws IOException {
+        return runBatch(opts, opts.targets, facade);
+    }
+
+    public static ExecutionReport runBatch(CliOptions opts, List<Path> targetList, SqlFormatterFacade facade) throws IOException {
         ExecutionReport report = new ExecutionReport();
-        List<Path> files = collectFiles(opts);
+        List<Path> files = collectFiles(opts, targetList);
 
         for (Path file : files) {
             report.scannedFiles++;
@@ -211,12 +279,12 @@ public final class SqlFormatterCli {
         return report;
     }
 
-    private static List<Path> collectFiles(CliOptions opts) throws IOException {
+    private static List<Path> collectFiles(CliOptions opts, List<Path> targetList) throws IOException {
         List<PathMatcher> includes = toMatchers(opts.includes);
         List<PathMatcher> excludes = toMatchers(opts.excludes);
         Set<Path> collected = new LinkedHashSet<>();
 
-        for (Path target : opts.targets) {
+        for (Path target : targetList) {
             if (!Files.exists(target)) {
                 continue;
             }
@@ -275,6 +343,7 @@ public final class SqlFormatterCli {
         public String dialect;
         public String preset;
         public boolean strict;
+        public boolean help;
         public List<Path> targets = new ArrayList<>();
         public List<String> includes = new ArrayList<>(List.of(
             "*.sql", "*.xml", "*.java", "*.kt",
@@ -317,6 +386,7 @@ public final class SqlFormatterCli {
                     case "--dialect" -> opts.dialect = value;
                     case "--preset" -> opts.preset = value;
                     case "--strict" -> opts.strict = true;
+                    case "-h", "--help" -> opts.help = true;
                     case "--target" -> {
                         if (value != null && !value.isBlank()) {
                             for (String part : value.split(",")) {

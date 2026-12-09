@@ -1443,7 +1443,7 @@ public final class SqlFormatterEngine {
         return switch (scope.currentClause) {
             case SELECT -> scope.selectExpandColumns;
             case GROUP_BY, ORDER_BY, SET, RETURNING -> true;
-            case FROM -> scope.selectExpandColumns;
+            case FROM -> false;
             default -> false;
         };
     }
@@ -1927,8 +1927,13 @@ public final class SqlFormatterEngine {
                 sb.append(' ');
             }
         } else if (line.leadingComma != null && !line.leadingComma.isEmpty()) {
-            int prefixPad = Math.max(0, riverWidth - 1);
-            sb.append(" ".repeat(prefixPad)).append(line.leadingComma);
+            if (align == KeywordAlignment.LEFT) {
+                int extraBodyIndent = line.foreachIndentLevel * indentWidth;
+                sb.append(" ".repeat(Math.max(0, extraBodyIndent))).append(line.leadingComma);
+            } else {
+                int prefixPad = Math.max(0, riverWidth - 1);
+                sb.append(" ".repeat(prefixPad)).append(line.leadingComma);
+            }
             if (!body.isEmpty()) {
                 sb.append(' ');
             }

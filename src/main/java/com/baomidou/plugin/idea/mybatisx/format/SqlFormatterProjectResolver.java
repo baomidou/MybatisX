@@ -71,25 +71,35 @@ public final class SqlFormatterProjectResolver {
     }
 
     public static @NotNull ResolveResult resolve(@Nullable Project project, @Nullable VirtualFile targetFile) {
-        SqlFormatterConfig globalBase = MybatisXSettings.getInstance().getSqlFormatter().toSqlFormatterConfig();
+        var state = MybatisXSettings.getInstance().getSqlFormatter();
+        SqlFormatterConfig globalBase = state.toSqlFormatterConfig();
+        List<String> fileOrder = ConfigLoader.parseConfigFileDiscoveryOrder(state.getConfigFileOrder());
         Path projectRoot = (project != null && project.getBasePath() != null)
             ? Paths.get(project.getBasePath())
             : null;
         Path targetPath = (targetFile != null && targetFile.isInLocalFileSystem())
             ? Paths.get(targetFile.getPath())
             : null;
-        return resolve(globalBase, projectRoot, targetPath, true);
+        return resolve(globalBase, projectRoot, targetPath, fileOrder, true);
     }
 
     public static @NotNull ResolveResult resolve(@Nullable SqlFormatterConfig globalBase,
                                                  @Nullable Path projectRoot,
                                                  @Nullable Path targetFile) {
-        return resolve(globalBase, projectRoot, targetFile, false);
+        return resolve(globalBase, projectRoot, targetFile, ConfigLoader.DEFAULT_CONFIG_FILE_NAMES, false);
+    }
+
+    public static @NotNull ResolveResult resolve(@Nullable SqlFormatterConfig globalBase,
+                                                 @Nullable Path projectRoot,
+                                                 @Nullable Path targetFile,
+                                                 @Nullable List<String> fileOrder) {
+        return resolve(globalBase, projectRoot, targetFile, fileOrder, false);
     }
 
     private static @NotNull ResolveResult resolve(@Nullable SqlFormatterConfig globalBase,
                                                   @Nullable Path projectRoot,
                                                   @Nullable Path targetFile,
+                                                  @Nullable List<String> fileOrder,
                                                   boolean useIdeaVfs) {
         SqlFormatterConfig current = globalBase == null
             ? SqlFormatterConfig.defaults()
@@ -97,7 +107,7 @@ public final class SqlFormatterProjectResolver {
         List<Path> appliedFiles = new ArrayList<>();
         List<String> warnings = new ArrayList<>();
 
-        List<Path> configFiles = ConfigLoader.discoverProjectConfigFiles(projectRoot, targetFile);
+        List<Path> configFiles = ConfigLoader.discoverProjectConfigFiles(projectRoot, targetFile, fileOrder);
         for (Path configFile : configFiles) {
             try {
                 String content = readConfigContent(configFile, useIdeaVfs);
