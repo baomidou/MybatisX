@@ -14,6 +14,7 @@
     "indentSize": 4,
     "useTabs": false,
     "maxLineLength": 100,
+    "preserveBlankLines": false,
     "case": {
       "keywords": "upper",
       "functions": "upper",
@@ -23,6 +24,9 @@
     "newlines": {
       "majorClauses": true,
       "selectColumns": "always",
+      "insertColumns": "auto",
+      "insertWidthMode": "adaptive",
+      "insertMaxLineLength": 100,
       "commaPosition": "before",
       "joinBreak": true,
       "joinOnNewLine": true,
@@ -41,6 +45,8 @@
   "mybatis": {
     "preservePlaceholders": true,
     "formatDynamicTags": true,
-    "dynamicTagAlignment": "leftmost"
+    "dynamicTagAlignment": "leftmost",
+    "formatAnnotationSql": true,
+    "annotationSqlStyle": "preserve"
   }
 }

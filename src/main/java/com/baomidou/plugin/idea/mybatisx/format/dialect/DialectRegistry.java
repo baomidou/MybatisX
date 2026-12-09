@@ -95,6 +95,7 @@ public final class DialectRegistry {
             SqlDialect.Builder builder = baseDialect.toBuilder(displayName);
             builder.addKeywords(cfg.getExtraKeywords());
             builder.addFunctions(cfg.getExtraFunctions());
+            builder.addDataTypes(cfg.getExtraDataTypes());
 
             if (cfg.getIdentifierQuote() != null && !cfg.getIdentifierQuote().isBlank()) {
                 QuotePair pair = QuotePair.parse(cfg.getIdentifierQuote(), baseDialect.getPrimaryIdentifierQuote());
@@ -103,6 +104,12 @@ public final class DialectRegistry {
             if (cfg.getStringQuote() != null && !cfg.getStringQuote().isBlank()) {
                 String sq = cfg.getStringQuote().trim();
                 builder.addStringQuote(sq.charAt(0));
+            }
+            if (cfg.getSupportsDollarQuotedStrings() != null) {
+                builder.supportsDollarQuotedStrings(cfg.getSupportsDollarQuotedStrings());
+            }
+            if (cfg.getSupportsHashLineComment() != null) {
+                builder.supportsHashLineComment(cfg.getSupportsHashLineComment());
             }
 
             SqlDialect built = builder.build();

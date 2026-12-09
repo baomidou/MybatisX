@@ -3,7 +3,8 @@ package com.baomidou.plugin.idea.mybatisx.format.config;
 import java.util.Locale;
 
 /**
- * Alignment policy for closing parentheses of multiline subqueries (and INSERT forced-newline tuples).
+ * Alignment policy for closing parentheses {@code )} across multiline parenthesized blocks
+ * (subqueries, {@code IN (...)} lists, function calls, and {@code INSERT} column/{@code VALUES} tuples).
  */
 public enum ParenCloseAlignment {
     /** Closing {@code )} on its own line aligned with the left edge of the line that contains the opening {@code (}. */

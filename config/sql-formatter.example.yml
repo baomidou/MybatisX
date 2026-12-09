@@ -12,8 +12,12 @@ customDialects:
       - PARTITION BY RANGE
     extraFunctions:
       - PG_STAT_ACTIVITY
+    extraDataTypes:
+      - JSONB
     identifierQuote: '"'
     stringQuote: "'"
+    supportsDollarQuotedStrings: true
+    supportsHashLineComment: false
 
   company_hive:
     extends: custom_hive_base
@@ -40,6 +44,7 @@ style:
   indentSize: 4
   useTabs: false
   maxLineLength: 100
+  preserveBlankLines: false
 
   case:
     keywords: upper       # upper | lower | preserve
@@ -50,8 +55,9 @@ style:
   newlines:
     majorClauses: true
     selectColumns: always   # always | never | auto
+    insertColumns: auto     # always | never | auto (legacy insertWidthMode: force_newline migrates to insertColumns: always)
     insertWidthMode: adaptive # adaptive | fixed
-    insertMaxLineLength: 100  # fixed width (also fallback when no editor window is active)
+    insertMaxLineLength: 100  # fixed width (used when insertWidthMode is fixed)
     commaPosition: after    # after | before
     joinBreak: true
     joinOnNewLine: false
@@ -72,3 +78,5 @@ mybatis:
   preservePlaceholders: true
   formatDynamicTags: true
   dynamicTagAlignment: leftmost # leftmost | with_sql
+  formatAnnotationSql: true
+  annotationSqlStyle: preserve # preserve | text_block | string_array | string_concat

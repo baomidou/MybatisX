@@ -489,10 +489,58 @@ public final class SqlLexer {
             String raw = src.substring(start, pos);
             if (!preservePlaceholders && raw.length() >= 3 && raw.endsWith("}")) {
                 String prefix = raw.substring(0, 2);
-                String body = raw.substring(2, raw.length() - 1).trim();
+                String body = normalizePlaceholderBody(raw.substring(2, raw.length() - 1));
                 raw = prefix + body + "}";
             }
             return new SqlToken(SqlTokenType.MYBATIS_PLACEHOLDER, raw, blankLineBefore);
+        }
+
+        private static String normalizePlaceholderBody(String body) {
+            String trimmed = body.trim();
+            if (trimmed.isEmpty()) {
+                return "";
+            }
+            StringBuilder sb = new StringBuilder(trimmed.length());
+            char activeQuote = 0;
+            boolean pendingSpace = false;
+            for (int i = 0; i < trimmed.length(); i++) {
+                char c = trimmed.charAt(i);
+                if (activeQuote != 0) {
+                    sb.append(c);
+                    if (c == '\\' && i + 1 < trimmed.length()) {
+                        sb.append(trimmed.charAt(++i));
+                    } else if (c == activeQuote) {
+                        activeQuote = 0;
+                    }
+                    continue;
+                }
+                if (c == '\'' || c == '"') {
+                    if (pendingSpace && sb.length() > 0) {
+                        sb.append(' ');
+                    }
+                    pendingSpace = false;
+                    activeQuote = c;
+                    sb.append(c);
+                } else if (Character.isWhitespace(c)) {
+                    pendingSpace = true;
+                } else if (c == ',') {
+                    pendingSpace = false;
+                    sb.append(", ");
+                } else if (c == '=') {
+                    pendingSpace = false;
+                    sb.append('=');
+                } else {
+                    if (pendingSpace && sb.length() > 0) {
+                        char prev = sb.charAt(sb.length() - 1);
+                        if (prev != ' ' && prev != '=' && prev != '(' && c != ')') {
+                            sb.append(' ');
+                        }
+                    }
+                    pendingSpace = false;
+                    sb.append(c);
+                }
+            }
+            return sb.toString().trim();
         }
 
         private String matchXmlEntityOperator() {

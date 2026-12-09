@@ -23,10 +23,12 @@ public final class ConfigLoader {
 
     private static final Set<String> ROOT_KEYS = Set.of("dialect", "customDialects", "style", "mybatis");
     private static final Set<String> CUSTOM_DIALECT_KEYS = Set.of(
-        "extends", "extendsDialect", "extraKeywords", "extraFunctions", "identifierQuote", "stringQuote"
+        "extends", "extendsDialect", "extraKeywords", "extraFunctions", "extraDataTypes",
+        "identifierQuote", "stringQuote", "supportsDollarQuotedStrings", "supportsHashLineComment"
     );
     private static final Set<String> STYLE_KEYS = Set.of(
-        "preset", "indentSize", "useTabs", "maxLineLength", "case", "newlines", "alignment", "semicolon"
+        "preset", "indentSize", "useTabs", "maxLineLength", "preserveBlankLines",
+        "case", "newlines", "alignment", "semicolon"
     );
     private static final Set<String> CASE_KEYS = Set.of(
         "keywords", "functions", "dataTypes", "identifiers"
@@ -43,7 +45,7 @@ public final class ConfigLoader {
     );
     private static final List<String> ALL_QUALIFIED_KEYS = List.of(
         "dialect", "customDialects", "style", "mybatis",
-        "style.preset", "style.indentSize", "style.useTabs", "style.maxLineLength", "style.semicolon",
+        "style.preset", "style.indentSize", "style.useTabs", "style.maxLineLength", "style.preserveBlankLines", "style.semicolon",
         "style.case.keywords", "style.case.functions", "style.case.dataTypes", "style.case.identifiers",
         "style.newlines.majorClauses", "style.newlines.selectColumns", "style.newlines.insertColumns",
         "style.newlines.insertWidthMode", "style.newlines.insertMaxLineLength", "style.newlines.commaPosition",
@@ -291,11 +293,24 @@ public final class ConfigLoader {
         if (map.containsKey("extraFunctions")) {
             custom.setExtraFunctions(asStringList(map.get("extraFunctions"), path + ".extraFunctions"));
         }
+        if (map.containsKey("extraDataTypes")) {
+            custom.setExtraDataTypes(asStringList(map.get("extraDataTypes"), path + ".extraDataTypes"));
+        }
         if (map.containsKey("identifierQuote")) {
             custom.setIdentifierQuote(asString(map.get("identifierQuote"), path + ".identifierQuote"));
         }
         if (map.containsKey("stringQuote")) {
             custom.setStringQuote(asString(map.get("stringQuote"), path + ".stringQuote"));
+        }
+        if (map.containsKey("supportsDollarQuotedStrings")) {
+            custom.setSupportsDollarQuotedStrings(
+                asBoolean(map.get("supportsDollarQuotedStrings"), path + ".supportsDollarQuotedStrings")
+            );
+        }
+        if (map.containsKey("supportsHashLineComment")) {
+            custom.setSupportsHashLineComment(
+                asBoolean(map.get("supportsHashLineComment"), path + ".supportsHashLineComment")
+            );
         }
         return custom;
     }
@@ -318,6 +333,9 @@ public final class ConfigLoader {
         }
         if (map.containsKey("maxLineLength")) {
             style.setMaxLineLength(asInteger(map.get("maxLineLength"), "style.maxLineLength"));
+        }
+        if (map.containsKey("preserveBlankLines")) {
+            style.setPreserveBlankLines(asBoolean(map.get("preserveBlankLines"), "style.preserveBlankLines"));
         }
         if (map.containsKey("case")) {
             style.setCaseConfig(bindCase(asMap(map.get("case"), "style.case"), warnings, strict));

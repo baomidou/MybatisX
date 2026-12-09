@@ -155,6 +155,7 @@ public class SqlFormatterConfig {
         if (maxLineLength < 20 || maxLineLength > 500) {
             throw new ConfigValidationException("style.maxLineLength", "Must be between 20 and 500, got: " + maxLineLength);
         }
+        boolean preserveBlankLines = pick(effectiveStyle.getPreserveBlankLines(), false);
 
         CaseConfig c = effectiveStyle.getCaseConfig();
         CaseOption kwCase = pick(c == null ? null : c.getKeywords(), baseline.keywordCase);
@@ -210,6 +211,7 @@ public class SqlFormatterConfig {
             indentSize,
             useTabs,
             maxLineLength,
+            preserveBlankLines,
             kwCase,
             fnCase,
             dtCase,
@@ -268,11 +270,23 @@ public class SqlFormatterConfig {
                         sb.append("      - ").append(yamlScalar(fn)).append('\n');
                     }
                 }
+                if (cd.getExtraDataTypes() != null && !cd.getExtraDataTypes().isEmpty()) {
+                    sb.append("    extraDataTypes:\n");
+                    for (String dt : cd.getExtraDataTypes()) {
+                        sb.append("      - ").append(yamlScalar(dt)).append('\n');
+                    }
+                }
                 if (cd.getIdentifierQuote() != null && !cd.getIdentifierQuote().isBlank()) {
                     sb.append("    identifierQuote: ").append(yamlScalar(cd.getIdentifierQuote())).append('\n');
                 }
                 if (cd.getStringQuote() != null && !cd.getStringQuote().isBlank()) {
                     sb.append("    stringQuote: ").append(yamlScalar(cd.getStringQuote())).append('\n');
+                }
+                if (cd.getSupportsDollarQuotedStrings() != null) {
+                    sb.append("    supportsDollarQuotedStrings: ").append(cd.getSupportsDollarQuotedStrings()).append('\n');
+                }
+                if (cd.getSupportsHashLineComment() != null) {
+                    sb.append("    supportsHashLineComment: ").append(cd.getSupportsHashLineComment()).append('\n');
                 }
             }
         }
@@ -281,6 +295,7 @@ public class SqlFormatterConfig {
         sb.append("  indentSize: ").append(resolved.getIndentSize()).append('\n');
         sb.append("  useTabs: ").append(resolved.isUseTabs()).append('\n');
         sb.append("  maxLineLength: ").append(resolved.getMaxLineLength()).append('\n');
+        sb.append("  preserveBlankLines: ").append(resolved.isPreserveBlankLines()).append('\n');
         sb.append("  case:\n");
         sb.append("    keywords: ").append(resolved.getKeywordCase().name().toLowerCase(Locale.ROOT)).append('\n');
         sb.append("    functions: ").append(resolved.getFunctionCase().name().toLowerCase(Locale.ROOT)).append('\n');
@@ -491,6 +506,7 @@ public class SqlFormatterConfig {
         private Integer indentSize;
         private Boolean useTabs;
         private Integer maxLineLength;
+        private Boolean preserveBlankLines;
         private CaseConfig caseConfig = new CaseConfig();
         private NewlinesConfig newlines = new NewlinesConfig();
         private AlignmentConfig alignment = new AlignmentConfig();
@@ -526,6 +542,9 @@ public class SqlFormatterConfig {
             if (override.maxLineLength != null) {
                 this.maxLineLength = override.maxLineLength;
             }
+            if (override.preserveBlankLines != null) {
+                this.preserveBlankLines = override.preserveBlankLines;
+            }
             if (override.caseConfig != null) {
                 if (this.caseConfig == null) {
                     this.caseConfig = new CaseConfig();
@@ -556,6 +575,7 @@ public class SqlFormatterConfig {
             copy.indentSize = this.indentSize;
             copy.useTabs = this.useTabs;
             copy.maxLineLength = this.maxLineLength;
+            copy.preserveBlankLines = this.preserveBlankLines;
             copy.caseConfig = this.caseConfig == null ? new CaseConfig() : this.caseConfig.copy();
             copy.newlines = this.newlines == null ? new NewlinesConfig() : this.newlines.copy();
             copy.alignment = this.alignment == null ? new AlignmentConfig() : this.alignment.copy();
@@ -587,6 +607,15 @@ public class SqlFormatterConfig {
 
         public StyleConfig setMaxLineLength(Integer maxLineLength) {
             this.maxLineLength = maxLineLength;
+            return this;
+        }
+
+        public Boolean getPreserveBlankLines() {
+            return preserveBlankLines;
+        }
+
+        public StyleConfig setPreserveBlankLines(Boolean preserveBlankLines) {
+            this.preserveBlankLines = preserveBlankLines;
             return this;
         }
 
@@ -973,6 +1002,7 @@ public class SqlFormatterConfig {
         private final int indentSize;
         private final boolean useTabs;
         private final int maxLineLength;
+        private final boolean preserveBlankLines;
         private final CaseOption keywordCase;
         private final CaseOption functionCase;
         private final CaseOption dataTypeCase;
@@ -1005,6 +1035,7 @@ public class SqlFormatterConfig {
                                     int indentSize,
                                     boolean useTabs,
                                     int maxLineLength,
+                                    boolean preserveBlankLines,
                                     CaseOption keywordCase,
                                     CaseOption functionCase,
                                     CaseOption dataTypeCase,
@@ -1036,6 +1067,7 @@ public class SqlFormatterConfig {
             this.indentSize = indentSize;
             this.useTabs = useTabs;
             this.maxLineLength = maxLineLength;
+            this.preserveBlankLines = preserveBlankLines;
             this.keywordCase = keywordCase;
             this.functionCase = functionCase;
             this.dataTypeCase = dataTypeCase;
@@ -1085,6 +1117,10 @@ public class SqlFormatterConfig {
 
         public int getMaxLineLength() {
             return maxLineLength;
+        }
+
+        public boolean isPreserveBlankLines() {
+            return preserveBlankLines;
         }
 
         public CaseOption getKeywordCase() {
@@ -1215,7 +1251,7 @@ public class SqlFormatterConfig {
                 return this;
             }
             return new ResolvedFormatConfig(
-                dialect, customDialects, preset, indentSize, useTabs, maxLineLength,
+                dialect, customDialects, preset, indentSize, useTabs, maxLineLength, preserveBlankLines,
                 keywordCase, functionCase, dataTypeCase, identifierCase,
                 majorClauses, selectColumns, insertColumns, insertWidthMode, insertMaxLineLength,
                 commaPosition, joinBreak, joinOnNewLine, logicalOperator, subqueryNewline,

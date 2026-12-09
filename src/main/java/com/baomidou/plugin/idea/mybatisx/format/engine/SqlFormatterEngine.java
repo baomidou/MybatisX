@@ -181,6 +181,7 @@ public final class SqlFormatterEngine {
         ScopeState closeScope;
         int tagIndentExtra;
         boolean forceBreakAfter;
+        boolean blankLineBefore;
         String postCommentSuffix;
 
         LogicalLine(ScopeState scope, int baseIndentLevel, int relativeIndentLevel, LineKind kind,
@@ -621,6 +622,9 @@ public final class SqlFormatterEngine {
             }
 
             // 3. Parentheses, Subquery & Multiline ParenBlock scopes
+            if (tok.isBlankLineBefore() && currentLine.isEmpty() && lines.size() > 1) {
+                currentLine.blankLineBefore = true;
+            }
             if (tok.getType() == SqlTokenType.LPAREN) {
                 boolean isSubquery = config.isSubqueryNewline() && isSubqueryStart(tokens, i);
                 boolean isParenBlock = !isSubquery
@@ -759,7 +763,9 @@ public final class SqlFormatterEngine {
                         LogicalLine clauseLine = new LogicalLine(
                             scope, scope.baseIndent, 0, LineKind.NORMAL, newClause, casedKw, null
                         );
+                        clauseLine.blankLineBefore = tok.isBlankLineBefore() && !lines.isEmpty();
                         if (currentLine.isEmpty()) {
+                            clauseLine.blankLineBefore |= currentLine.blankLineBefore;
                             currentLine = replaceEmptyLine(lines, clauseLine);
                         } else {
                             currentLine = clauseLine;
@@ -781,12 +787,15 @@ public final class SqlFormatterEngine {
                         currentLine = new LogicalLine(
                             scope, scope.baseIndent, 0, LineKind.NORMAL, ClauseKind.JOIN, casedKw, null
                         );
+                        currentLine.blankLineBefore = tok.isBlankLineBefore() && !lines.isEmpty();
                         lines.add(currentLine);
                         markFirstSqlLine(scope, currentLine);
                     } else if (currentLine.isEmpty()) {
-                        currentLine = replaceEmptyLine(lines, new LogicalLine(
+                        LogicalLine joinLine = new LogicalLine(
                             scope, scope.baseIndent, 0, LineKind.NORMAL, ClauseKind.JOIN, casedKw, null
-                        ));
+                        );
+                        joinLine.blankLineBefore = currentLine.blankLineBefore || (tok.isBlankLineBefore() && lines.size() > 1);
+                        currentLine = replaceEmptyLine(lines, joinLine);
                         markFirstSqlLine(scope, currentLine);
                     } else {
                         currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
@@ -837,7 +846,9 @@ public final class SqlFormatterEngine {
                                 scope, scope.baseIndent, relIndent, LineKind.LEADING_LOGICAL, scope.currentClause, casedKw, null
                             );
                             logicalLine.foreachIndentLevel = foreachExtra;
+                            logicalLine.blankLineBefore = tok.isBlankLineBefore() && !lines.isEmpty();
                             if (currentLine.isEmpty()) {
+                                logicalLine.blankLineBefore |= currentLine.blankLineBefore;
                                 currentLine = replaceEmptyLine(lines, logicalLine);
                             } else {
                                 currentLine = appendLine(lines, logicalLine);
@@ -1776,6 +1787,10 @@ public final class SqlFormatterEngine {
 
             StringBuilder targetPhysLine;
             int bodyStartCharIdxOnPhysLine;
+
+            if (applyAlignments && config.isPreserveBlankLines() && line.blankLineBefore && !physicalLines.isEmpty()) {
+                physicalLines.add(new StringBuilder());
+            }
 
             if (line.attachToOpenParen && !physicalLines.isEmpty() && scope.openLine != null) {
                 targetPhysLine = physicalLines.get(physicalLines.size() - 1);

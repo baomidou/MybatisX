@@ -12,10 +12,14 @@ public class CustomDialectConfig {
     private String extendsDialect;
     private List<String> extraKeywords = new ArrayList<>();
     private List<String> extraFunctions = new ArrayList<>();
+    private List<String> extraDataTypes = new ArrayList<>();
     private String identifierQuote;
     private String stringQuote;
+    private Boolean supportsDollarQuotedStrings;
+    private Boolean supportsHashLineComment;
     private boolean extraKeywordsExplicit;
     private boolean extraFunctionsExplicit;
+    private boolean extraDataTypesExplicit;
 
     public String getExtendsDialect() {
         return extendsDialect;
@@ -80,6 +84,38 @@ public class CustomDialectConfig {
         return this;
     }
 
+    public List<String> getExtraDataTypes() {
+        return extraDataTypes;
+    }
+
+    public CustomDialectConfig setExtraDataTypes(List<String> extraDataTypes) {
+        this.extraDataTypes = extraDataTypes == null ? new ArrayList<>() : new ArrayList<>(extraDataTypes);
+        this.extraDataTypesExplicit = true;
+        return this;
+    }
+
+    public Boolean getSupportsDollarQuotedStrings() {
+        return supportsDollarQuotedStrings;
+    }
+
+    public CustomDialectConfig setSupportsDollarQuotedStrings(Boolean supportsDollarQuotedStrings) {
+        this.supportsDollarQuotedStrings = supportsDollarQuotedStrings;
+        return this;
+    }
+
+    public Boolean getSupportsHashLineComment() {
+        return supportsHashLineComment;
+    }
+
+    public CustomDialectConfig setSupportsHashLineComment(Boolean supportsHashLineComment) {
+        this.supportsHashLineComment = supportsHashLineComment;
+        return this;
+    }
+
+    public boolean isExtraDataTypesExplicit() {
+        return extraDataTypesExplicit;
+    }
+
     public boolean isExtraKeywordsExplicit() {
         return extraKeywordsExplicit;
     }
@@ -102,11 +138,20 @@ public class CustomDialectConfig {
         if (override.extraFunctionsExplicit) {
             merged.setExtraFunctions(override.extraFunctions);
         }
+        if (override.extraDataTypesExplicit) {
+            merged.setExtraDataTypes(override.extraDataTypes);
+        }
         if (override.identifierQuote != null && !override.identifierQuote.isBlank()) {
             merged.identifierQuote = override.identifierQuote;
         }
         if (override.stringQuote != null && !override.stringQuote.isBlank()) {
             merged.stringQuote = override.stringQuote;
+        }
+        if (override.supportsDollarQuotedStrings != null) {
+            merged.supportsDollarQuotedStrings = override.supportsDollarQuotedStrings;
+        }
+        if (override.supportsHashLineComment != null) {
+            merged.supportsHashLineComment = override.supportsHashLineComment;
         }
         return merged;
     }
@@ -116,10 +161,14 @@ public class CustomDialectConfig {
         copy.extendsDialect = this.extendsDialect;
         copy.extraKeywords = new ArrayList<>(this.extraKeywords);
         copy.extraFunctions = new ArrayList<>(this.extraFunctions);
+        copy.extraDataTypes = new ArrayList<>(this.extraDataTypes);
         copy.identifierQuote = this.identifierQuote;
         copy.stringQuote = this.stringQuote;
+        copy.supportsDollarQuotedStrings = this.supportsDollarQuotedStrings;
+        copy.supportsHashLineComment = this.supportsHashLineComment;
         copy.extraKeywordsExplicit = this.extraKeywordsExplicit;
         copy.extraFunctionsExplicit = this.extraFunctionsExplicit;
+        copy.extraDataTypesExplicit = this.extraDataTypesExplicit;
         return copy;
     }
 
@@ -128,10 +177,14 @@ public class CustomDialectConfig {
         copy.extendsDialect = this.extendsDialect;
         copy.extraKeywords = Collections.unmodifiableList(new ArrayList<>(this.extraKeywords));
         copy.extraFunctions = Collections.unmodifiableList(new ArrayList<>(this.extraFunctions));
+        copy.extraDataTypes = Collections.unmodifiableList(new ArrayList<>(this.extraDataTypes));
         copy.identifierQuote = this.identifierQuote;
         copy.stringQuote = this.stringQuote;
+        copy.supportsDollarQuotedStrings = this.supportsDollarQuotedStrings;
+        copy.supportsHashLineComment = this.supportsHashLineComment;
         copy.extraKeywordsExplicit = this.extraKeywordsExplicit;
         copy.extraFunctionsExplicit = this.extraFunctionsExplicit;
+        copy.extraDataTypesExplicit = this.extraDataTypesExplicit;
         return copy;
     }
 
@@ -143,12 +196,18 @@ public class CustomDialectConfig {
         return Objects.equals(extendsDialect, that.extendsDialect)
             && Objects.equals(extraKeywords, that.extraKeywords)
             && Objects.equals(extraFunctions, that.extraFunctions)
+            && Objects.equals(extraDataTypes, that.extraDataTypes)
             && Objects.equals(identifierQuote, that.identifierQuote)
-            && Objects.equals(stringQuote, that.stringQuote);
+            && Objects.equals(stringQuote, that.stringQuote)
+            && Objects.equals(supportsDollarQuotedStrings, that.supportsDollarQuotedStrings)
+            && Objects.equals(supportsHashLineComment, that.supportsHashLineComment);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(extendsDialect, extraKeywords, extraFunctions, identifierQuote, stringQuote);
+        return Objects.hash(
+            extendsDialect, extraKeywords, extraFunctions, extraDataTypes,
+            identifierQuote, stringQuote, supportsDollarQuotedStrings, supportsHashLineComment
+        );
     }
 }

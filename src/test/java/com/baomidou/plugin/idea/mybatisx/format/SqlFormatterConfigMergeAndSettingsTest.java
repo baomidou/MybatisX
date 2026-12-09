@@ -570,4 +570,45 @@ public class SqlFormatterConfigMergeAndSettingsTest {
             panel.dispose();
         }
     }
+
+    @Test
+    public void testPreserveBlankLinesAndPlaceholderNormalization() {
+        // #16: preserveBlankLines = false collapses blank lines; true preserves at most 1 blank line
+        String sql = "select id, name\nfrom t_user\n\n\nwhere id = #{  userId ,  jdbcType = NUMERIC }";
+
+        SqlFormatterConfig defaultCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        String defaultFormatted = new SqlFormatterFacade(defaultCfg).formatSql(sql).getFormattedText();
+        assertFalse("Default preserveBlankLines=false should not keep blank lines:\n" + defaultFormatted,
+            defaultFormatted.contains("\n\n"));
+        assertTrue("Default preservePlaceholders=true keeps placeholder verbatim:\n" + defaultFormatted,
+            defaultFormatted.contains("#{  userId ,  jdbcType = NUMERIC }"));
+
+        SqlFormatterConfig preserveCfg = ConfigLoader.loadFromYaml("""
+            dialect: mysql
+            style:
+              preserveBlankLines: true
+            mybatis:
+              preservePlaceholders: false
+            """);
+        String preservedFormatted = new SqlFormatterFacade(preserveCfg).formatSql(sql).getFormattedText();
+        assertTrue("Expected single preserved blank line before WHERE:\n" + preservedFormatted,
+            preservedFormatted.contains("\n\nWHERE id = "));
+        assertFalse("Multiple blank lines should collapse to 1:\n" + preservedFormatted,
+            preservedFormatted.contains("\n\n\n"));
+        // #17: preservePlaceholders = false normalizes internal placeholder spacing
+        assertTrue("Expected normalized placeholder #{userId, jdbcType=NUMERIC}:\n" + preservedFormatted,
+            preservedFormatted.contains("#{userId, jdbcType=NUMERIC}"));
+
+        // SettingsState & Panel round-trip for preserveBlankLines
+        SqlFormatterSettingsState state = new SqlFormatterSettingsState();
+        state.applyFrom(preserveCfg);
+        assertEquals(Boolean.TRUE, state.getPreserveBlankLines());
+        SqlFormatterSettingsPanel panel = new SqlFormatterSettingsPanel();
+        try {
+            panel.loadFrom(state);
+            assertTrue(panel.toSqlFormatterConfig().resolve().isPreserveBlankLines());
+        } finally {
+            panel.dispose();
+        }
+    }
 }

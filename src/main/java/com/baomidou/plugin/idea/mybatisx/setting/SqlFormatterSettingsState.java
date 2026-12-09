@@ -35,6 +35,7 @@ public class SqlFormatterSettingsState implements Serializable {
     private Integer indentSize;
     private Boolean useTabs;
     private Integer maxLineLength;
+    private Boolean preserveBlankLines;
     private String keywordCase;
     private String functionCase;
     private String dataTypeCase;
@@ -104,6 +105,14 @@ public class SqlFormatterSettingsState implements Serializable {
 
     public void setMaxLineLength(Integer maxLineLength) {
         this.maxLineLength = maxLineLength;
+    }
+
+    public Boolean getPreserveBlankLines() {
+        return preserveBlankLines;
+    }
+
+    public void setPreserveBlankLines(Boolean preserveBlankLines) {
+        this.preserveBlankLines = preserveBlankLines;
     }
 
     public String getKeywordCase() {
@@ -332,6 +341,7 @@ public class SqlFormatterSettingsState implements Serializable {
         style.setIndentSize(indentSize);
         style.setUseTabs(useTabs);
         style.setMaxLineLength(maxLineLength);
+        style.setPreserveBlankLines(preserveBlankLines);
         style.setSemicolon(safeEnum(semicolon, SemicolonMode.class));
 
         SqlFormatterConfig.CaseConfig caseConfig = style.getCaseConfig();
@@ -397,6 +407,7 @@ public class SqlFormatterSettingsState implements Serializable {
         this.indentSize = diff(resolved.getIndentSize(), baseline.getIndentSize());
         this.useTabs = diff(resolved.isUseTabs(), baseline.isUseTabs());
         this.maxLineLength = diff(resolved.getMaxLineLength(), baseline.getMaxLineLength());
+        this.preserveBlankLines = diff(resolved.isPreserveBlankLines(), false);
         this.keywordCase = diffEnumName(resolved.getKeywordCase(), baseline.getKeywordCase());
         this.functionCase = diffEnumName(resolved.getFunctionCase(), baseline.getFunctionCase());
         this.dataTypeCase = diffEnumName(resolved.getDataTypeCase(), baseline.getDataTypeCase());
@@ -436,6 +447,7 @@ public class SqlFormatterSettingsState implements Serializable {
         copy.indentSize = this.indentSize;
         copy.useTabs = this.useTabs;
         copy.maxLineLength = this.maxLineLength;
+        copy.preserveBlankLines = this.preserveBlankLines;
         copy.keywordCase = this.keywordCase;
         copy.functionCase = this.functionCase;
         copy.dataTypeCase = this.dataTypeCase;
@@ -547,6 +559,7 @@ public class SqlFormatterSettingsState implements Serializable {
             && Objects.equals(indentSize, that.indentSize)
             && Objects.equals(useTabs, that.useTabs)
             && Objects.equals(maxLineLength, that.maxLineLength)
+            && Objects.equals(preserveBlankLines, that.preserveBlankLines)
             && Objects.equals(keywordCase, that.keywordCase)
             && Objects.equals(functionCase, that.functionCase)
             && Objects.equals(dataTypeCase, that.dataTypeCase)
@@ -579,7 +592,7 @@ public class SqlFormatterSettingsState implements Serializable {
     @Override
     public int hashCode() {
         return Objects.hash(
-            dialect, preset, indentSize, useTabs, maxLineLength,
+            dialect, preset, indentSize, useTabs, maxLineLength, preserveBlankLines,
             keywordCase, functionCase, dataTypeCase, identifierCase,
             majorClauses, selectColumns, insertColumns, insertWidthMode, insertMaxLineLength, commaPosition, joinBreak,
             joinOnNewLine, logicalOperator, subqueryNewline,

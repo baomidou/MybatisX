@@ -151,6 +151,7 @@ public class SqlFormatterSettingsPanel {
     private final JBIntSpinner indentSizeSpinner = new JBIntSpinner(4, 1, 16);
     private final JBCheckBox useTabsCheckBox = new JBCheckBox();
     private final JBIntSpinner maxLineLengthSpinner = new JBIntSpinner(100, 20, 500);
+    private final JBCheckBox preserveBlankLinesCheckBox = new JBCheckBox();
     private final ComboBox<SemicolonMode> semicolonCombo = new ComboBox<>(SemicolonMode.values());
 
     private final ComboBox<CaseOption> keywordCaseCombo = new ComboBox<>(CaseOption.values());
@@ -352,6 +353,7 @@ public class SqlFormatterSettingsPanel {
         updateIndentSizeLabel();
         useTabsCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.useTabs"));
         maxLineLengthLabel.setText(MybatisXBundle.message("sqlFormatter.label.maxLineLength"));
+        preserveBlankLinesCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.preserveBlankLines"));
         semicolonLabel.setText(MybatisXBundle.message("sqlFormatter.label.semicolon"));
         keywordCaseLabel.setText(MybatisXBundle.message("sqlFormatter.label.keywordCase"));
         functionCaseLabel.setText(MybatisXBundle.message("sqlFormatter.label.functionCase"));
@@ -432,6 +434,7 @@ public class SqlFormatterSettingsPanel {
             .addLabeledComponent(indentSizeLabel, indentSizeSpinner)
             .addComponent(useTabsCheckBox)
             .addLabeledComponent(maxLineLengthLabel, maxLineLengthSpinner)
+            .addComponent(preserveBlankLinesCheckBox)
             .addLabeledComponent(semicolonLabel, semicolonCombo)
             .addSeparator()
             .addLabeledComponent(keywordCaseLabel, keywordCaseCombo)
@@ -517,6 +520,7 @@ public class SqlFormatterSettingsPanel {
                 updatePreview();
             }
         });
+        preserveBlankLinesCheckBox.addActionListener(previewTrigger);
         semicolonCombo.addActionListener(previewTrigger);
 
         keywordCaseCombo.addActionListener(previewTrigger);
@@ -953,6 +957,7 @@ public class SqlFormatterSettingsPanel {
             indentSizeSpinner.setNumber(resolved.getIndentSize());
             useTabsCheckBox.setSelected(resolved.isUseTabs());
             maxLineLengthSpinner.setNumber(resolved.getMaxLineLength());
+            preserveBlankLinesCheckBox.setSelected(resolved.isPreserveBlankLines());
             semicolonCombo.setSelectedItem(resolved.getSemicolon());
 
             keywordCaseCombo.setSelectedItem(resolved.getKeywordCase());
@@ -1007,6 +1012,7 @@ public class SqlFormatterSettingsPanel {
         style.setIndentSize(indentSizeSpinner.getNumber());
         style.setUseTabs(useTabsCheckBox.isSelected());
         style.setMaxLineLength(maxLineLengthSpinner.getNumber());
+        style.setPreserveBlankLines(preserveBlankLinesCheckBox.isSelected());
         style.setSemicolon((SemicolonMode) semicolonCombo.getSelectedItem());
 
         SqlFormatterConfig.CaseConfig caseCfg = style.getCaseConfig();

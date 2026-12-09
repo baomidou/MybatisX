@@ -183,4 +183,45 @@ public class ConfigLoaderTest {
             assertTrue(expected.getMessage().contains("Unknown key"));
         }
     }
+
+    @Test
+    public void testCustomDialectExtraFieldsAndExampleConfigsLoadWithoutWarnings() throws Exception {
+        // #17: extraDataTypes, supportsDollarQuotedStrings, supportsHashLineComment
+        String yaml = """
+            dialect: my_pg_plus
+            customDialects:
+              my_pg_plus:
+                extends: ansi
+                extraDataTypes:
+                  - JSONB
+                supportsDollarQuotedStrings: true
+                supportsHashLineComment: true
+            """;
+        ConfigLoader.LoadResult res = ConfigLoader.loadFromYamlWithWarnings(yaml);
+        assertTrue(res.getWarnings().isEmpty());
+        CustomDialectConfig custom = res.getConfig().resolve().getCustomDialects().get("my_pg_plus");
+        assertNotNull(custom);
+        assertEquals(List.of("JSONB"), custom.getExtraDataTypes());
+        assertEquals(Boolean.TRUE, custom.getSupportsDollarQuotedStrings());
+        assertEquals(Boolean.TRUE, custom.getSupportsHashLineComment());
+
+        var registry = new com.baomidou.plugin.idea.mybatisx.format.dialect.DialectRegistry(
+            res.getConfig().resolve().getCustomDialects()
+        );
+        var dialect = registry.resolve("my_pg_plus");
+        assertTrue(dialect.isDataType("jsonb"));
+        assertTrue(dialect.isSupportsDollarQuotedStrings());
+        assertTrue(dialect.isSupportsHashLineComment());
+
+        String exported = res.getConfig().toYaml();
+        assertTrue(exported.contains("extraDataTypes:"));
+        assertTrue(exported.contains("supportsDollarQuotedStrings: true"));
+        assertTrue(exported.contains("supportsHashLineComment: true"));
+
+        // #18: Example YAML & JSON load cleanly without unknown-key warnings
+        ConfigLoader.LoadResult exampleYaml = ConfigLoader.loadWithWarnings(Paths.get("config/sql-formatter.example.yml"));
+        assertTrue("Example YAML should have no warnings: " + exampleYaml.getWarnings(), exampleYaml.getWarnings().isEmpty());
+        ConfigLoader.LoadResult exampleJson = ConfigLoader.loadWithWarnings(Paths.get("config/sql-formatter.example.json"));
+        assertTrue("Example JSON should have no warnings: " + exampleJson.getWarnings(), exampleJson.getWarnings().isEmpty());
+    }
 }
