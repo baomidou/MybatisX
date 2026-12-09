@@ -188,7 +188,7 @@ public final class SqlLexer {
                     out.set(i, tok.withType(SqlTokenType.FUNCTION));
                 } else if (dialect.isDataType(upper)) {
                     out.set(i, tok.withType(SqlTokenType.DATA_TYPE));
-                } else if (dialect.isKeyword(upper)) {
+                } else if (dialect.isKeyword(upper) || dialect.isCompoundKeyword(upper)) {
                     out.set(i, tok.withType(SqlTokenType.KEYWORD));
                 } else {
                     // Preserve UDF/identifier casing while formatter keeps '(' attached

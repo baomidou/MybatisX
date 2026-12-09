@@ -218,7 +218,7 @@ public class SqlFormatterEngineTest {
         String insertSql = "insert into t_user(id, user_name, nick_name, age) "
             + "values (#{id,jdbcType=NUMERIC}, coalesce(#{userName,jdbcType=VARCHAR}, 'anon'), #{nickName,jdbcType=VARCHAR}, #{age,jdbcType=NUMERIC})";
 
-        // River RIGHT alignment + BEFORE comma + FIXED(20)
+        // River RIGHT alignment + BEFORE comma + FIXED(20) + NEWLINE_INDENT (default)
         SqlFormatterConfig alignedCfg = SqlFormatterConfig.defaults();
         alignedCfg.getStyle().getAlignment().setKeywords(KeywordAlignment.RIGHT);
         alignedCfg.getStyle().getCaseConfig().setKeywords(CaseOption.LOWER);
@@ -229,21 +229,49 @@ public class SqlFormatterEngineTest {
         SqlFormatterFacade alignedFacade = new SqlFormatterFacade(alignedCfg);
         String alignedOut = alignedFacade.formatSql(insertSql).getFormattedText();
 
-        String expectedAligned = ""
-            + "insert into t_user(id\n"
-            + "          , user_name\n"
-            + "          , nick_name\n"
-            + "          , age)\n"
-            + "     values (#{id,jdbcType=NUMERIC}\n"
-            + "          , COALESCE(#{userName,jdbcType=VARCHAR}, 'anon')\n"
-            + "          , #{nickName,jdbcType=VARCHAR}\n"
-            + "          , #{age,jdbcType=NUMERIC})";
-        assertEquals(expectedAligned, alignedOut);
+        String expectedAlignedNewline = ""
+            + "insert into t_user(\n"
+            + "                      id\n"
+            + "                      , user_name\n"
+            + "                      , nick_name\n"
+            + "                      , age\n"
+            + ")\n"
+            + "     values (\n"
+            + "                #{id,jdbcType=NUMERIC}\n"
+            + "                , COALESCE(#{userName,jdbcType=VARCHAR}, 'anon')\n"
+            + "                , #{nickName,jdbcType=VARCHAR}\n"
+            + "                , #{age,jdbcType=NUMERIC}\n"
+            + "     )";
+        assertEquals(expectedAlignedNewline, alignedOut);
         assertIdempotent(alignedFacade, insertSql);
 
-        // Standard (KeywordAlignment.NONE) + BEFORE comma + FIXED(20)
+        // River RIGHT + BEFORE comma + FIXED(20) + AFTER_OPENING + WITH_OPENING
+        alignedCfg.getStyle().getAlignment()
+            .setParenOpen(ParenOpenAlignment.AFTER_OPENING)
+            .setParenClose(ParenCloseAlignment.WITH_OPENING);
+        SqlFormatterFacade alignedAfterFacade = new SqlFormatterFacade(alignedCfg);
+        String alignedAfterOut = alignedAfterFacade.formatSql(insertSql).getFormattedText();
+
+        String expectedAlignedAfter = ""
+            + "insert into t_user(id\n"
+            + "                   , user_name\n"
+            + "                   , nick_name\n"
+            + "                   , age\n"
+            + "                  )\n"
+            + "     values (#{id,jdbcType=NUMERIC}\n"
+            + "             , COALESCE(#{userName,jdbcType=VARCHAR}, 'anon')\n"
+            + "             , #{nickName,jdbcType=VARCHAR}\n"
+            + "             , #{age,jdbcType=NUMERIC}\n"
+            + "            )";
+        assertEquals(expectedAlignedAfter, alignedAfterOut);
+        assertIdempotent(alignedAfterFacade, insertSql);
+
+        // Standard (KeywordAlignment.NONE) + BEFORE comma + FIXED(20) + AFTER_OPENING + WITH_OPENING
         SqlFormatterConfig stdCfg = SqlFormatterConfig.defaults();
-        stdCfg.getStyle().getAlignment().setKeywords(KeywordAlignment.NONE);
+        stdCfg.getStyle().getAlignment()
+            .setKeywords(KeywordAlignment.NONE)
+            .setParenOpen(ParenOpenAlignment.AFTER_OPENING)
+            .setParenClose(ParenCloseAlignment.WITH_OPENING);
         stdCfg.getStyle().getNewlines()
             .setCommaPosition(CommaPosition.BEFORE)
             .setInsertWidthMode(InsertWidthMode.FIXED)
@@ -251,22 +279,33 @@ public class SqlFormatterEngineTest {
         SqlFormatterFacade stdFacade = new SqlFormatterFacade(stdCfg);
         String stdOut = stdFacade.formatSql(insertSql).getFormattedText();
 
-        String expectedStd = ""
+        String expectedStdAfter = ""
             + "INSERT INTO t_user(id\n"
-            + "    , user_name\n"
-            + "    , nick_name\n"
-            + "    , age)\n"
+            + "                   , user_name\n"
+            + "                   , nick_name\n"
+            + "                   , age\n"
+            + "                  )\n"
             + "VALUES (#{id,jdbcType=NUMERIC}\n"
-            + "    , COALESCE(#{userName,jdbcType=VARCHAR}, 'anon')\n"
-            + "    , #{nickName,jdbcType=VARCHAR}\n"
-            + "    , #{age,jdbcType=NUMERIC})";
-        assertEquals(expectedStd, stdOut);
+            + "        , COALESCE(#{userName,jdbcType=VARCHAR}, 'anon')\n"
+            + "        , #{nickName,jdbcType=VARCHAR}\n"
+            + "        , #{age,jdbcType=NUMERIC}\n"
+            + "       )";
+        assertEquals(expectedStdAfter, stdOut);
         assertIdempotent(stdFacade, insertSql);
 
         // Batch VALUES (...), (...) with BEFORE comma
+        SqlFormatterConfig batchCfg = SqlFormatterConfig.defaults();
+        batchCfg.getStyle().getAlignment().setKeywords(KeywordAlignment.RIGHT);
+        batchCfg.getStyle().getCaseConfig().setKeywords(CaseOption.LOWER);
+        batchCfg.getStyle().getNewlines()
+            .setCommaPosition(CommaPosition.BEFORE)
+            .setInsertWidthMode(InsertWidthMode.FIXED)
+            .setInsertMaxLineLength(28);
+        SqlFormatterFacade batchFacade = new SqlFormatterFacade(batchCfg);
         String batchSql = "insert into t_user(id, name) values (1, 'alice'), (2, 'bob')";
-        String batchOut = alignedFacade.formatSql(batchSql).getFormattedText();
-        assertTrue(batchOut.contains("\n          , (2"));
+        String batchOut = batchFacade.formatSql(batchSql).getFormattedText();
+        assertTrue(batchOut.contains("\n          , (2, 'bob')"));
+        assertIdempotent(batchFacade, batchSql);
         assertIdempotent(alignedFacade, batchSql);
     }
 
@@ -634,5 +673,119 @@ public class SqlFormatterEngineTest {
         assertEquals(inNlOpenCol + 4, inNlRow2Col);
         assertEquals(inNlOpenCol, columnAt(longInNl, longInNl.lastIndexOf(')')));
         assertIdempotent(newlineFacade, longInSql);
+    }
+
+    @Test
+    public void testAllParenthesisConstructsSupportParenOpenModes() {
+        SqlFormatterConfig afterCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        afterCfg.getStyle().getAlignment()
+            .setParenOpen(ParenOpenAlignment.AFTER_OPENING)
+            .setParenClose(ParenCloseAlignment.WITH_OPENING);
+        SqlFormatterFacade afterFacade = new SqlFormatterFacade(afterCfg);
+
+        SqlFormatterConfig newlineCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        newlineCfg.getStyle().getAlignment()
+            .setParenOpen(ParenOpenAlignment.NEWLINE_INDENT)
+            .setParenClose(ParenCloseAlignment.WITH_OPENING);
+        SqlFormatterFacade newlineFacade = new SqlFormatterFacade(newlineCfg);
+
+        // 1. Short single-line parens & compound keywords before '(' remain inline/spaced under both modes
+        String shortSql = "select count(*), now(), cast(id as varchar(20)), coalesce(a, b) from t_user where status not in (1, 2)";
+        assertTrue(afterFacade.formatSql(shortSql).getFormattedText().contains("COUNT(*)"));
+        assertTrue(afterFacade.formatSql(shortSql).getFormattedText().contains("NOT IN (1, 2)"));
+        assertTrue(newlineFacade.formatSql(shortSql).getFormattedText().contains("COUNT(*)"));
+        assertTrue(newlineFacade.formatSql(shortSql).getFormattedText().contains("NOT IN (1, 2)"));
+
+        // 2. Nested function calls exceeding maxLineLength obey both AFTER_OPENING and NEWLINE_INDENT
+        String nestedFnSql = "select coalesce(nullif(trim(concat(u.very_long_first_name, ' ', u.very_long_last_name, ' ', u.very_long_title)), ''), u.fallback_name) from t_user u";
+        String fnAfter = afterFacade.formatSql(nestedFnSql).getFormattedText();
+        int concatAfterOpen = columnAt(fnAfter, fnAfter.indexOf("CONCAT(") + "CONCAT".length());
+        int titleAfterCol = columnAt(fnAfter, fnAfter.indexOf("u.very_long_title"));
+        assertEquals(concatAfterOpen + 1, titleAfterCol);
+        assertEquals(columnAt(fnAfter, fnAfter.indexOf("COALESCE(") + "COALESCE".length()), columnAt(fnAfter, fnAfter.lastIndexOf(')')));
+        assertIdempotent(afterFacade, nestedFnSql);
+
+        String fnNewline = newlineFacade.formatSql(nestedFnSql).getFormattedText();
+        int coalNlOpen = columnAt(fnNewline, fnNewline.indexOf("COALESCE(") + "COALESCE".length());
+        int nullifNlCol = columnAt(fnNewline, fnNewline.indexOf("NULLIF("));
+        int trimNlOpen = columnAt(fnNewline, fnNewline.indexOf("TRIM(") + "TRIM".length());
+        int concatNlCol = columnAt(fnNewline, fnNewline.indexOf("CONCAT("));
+        int concatNlOpen = columnAt(fnNewline, fnNewline.indexOf("CONCAT(") + "CONCAT".length());
+        int firstArgNlCol = columnAt(fnNewline, fnNewline.indexOf("u.very_long_first_name"));
+        assertEquals(coalNlOpen + 4, nullifNlCol);
+        assertEquals(trimNlOpen + 4, concatNlCol);
+        assertEquals(concatNlOpen + 4, firstArgNlCol);
+        assertEquals(coalNlOpen, columnAt(fnNewline, fnNewline.lastIndexOf(')')));
+        assertIdempotent(newlineFacade, nestedFnSql);
+
+        // 3. Long window specification OVER (PARTITION BY ... ORDER BY ...)
+        String winSql = "select user_id, row_number() over (partition by dept_id, tenant_id, org_id order by create_time desc, score desc, id asc) as rn from t_emp";
+        String winAfter = afterFacade.formatSql(winSql).getFormattedText();
+        int winAfterOpen = columnAt(winAfter, winAfter.indexOf("OVER (") + "OVER ".length());
+        int winAfterOrder = columnAt(winAfter, winAfter.indexOf("ORDER BY"));
+        assertEquals(winAfterOpen + 1, winAfterOrder);
+        assertEquals(winAfterOpen, columnAt(winAfter, winAfter.indexOf(')', winAfter.indexOf("id ASC"))));
+        assertIdempotent(afterFacade, winSql);
+
+        String winNewline = newlineFacade.formatSql(winSql).getFormattedText();
+        int winNlOpen = columnAt(winNewline, winNewline.indexOf("OVER (") + "OVER ".length());
+        int winNlPart = columnAt(winNewline, winNewline.indexOf("PARTITION BY"));
+        int winNlOrder = columnAt(winNewline, winNewline.indexOf("ORDER BY"));
+        assertEquals(winNlOpen + 4, winNlPart);
+        assertEquals(winNlOpen + 4, winNlOrder);
+        assertIdempotent(newlineFacade, winSql);
+
+        // 4. Wrapper & UNION ALL parentheses: ((SELECT ... ) UNION ALL (SELECT ... )) & (EXISTS (SELECT ...))
+        String unionSql = "select * from ((select id from t_a where active = 1) union all (select id from t_b where active = 2)) t";
+        String unionAfter = afterFacade.formatSql(unionSql).getFormattedText();
+        int outerUnionAfterOpen = columnAt(unionAfter, unionAfter.indexOf("FROM (") + "FROM ".length());
+        assertEquals(outerUnionAfterOpen + 1, columnAt(unionAfter, unionAfter.indexOf("UNION ALL")));
+        assertEquals(outerUnionAfterOpen + 1 + 1, columnAt(unionAfter, unionAfter.indexOf("FROM t_a")));
+        assertIdempotent(afterFacade, unionSql);
+
+        String unionNl = newlineFacade.formatSql(unionSql).getFormattedText();
+        int outerUnionNlIdx = unionNl.indexOf("FROM (") + "FROM ".length();
+        int outerUnionNlOpen = columnAt(unionNl, outerUnionNlIdx);
+        int unionAllNlCol = columnAt(unionNl, unionNl.indexOf("UNION ALL"));
+        int innerSubNlOpen = columnAt(unionNl, unionNl.indexOf("(\n", outerUnionNlIdx + 1));
+        assertEquals(outerUnionNlOpen + 4, unionAllNlCol);
+        assertEquals(innerSubNlOpen + 4, columnAt(unionNl, unionNl.indexOf("SELECT id")));
+        assertIdempotent(newlineFacade, unionSql);
+
+        String existsWrapSql = "select id from t_a where (exists (select 1 from t_b where t_b.id = t_a.id))";
+        String existsNl = newlineFacade.formatSql(existsWrapSql).getFormattedText();
+        int existsOuterOpen = columnAt(existsNl, existsNl.indexOf("WHERE (") + "WHERE ".length());
+        int existsKwCol = columnAt(existsNl, existsNl.indexOf("EXISTS ("));
+        int existsInnerOpen = columnAt(existsNl, existsNl.indexOf("EXISTS (") + "EXISTS ".length());
+        assertEquals(existsOuterOpen + 4, existsKwCol);
+        assertEquals(existsInnerOpen + 4, columnAt(existsNl, existsNl.indexOf("SELECT 1")));
+        assertIdempotent(newlineFacade, existsWrapSql);
+        assertIdempotent(afterFacade, existsWrapSql);
+
+        // 5. Long arithmetic expression in parens
+        String arithSql = "select (col_alpha_one + col_beta_two + col_gamma_three + col_delta_four + col_epsilon_five + col_zeta_six) as total from t_num";
+        String arithAfter = afterFacade.formatSql(arithSql).getFormattedText();
+        int arithOpen = columnAt(arithAfter, arithAfter.indexOf("SELECT (") + "SELECT ".length());
+        int arithPlus = columnAt(arithAfter, arithAfter.indexOf("+ col_zeta_six"));
+        assertEquals(arithOpen + 1, arithPlus);
+        assertIdempotent(afterFacade, arithSql);
+        assertIdempotent(newlineFacade, arithSql);
+
+        // 6. Non-FORCE_NEWLINE INSERT/VALUES wrapping obeys both AFTER_OPENING and NEWLINE_INDENT
+        String insSql = "insert into t_item(item_id, item_code, item_name, item_desc) values (#{id}, #{code}, #{name}, #{desc})";
+        SqlFormatterFacade insAfterFacade = new SqlFormatterFacade(afterCfg.copy());
+        String insAfter = insAfterFacade.formatSql(insSql, null, 50).getFormattedText();
+        int insAfterOpen = columnAt(insAfter, insAfter.indexOf("t_item(") + "t_item".length());
+        assertEquals(insAfterOpen + 1, columnAt(insAfter, insAfter.indexOf("item_desc")));
+        assertEquals(insAfterOpen, columnAt(insAfter, insAfter.indexOf(')', insAfter.indexOf("item_desc"))));
+        assertIdempotent(insAfterFacade, insSql);
+
+        SqlFormatterFacade insNlFacade = new SqlFormatterFacade(newlineCfg.copy());
+        String insNl = insNlFacade.formatSql(insSql, null, 50).getFormattedText();
+        int insNlOpen = columnAt(insNl, insNl.indexOf("t_item(") + "t_item".length());
+        assertEquals(insNlOpen + 4, columnAt(insNl, insNl.indexOf("item_id")));
+        assertEquals(insNlOpen + 4, columnAt(insNl, insNl.indexOf("item_name")));
+        assertEquals(insNlOpen, columnAt(insNl, insNl.indexOf(')', insNl.indexOf("item_desc"))));
+        assertIdempotent(insNlFacade, insSql);
     }
 }

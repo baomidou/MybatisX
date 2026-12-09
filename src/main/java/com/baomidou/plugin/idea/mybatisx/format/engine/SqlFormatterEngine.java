@@ -54,6 +54,23 @@ public final class SqlFormatterEngine {
         "SELECT", "WITH", "WITH RECURSIVE", "VALUES"
     );
 
+    private static final Set<String> SET_OP_CLAUSES = Set.of(
+        "UNION", "UNION ALL", "UNION DISTINCT", "INTERSECT", "EXCEPT"
+    );
+
+    private static final Set<String> PAREN_SPLITTABLE_KEYWORDS = Set.of(
+        "AND", "OR", "XOR", "UNION", "UNION ALL", "UNION DISTINCT",
+        "INTERSECT", "EXCEPT", "ORDER BY", "PARTITION BY", "WHEN", "ELSE"
+    );
+
+    private static final Set<String> PAREN_CLAUSE_SPLIT_KEYWORDS = Set.of(
+        "ORDER BY", "PARTITION BY", "WHEN", "ELSE", "ROWS BETWEEN", "RANGE BETWEEN", "GROUPS BETWEEN"
+    );
+
+    private static final Set<String> WINDOW_CLAUSE_SPLIT_KEYWORDS = Set.of(
+        "ORDER BY", "PARTITION BY", "ROWS BETWEEN", "RANGE BETWEEN", "GROUPS BETWEEN"
+    );
+
     private static final Set<String> UNARY_PREFIX_TRIGGERS = Set.of(
         "SELECT", "WHERE", "AND", "OR", "XOR", "HAVING", "ON", "SET", "VALUES",
         "CASE", "WHEN", "THEN", "ELSE", "BETWEEN", "NOT BETWEEN", "RETURN", "RETURNING",
@@ -64,6 +81,10 @@ public final class SqlFormatterEngine {
 
     private static final Set<String> ALIGNABLE_COMPARATORS = Set.of(
         "=", "!=", "<>", "<=", ">=", "<", ">", "&lt;=", "&gt;=", "&lt;&gt;", "&lt;", "&gt;", ":="
+    );
+
+    private static final Set<String> EXPRESSION_WRAP_OPERATORS = Set.of(
+        "+", "-", "*", "/", "%", "||"
     );
 
     private static final int INSERT_PAREN_ALIGN_OFFSET = 7;
@@ -411,12 +432,14 @@ public final class SqlFormatterEngine {
                                          Integer adaptiveInsertWidth,
                                          Map<String, TagDescriptor> tagDescriptors) {
         List<ScopeState> allScopes = new ArrayList<>();
-        List<LogicalLine> lines = buildLogicalLines(tokens, config, initialIndentLevel, clauseHint, allScopes, tagDescriptors);
+        int insertMaxLen = config.resolveEffectiveInsertWidth(adaptiveInsertWidth);
+        List<LogicalLine> lines = buildLogicalLines(
+            tokens, config, initialIndentLevel, clauseHint, insertMaxLen, allScopes, tagDescriptors
+        );
         if (lines.isEmpty()) {
             return "";
         }
         estimateScopeBaseColumns(lines, allScopes, config);
-        int insertMaxLen = config.resolveEffectiveInsertWidth(adaptiveInsertWidth);
         if (config.getMaxLineLength() > 0 || insertMaxLen > 0) {
             lines = wrapLongLines(lines, allScopes, config, insertMaxLen);
         }
@@ -427,15 +450,19 @@ public final class SqlFormatterEngine {
                                                 ResolvedFormatConfig config,
                                                 int initialIndentLevel,
                                                 FragmentClauseHint clauseHint,
+                                                int insertMaxLen,
                                                 List<ScopeState> allScopes,
                                                 Map<String, TagDescriptor> tagDescriptors) {
         List<LogicalLine> lines = new ArrayList<>();
         Deque<ScopeState> scopes = new ArrayDeque<>();
         int nextScopeId = 1;
+        int indentWidth = Math.max(1, config.indentDisplayWidth());
         ScopeState rootScope = new ScopeState(
             nextScopeId++, ScopeKind.ROOT, null, initialIndentLevel, 0, null, -1, -1, false
         );
+        rootScope.estimatedBaseVisualCol = Math.max(0, initialIndentLevel) * indentWidth;
         allScopes.add(rootScope);
+        ParenScanInfo parenScanInfo = analyzeParens(tokens, config);
         if (clauseHint == FragmentClauseHint.WHERE) {
             rootScope.currentClause = ClauseKind.WHERE;
         } else if (clauseHint == FragmentClauseHint.SET) {
@@ -609,7 +636,8 @@ public final class SqlFormatterEngine {
                     parenDepth++;
                     continue;
                 }
-                boolean isParenBlock = !isSubquery && shouldOpenParenBlock(tokens, i, currentLine, scope, parenDepth, config);
+                boolean isParenBlock = !isSubquery
+                    && shouldOpenParenBlock(tokens, i, currentLine, scope, parenDepth, config, insertMaxLen, parenScanInfo);
                 boolean openNewScope = isSubquery || isParenBlock;
                 boolean attachLeft = shouldAttachLparen(prev);
                 markFirstSqlLineIfEmpty(scope, currentLine);
@@ -633,6 +661,14 @@ public final class SqlFormatterEngine {
                         openOrdinal,
                         eligibleForAttach
                     );
+                    int lineStartEst = estimateLineStartCol(currentLine, scope, indentWidth);
+                    int parenOffsetInBody = findTokenCharOffsetInBody(
+                        currentLine.bodyTokens, joinBodyTokens(currentLine.bodyTokens), openTokenIdx
+                    );
+                    int openColEst = lineStartEst + Math.max(0, parenOffsetInBody);
+                    childScope.estimatedBaseVisualCol = config.getParenOpenAlignment() == ParenOpenAlignment.AFTER_OPENING
+                        ? openColEst + 1
+                        : openColEst + indentWidth;
                     if (childKind == ScopeKind.PAREN_BLOCK) {
                         childScope.currentClause = scope.currentClause;
                         childScope.betweenPendingAnd = scope.betweenPendingAnd;
@@ -713,6 +749,22 @@ public final class SqlFormatterEngine {
                 if ("BETWEEN".equals(upper) || "NOT BETWEEN".equals(upper)) {
                     scope.betweenPendingAnd = true;
                     currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
+                    continue;
+                }
+
+                // Set operations (UNION / INTERSECT / EXCEPT) directly inside a parenthesized block
+                if (atScopeTopLevel && scope.kind == ScopeKind.PAREN_BLOCK && scope.caseDepth == 0
+                    && SET_OP_CLAUSES.contains(upper)) {
+                    LogicalLine setOpLine = new LogicalLine(
+                        scope, scope.baseIndent, 0, LineKind.CONTINUATION, scope.currentClause, null, null
+                    );
+                    setOpLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
+                    currentLine = currentLine.isEmpty() ? replaceEmptyLine(lines, setOpLine) : appendLine(lines, setOpLine);
+                    markFirstSqlLine(scope, currentLine);
+                    if (next != null && next.getType() != SqlTokenType.LINE_COMMENT && !nextIsTagBoundary) {
+                        currentLine = newContinuationLine(scope);
+                        lines.add(currentLine);
+                    }
                     continue;
                 }
 
@@ -845,7 +897,12 @@ public final class SqlFormatterEngine {
                     lines.add(currentLine);
                     continue;
                 }
-                boolean shouldBreakComma = shouldBreakOnComma(scope, atScopeTopLevel, next, config);
+                boolean multilineValuesTupleComma = scope.currentClause == ClauseKind.VALUES
+                    && currentLine.closeScope != null
+                    && atScopeTopLevel
+                    && scope.caseDepth == 0
+                    && !nextIsTagBoundary;
+                boolean shouldBreakComma = multilineValuesTupleComma || shouldBreakOnComma(scope, atScopeTopLevel, next, config);
                 if (!shouldBreakComma) {
                     markFirstSqlLineIfEmpty(scope, currentLine);
                     currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.COMMA, ",", !currentLine.isEmpty(), false));
@@ -1012,78 +1069,286 @@ public final class SqlFormatterEngine {
         return nextType == SqlTokenType.LINE_COMMENT || nextType == SqlTokenType.BLOCK_COMMENT;
     }
 
+    private static final class ParenScanInfo {
+        final int[] matchRparen;
+        final boolean[] hasTagOrLineComment;
+        final boolean[] hasSubquery;
+        final boolean[] hasSplittableAtDepth1;
+        final boolean[] hasBinaryOpFallbackAtDepth1;
+        final int[] normalizedSpanLen;
+
+        ParenScanInfo(int size) {
+            this.matchRparen = new int[size];
+            java.util.Arrays.fill(this.matchRparen, -1);
+            this.hasTagOrLineComment = new boolean[size];
+            this.hasSubquery = new boolean[size];
+            this.hasSplittableAtDepth1 = new boolean[size];
+            this.hasBinaryOpFallbackAtDepth1 = new boolean[size];
+            this.normalizedSpanLen = new int[size];
+        }
+    }
+
+    private static final class ParenScanFrame {
+        final int lparenIdx;
+        boolean hasTagOrLineComment;
+        boolean hasSubquery;
+        boolean hasSplittable;
+        boolean hasBinaryOpFallback;
+        boolean pendingBetween;
+        int spanLen;
+        SqlToken prevTok;
+        SqlToken prevNonTagTok;
+        boolean prevAttachAfter;
+
+        ParenScanFrame(int lparenIdx, SqlToken lparenTok) {
+            this.lparenIdx = lparenIdx;
+            this.spanLen = 1;
+            this.prevTok = lparenTok;
+            this.prevAttachAfter = true;
+        }
+    }
+
+    private static ParenScanInfo analyzeParens(List<SqlToken> tokens, ResolvedFormatConfig config) {
+        ParenScanInfo info = new ParenScanInfo(tokens.size());
+        Deque<ParenScanFrame> stack = new ArrayDeque<>();
+        for (int i = 0; i < tokens.size(); i++) {
+            SqlToken t = tokens.get(i);
+            SqlTokenType type = t.getType();
+            if (type == SqlTokenType.LPAREN) {
+                if (!stack.isEmpty()) {
+                    ParenScanFrame parent = stack.peek();
+                    boolean attachBefore = shouldAttachLparen(parent.prevTok);
+                    if (!attachBefore && !parent.prevAttachAfter) {
+                        parent.spanLen++;
+                    }
+                    if (config.isSubqueryNewline() && isSubqueryStart(tokens, i)) {
+                        for (ParenScanFrame frame : stack) {
+                            frame.hasSubquery = true;
+                        }
+                    }
+                }
+                stack.push(new ParenScanFrame(i, t));
+                continue;
+            }
+            if (type == SqlTokenType.RPAREN) {
+                if (stack.isEmpty()) {
+                    continue;
+                }
+                ParenScanFrame closed = stack.pop();
+                closed.spanLen += 1;
+                int openIdx = closed.lparenIdx;
+                info.matchRparen[openIdx] = i;
+                info.hasTagOrLineComment[openIdx] = closed.hasTagOrLineComment;
+                info.hasSubquery[openIdx] = closed.hasSubquery;
+                info.hasSplittableAtDepth1[openIdx] = closed.hasSplittable;
+                info.hasBinaryOpFallbackAtDepth1[openIdx] = closed.hasBinaryOpFallback;
+                info.normalizedSpanLen[openIdx] = closed.spanLen;
+                if (!stack.isEmpty()) {
+                    ParenScanFrame parent = stack.peek();
+                    parent.hasTagOrLineComment |= closed.hasTagOrLineComment;
+                    parent.hasSubquery |= closed.hasSubquery;
+                    parent.spanLen += closed.spanLen;
+                    parent.prevTok = t;
+                    parent.prevNonTagTok = t;
+                    parent.prevAttachAfter = false;
+                }
+                continue;
+            }
+            if (stack.isEmpty()) {
+                continue;
+            }
+            ParenScanFrame top = stack.peek();
+            if (type == SqlTokenType.MYBATIS_TAG_OPEN
+                || type == SqlTokenType.MYBATIS_TAG_CLOSE
+                || type == SqlTokenType.MYBATIS_BLOCK_TAG
+                || type == SqlTokenType.LINE_COMMENT) {
+                top.hasTagOrLineComment = true;
+                continue;
+            }
+            if (type == SqlTokenType.COMMA) {
+                top.hasSplittable = true;
+            } else if (type == SqlTokenType.KEYWORD) {
+                String up = t.upperText();
+                if ("BETWEEN".equals(up) || "NOT BETWEEN".equals(up)) {
+                    top.pendingBetween = true;
+                } else if ("AND".equals(up) && top.pendingBetween) {
+                    top.pendingBetween = false;
+                } else if (PAREN_SPLITTABLE_KEYWORDS.contains(up)) {
+                    top.hasSplittable = true;
+                }
+            } else if (type == SqlTokenType.OPERATOR) {
+                String op = t.getText();
+                if (EXPRESSION_WRAP_OPERATORS.contains(op)
+                    && !(("+".equals(op) || "-".equals(op)) && isUnaryOperator(top.prevNonTagTok))) {
+                    top.hasBinaryOpFallback = true;
+                }
+            }
+
+            boolean attachBefore = type == SqlTokenType.COMMA
+                || type == SqlTokenType.DOT
+                || type == SqlTokenType.LBRACKET
+                || type == SqlTokenType.RBRACKET
+                || (type == SqlTokenType.OPERATOR && NO_SPACE_AROUND_OPERATORS.contains(t.getText()));
+            boolean attachAfter = type == SqlTokenType.DOT
+                || type == SqlTokenType.LBRACKET
+                || (type == SqlTokenType.OPERATOR && (NO_SPACE_AROUND_OPERATORS.contains(t.getText())
+                    || (("+".equals(t.getText()) || "-".equals(t.getText())) && isUnaryOperator(top.prevNonTagTok))));
+            if (!attachBefore && !top.prevAttachAfter) {
+                top.spanLen++;
+            }
+            top.spanLen += t.getText().length();
+            top.prevTok = t;
+            top.prevAttachAfter = attachAfter;
+            if (type != SqlTokenType.BLOCK_COMMENT) {
+                top.prevNonTagTok = t;
+            }
+        }
+        return info;
+    }
+
+    private static int estimateLineStartCol(LogicalLine line, ScopeState scope, int indentWidth) {
+        if (line.attachToOpenParen) {
+            return scope.estimatedBaseVisualCol;
+        }
+        int base = scope.estimatedBaseVisualCol + line.relativeIndentLevel * indentWidth;
+        if (line.leadingKeyword != null && !line.leadingKeyword.isEmpty()) {
+            return base + line.leadingKeyword.length() + 1;
+        }
+        if (line.leadingComma != null && !line.leadingComma.isEmpty()) {
+            return base + 2;
+        }
+        return base;
+    }
+
+    private static boolean hasEarlierBreakOnLine(List<RenderedToken> bodyTokens,
+                                                 int initialDepth,
+                                                 boolean allowInnerParenComma) {
+        int depth = initialDepth;
+        boolean pendingBetween = false;
+        for (int i = 0; i < bodyTokens.size(); i++) {
+            RenderedToken t = bodyTokens.get(i);
+            if (t.type == SqlTokenType.LPAREN) {
+                depth++;
+            } else if (t.type == SqlTokenType.RPAREN && depth > 0) {
+                depth--;
+            } else if (i > 0) {
+                if (depth == 0) {
+                    if (t.type == SqlTokenType.COMMA) {
+                        return true;
+                    }
+                    if (t.type == SqlTokenType.KEYWORD) {
+                        String up = t.text.toUpperCase(Locale.ROOT);
+                        if ("BETWEEN".equals(up) || "NOT BETWEEN".equals(up)) {
+                            pendingBetween = true;
+                        } else if ("AND".equals(up) && pendingBetween) {
+                            pendingBetween = false;
+                        } else if ("AND".equals(up) || "OR".equals(up) || "XOR".equals(up)) {
+                            return true;
+                        }
+                    }
+                } else if (allowInnerParenComma && depth == 1 && t.type == SqlTokenType.COMMA) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    }
+
+    private static boolean willAnyChildParenOpenByWidth(List<SqlToken> tokens,
+                                                       int parentLparenIdx,
+                                                       ParenScanInfo scanInfo,
+                                                       ResolvedFormatConfig config,
+                                                       int effectiveMaxLen,
+                                                       int parentOpenCol) {
+        int matchIdx = scanInfo.matchRparen[parentLparenIdx];
+        if (matchIdx < 0 || effectiveMaxLen <= 0) {
+            return false;
+        }
+        int indentWidth = Math.max(1, config.indentDisplayWidth());
+        int childBaseCol = config.getParenOpenAlignment() == ParenOpenAlignment.AFTER_OPENING
+            ? parentOpenCol + 1
+            : parentOpenCol + indentWidth;
+        int offset = childBaseCol;
+        int j = parentLparenIdx + 1;
+        while (j < matchIdx) {
+            SqlToken t = tokens.get(j);
+            if (t.getType() == SqlTokenType.LPAREN) {
+                int childEnd = scanInfo.matchRparen[j];
+                if (childEnd < 0) {
+                    return false;
+                }
+                if (offset + scanInfo.normalizedSpanLen[j] > effectiveMaxLen) {
+                    if (scanInfo.hasSplittableAtDepth1[j]
+                        || scanInfo.hasBinaryOpFallbackAtDepth1[j]
+                        || willAnyChildParenOpenByWidth(tokens, j, scanInfo, config, effectiveMaxLen, offset)) {
+                        return true;
+                    }
+                }
+                offset += scanInfo.normalizedSpanLen[j];
+                j = childEnd + 1;
+                continue;
+            }
+            offset += t.getText().length() + 1;
+            j++;
+        }
+        return false;
+    }
+
     private static boolean shouldOpenParenBlock(List<SqlToken> tokens,
                                                 int lparenIndex,
                                                 LogicalLine currentLine,
                                                 ScopeState scope,
                                                 int parenDepth,
-                                                ResolvedFormatConfig config) {
-        // Do not alter outer INSERT/VALUES column/value tuples (governed by InsertWidthMode)
-        if ((scope.currentClause == ClauseKind.INSERT || scope.currentClause == ClauseKind.VALUES)
-            && parenDepth == scope.parenDepthAtEntry) {
+                                                ResolvedFormatConfig config,
+                                                int insertMaxLen,
+                                                ParenScanInfo scanInfo) {
+        // Keep dedicated formatting for outer INSERT/VALUES parens under FORCE_NEWLINE
+        if (isForceNewlineInsertOuterParen(scope, parenDepth, config)) {
             return false;
         }
-        // Only at scope top level or nested inside parens without attaching to function/data-type calls
-        SqlToken prev = lparenIndex > 0 ? tokens.get(lparenIndex - 1) : null;
-        boolean isFunctionOrType = prev != null
-            && (prev.getType() == SqlTokenType.FUNCTION || prev.getType() == SqlTokenType.DATA_TYPE);
+        if (lparenIndex < 0 || lparenIndex >= scanInfo.matchRparen.length || scanInfo.matchRparen[lparenIndex] < 0) {
+            return false;
+        }
+        if (scanInfo.hasTagOrLineComment[lparenIndex] || scanInfo.hasSubquery[lparenIndex]) {
+            return true;
+        }
 
-        int depth = 1;
-        int matchIdx = -1;
-        boolean hasTagOrLineComment = false;
-        boolean hasSplittableTokenAtDepth1 = false;
-        boolean hasInnerSubquery = false;
-        int innerLen = 0;
-        for (int j = lparenIndex + 1; j < tokens.size(); j++) {
-            SqlToken t = tokens.get(j);
-            if (t.getType() == SqlTokenType.LPAREN) {
-                if (depth == 1 && config.isSubqueryNewline() && isSubqueryStart(tokens, j)) {
-                    hasInnerSubquery = true;
-                }
-                depth++;
-            } else if (t.getType() == SqlTokenType.RPAREN) {
-                depth--;
-                if (depth == 0) {
-                    matchIdx = j;
-                    break;
-                }
-            } else if (t.getType() == SqlTokenType.MYBATIS_TAG_OPEN
-                || t.getType() == SqlTokenType.MYBATIS_TAG_CLOSE
-                || t.getType() == SqlTokenType.MYBATIS_BLOCK_TAG
-                || t.getType() == SqlTokenType.LINE_COMMENT) {
-                hasTagOrLineComment = true;
-            } else if (depth == 1) {
-                if (t.getType() == SqlTokenType.COMMA) {
-                    hasSplittableTokenAtDepth1 = true;
-                } else if (t.getType() == SqlTokenType.KEYWORD
-                    && ("AND".equals(t.upperText()) || "OR".equals(t.upperText())
-                    || "UNION".equals(t.upperText()) || "UNION ALL".equals(t.upperText())
-                    || "INTERSECT".equals(t.upperText()) || "EXCEPT".equals(t.upperText()))) {
-                    hasSplittableTokenAtDepth1 = true;
-                }
-            }
-            innerLen += t.getText().length() + 1;
+        boolean inInsertOrValues = scope.currentClause == ClauseKind.INSERT || scope.currentClause == ClauseKind.VALUES;
+        int effectiveMaxLen;
+        if (inInsertOrValues && scope.kind != ScopeKind.PAREN_BLOCK && parenDepth == scope.parenDepthAtEntry) {
+            effectiveMaxLen = insertMaxLen;
+        } else if (inInsertOrValues && config.getInsertWidthMode() == InsertWidthMode.ADAPTIVE && insertMaxLen > 0) {
+            effectiveMaxLen = insertMaxLen;
+        } else {
+            effectiveMaxLen = config.getMaxLineLength();
         }
-        if (matchIdx < 0) {
+        if (effectiveMaxLen <= 0) {
             return false;
         }
-        if (hasTagOrLineComment) {
+
+        int indentWidth = Math.max(1, config.indentDisplayWidth());
+        SqlToken prev = lparenIndex > 0 ? tokens.get(lparenIndex - 1) : null;
+        int bodyBefore = joinBodyTokens(currentLine.bodyTokens).length();
+        boolean attachLeft = shouldAttachLparen(prev);
+        int lineStartCol = estimateLineStartCol(currentLine, scope, indentWidth);
+        int fullLinePrefix = lineStartCol + bodyBefore + (bodyBefore > 0 && !attachLeft ? 1 : 0);
+
+        int prefixForCheck = fullLinePrefix;
+        if (hasEarlierBreakOnLine(currentLine.bodyTokens, currentLine.initialParenDepth, false)) {
+            int wrappedRel = scope.kind == ScopeKind.PAREN_BLOCK ? 0 : 1 + scope.currentForeachExtraIndent();
+            int wrappedStart = scope.estimatedBaseVisualCol
+                + wrappedRel * indentWidth
+                + (config.getCommaPosition() == CommaPosition.BEFORE ? 2 : 0);
+            prefixForCheck = Math.min(fullLinePrefix, wrappedStart);
+        }
+
+        if (prefixForCheck + scanInfo.normalizedSpanLen[lparenIndex] <= effectiveMaxLen) {
+            return false;
+        }
+        if (scanInfo.hasSplittableAtDepth1[lparenIndex] || scanInfo.hasBinaryOpFallbackAtDepth1[lparenIndex]) {
             return true;
         }
-        if (isFunctionOrType) {
-            return false;
-        }
-        if (hasInnerSubquery && hasSplittableTokenAtDepth1) {
-            return true;
-        }
-        if (!hasSplittableTokenAtDepth1 || config.getMaxLineLength() <= 0) {
-            return false;
-        }
-        int prefixEstimate = currentLine.baseIndentLevel * config.indentDisplayWidth()
-            + (currentLine.leadingKeyword != null ? currentLine.leadingKeyword.length() + 1 : 0)
-            + joinBodyTokens(currentLine.bodyTokens).length()
-            + 2;
-        return prefixEstimate + innerLen > config.getMaxLineLength();
+        return willAnyChildParenOpenByWidth(tokens, lparenIndex, scanInfo, config, effectiveMaxLen, prefixForCheck);
     }
 
     private static LogicalLine appendLine(List<LogicalLine> lines, LogicalLine line) {
@@ -1093,6 +1358,7 @@ public final class SqlFormatterEngine {
 
     private static boolean isForceNewlineInsertClause(ScopeState scope, ResolvedFormatConfig config) {
         return config.getInsertWidthMode() == InsertWidthMode.FORCE_NEWLINE
+            && scope.kind != ScopeKind.PAREN_BLOCK
             && (scope.currentClause == ClauseKind.INSERT || scope.currentClause == ClauseKind.VALUES);
     }
 
@@ -1254,12 +1520,16 @@ public final class SqlFormatterEngine {
                                                     Map<Integer, Integer> scopeRiverWidth) {
         List<LogicalLine> result = new ArrayList<>(lines.size());
         for (LogicalLine line : lines) {
-            if (line.kind == LineKind.BLOCK_MARKER || line.kind == LineKind.DYNAMIC_TAG || line.bodyTokens.size() <= 3) {
+            if (line.kind == LineKind.BLOCK_MARKER || line.kind == LineKind.DYNAMIC_TAG || line.bodyTokens.size() <= 1) {
                 result.add(line);
                 continue;
             }
             boolean isInsertLine = line.clause == ClauseKind.INSERT || line.clause == ClauseKind.VALUES;
-            int maxLen = isInsertLine ? insertMaxLen : config.getMaxLineLength();
+            boolean isNestedParenInsideFixedInsert = isInsertLine
+                && config.getInsertWidthMode() == InsertWidthMode.FIXED
+                && line.scope.parentScope != null
+                && line.scope.parentScope.kind == ScopeKind.PAREN_BLOCK;
+            int maxLen = (isInsertLine && !isNestedParenInsideFixedInsert) ? insertMaxLen : config.getMaxLineLength();
             if (maxLen <= 0) {
                 result.add(line);
                 continue;
@@ -1270,8 +1540,9 @@ public final class SqlFormatterEngine {
                 result.add(line);
                 continue;
             }
-            // Split deterministically at top-level commas, logical operators, or (for INSERT/VALUES) outer paren commas
-            int splitIdx = findSplitIndex(line.bodyTokens, prefixLen, maxLen, line.initialParenDepth, isInsertLine);
+            // Split deterministically at top-level commas, logical operators, clause keywords, or fallback operators
+            boolean allowInnerParenComma = isInsertLine && line.scope.kind != ScopeKind.PAREN_BLOCK;
+            int splitIdx = findSplitIndex(line.bodyTokens, prefixLen, maxLen, line.initialParenDepth, allowInnerParenComma, config);
             if (splitIdx <= 0 || splitIdx >= line.bodyTokens.size()) {
                 result.add(line);
                 continue;
@@ -1312,6 +1583,16 @@ public final class SqlFormatterEngine {
                         s.openLine = tail;
                         s.openParenTokenIdx = Math.max(0, s.openParenTokenIdx - splitIdx);
                         s.openParenOrdinal = countLparens(tail.bodyTokens.subList(0, Math.min(s.openParenTokenIdx, tail.bodyTokens.size())));
+                        int tailPrefix = computeRenderedPrefixLength(tail, config, scopeRiverWidth);
+                        int tokenOffset = findTokenCharOffsetInBody(
+                            tail.bodyTokens, joinBodyTokens(tail.bodyTokens), s.openParenTokenIdx
+                        );
+                        if (tokenOffset >= 0) {
+                            int updatedOpenCol = tailPrefix + tokenOffset;
+                            s.resolvedBaseVisualCol = config.getParenOpenAlignment() == ParenOpenAlignment.AFTER_OPENING
+                                ? updatedOpenCol + 1
+                                : updatedOpenCol + Math.max(1, config.indentDisplayWidth());
+                        }
                     }
                 }
             }
@@ -1378,13 +1659,19 @@ public final class SqlFormatterEngine {
                                       int prefixLen,
                                       int maxLen,
                                       int initialDepth,
-                                      boolean allowInnerParenComma) {
+                                      boolean allowInnerParenComma,
+                                      ResolvedFormatConfig config) {
         int depth = initialDepth;
         int len = prefixLen;
         int lastDepth0CommaAfter = -1;
         int lastDepth0Logical = -1;
+        int lastDepth0WindowClauseKw = -1;
+        int lastDepth0CaseClauseKw = -1;
+        int lastDepth0BinaryOp = -1;
         int lastDepth1CommaAfter = -1;
         boolean exceeded = false;
+        boolean pendingBetween = false;
+        boolean splitOpAfter = config.getLogicalOperator() == OperatorPosition.AFTER;
         for (int i = 0; i < tokens.size(); i++) {
             RenderedToken t = tokens.get(i);
             if (t.type == SqlTokenType.LPAREN) {
@@ -1400,14 +1687,23 @@ public final class SqlFormatterEngine {
 
             if (len > maxLen) {
                 exceeded = true;
-                if (lastDepth0Logical > 0) {
+                if (lastDepth0Logical > 0 && lastDepth0Logical < tokens.size()) {
                     return lastDepth0Logical;
+                }
+                if (lastDepth0WindowClauseKw > 0 && lastDepth0WindowClauseKw < tokens.size()) {
+                    return lastDepth0WindowClauseKw;
                 }
                 if (lastDepth0CommaAfter > 0 && lastDepth0CommaAfter < tokens.size()) {
                     return lastDepth0CommaAfter;
                 }
+                if (lastDepth0CaseClauseKw > 0 && lastDepth0CaseClauseKw < tokens.size()) {
+                    return lastDepth0CaseClauseKw;
+                }
                 if (allowInnerParenComma && lastDepth1CommaAfter > 0 && lastDepth1CommaAfter < tokens.size()) {
                     return lastDepth1CommaAfter;
+                }
+                if (lastDepth0BinaryOp > 0 && lastDepth0BinaryOp < tokens.size()) {
+                    return lastDepth0BinaryOp;
                 }
             }
 
@@ -1418,12 +1714,38 @@ public final class SqlFormatterEngine {
                             return i + 1;
                         }
                         lastDepth0CommaAfter = i + 1;
-                    } else if (t.type == SqlTokenType.KEYWORD
-                        && ("AND".equalsIgnoreCase(t.text) || "OR".equalsIgnoreCase(t.text))) {
-                        if (exceeded) {
-                            return i;
+                    } else if (t.type == SqlTokenType.KEYWORD) {
+                        String up = t.text.toUpperCase(Locale.ROOT);
+                        if ("BETWEEN".equals(up) || "NOT BETWEEN".equals(up)) {
+                            pendingBetween = true;
+                        } else if ("AND".equals(up) && pendingBetween) {
+                            pendingBetween = false;
+                        } else if ("AND".equals(up) || "OR".equals(up) || "XOR".equals(up)) {
+                            int splitPos = splitOpAfter ? i + 1 : i;
+                            if (exceeded && splitPos > 0 && splitPos < tokens.size()) {
+                                return splitPos;
+                            }
+                            lastDepth0Logical = splitPos;
+                        } else if (WINDOW_CLAUSE_SPLIT_KEYWORDS.contains(up)) {
+                            if (exceeded) {
+                                return i;
+                            }
+                            lastDepth0WindowClauseKw = i;
+                        } else if (PAREN_CLAUSE_SPLIT_KEYWORDS.contains(up)) {
+                            if (exceeded) {
+                                return i;
+                            }
+                            lastDepth0CaseClauseKw = i;
                         }
-                        lastDepth0Logical = i;
+                    } else if (t.type == SqlTokenType.OPERATOR
+                        && EXPRESSION_WRAP_OPERATORS.contains(t.text)
+                        && !t.attachNoSpaceBefore
+                        && !t.attachNoSpaceAfter) {
+                        int splitPos = splitOpAfter ? i + 1 : i;
+                        if (exceeded && splitPos > 0 && splitPos < tokens.size()) {
+                            return splitPos;
+                        }
+                        lastDepth0BinaryOp = splitPos;
                     }
                 } else if (allowInnerParenComma && depth == 1 && t.type == SqlTokenType.COMMA) {
                     if (exceeded) {

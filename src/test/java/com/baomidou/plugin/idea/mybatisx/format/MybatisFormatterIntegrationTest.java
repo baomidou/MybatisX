@@ -450,6 +450,74 @@ public class MybatisFormatterIntegrationTest {
         assertEquals(unbalancedOut, leftmostFacade.formatMapperXml(unbalancedOut, "mysql").getFormattedText());
     }
 
+    @Test
+    public void testDynamicTagsInsideFunctionsAndParenExpressionsAlignUnderBothParenOpenModes() {
+        String xml = """
+            <mapper namespace="com.example.AllParenTagMapper">
+                <select id="selectWithParenTags" resultType="com.example.User">
+                    select concat(<if test="prefix != null">'PRE-',</if> u.first_name, u.last_name) as full_name
+                    from t_user u
+                    where u.status = 1
+                    <if test="hasGroup">and (u.dept_id = 1</if>
+                    <if test="role != null">and u.role = #{role}</if>
+                    <if test="hasGroup">)</if>
+                </select>
+                <insert id="insertBatchLongTuples">
+                    insert into t_item(item_id, item_code, item_name)
+                    values
+                    <foreach collection="items" item="it" separator=",">
+                        (#{it.itemId,jdbcType=BIGINT}, #{it.itemCode,jdbcType=VARCHAR}, #{it.itemName,jdbcType=VARCHAR})
+                    </foreach>
+                </insert>
+            </mapper>
+            """;
+
+        // 1. AFTER_OPENING + WITH_OPENING + LEFTMOST tags
+        SqlFormatterConfig afterCfg = SqlFormatterConfig.defaults();
+        afterCfg.getStyle().getAlignment()
+            .setParenOpen(ParenOpenAlignment.AFTER_OPENING)
+            .setParenClose(ParenCloseAlignment.WITH_OPENING);
+        afterCfg.getMybatis().setDynamicTagAlignment(DynamicTagAlignment.LEFTMOST);
+        SqlFormatterFacade afterFacade = new SqlFormatterFacade(afterCfg);
+
+        String afterOut = afterFacade.formatMapperXml(xml, "mysql", 60).getFormattedText();
+        int concatAfterOpen = columnAt(afterOut, afterOut.indexOf("CONCAT(") + "CONCAT".length());
+        int concatAfterFirstArg = columnAt(afterOut, afterOut.indexOf("u.first_name"));
+        assertEquals(concatAfterOpen + 1, concatAfterFirstArg);
+        assertEquals(concatAfterOpen, columnAt(afterOut, afterOut.indexOf(") AS full_name")));
+
+        int unbalancedParenOpen = columnAt(afterOut, afterOut.indexOf("AND (") + "AND ".length());
+        assertEquals(unbalancedParenOpen + 1, columnAt(afterOut, afterOut.indexOf("u.dept_id = 1")));
+        assertEquals(unbalancedParenOpen + 1, columnAt(afterOut, afterOut.indexOf("AND u.role = #{role}")));
+        assertEquals(unbalancedParenOpen, columnAt(afterOut, afterOut.indexOf(")\n", afterOut.indexOf("AND u.role"))));
+
+        int batchAfterOpen = columnAt(afterOut, afterOut.indexOf("(#{it.itemId"));
+        assertEquals(batchAfterOpen + 1, columnAt(afterOut, afterOut.indexOf("#{it.itemName")));
+        assertEquals(afterOut, afterFacade.formatMapperXml(afterOut, "mysql", 60).getFormattedText());
+
+        // 2. NEWLINE_INDENT + WITH_OPENING + WITH_SQL tags
+        SqlFormatterConfig newlineCfg = SqlFormatterConfig.defaults();
+        newlineCfg.getStyle().getAlignment()
+            .setParenOpen(ParenOpenAlignment.NEWLINE_INDENT)
+            .setParenClose(ParenCloseAlignment.WITH_OPENING);
+        newlineCfg.getMybatis().setDynamicTagAlignment(DynamicTagAlignment.WITH_SQL);
+        SqlFormatterFacade newlineFacade = new SqlFormatterFacade(newlineCfg);
+
+        String nlOut = newlineFacade.formatMapperXml(xml, "mysql", 60).getFormattedText();
+        int concatNlOpen = columnAt(nlOut, nlOut.indexOf("CONCAT(") + "CONCAT".length());
+        assertEquals(concatNlOpen + 4, columnAt(nlOut, nlOut.indexOf("'PRE-',")));
+        assertEquals(concatNlOpen + 4, columnAt(nlOut, nlOut.indexOf("u.first_name")));
+        assertEquals(concatNlOpen, columnAt(nlOut, nlOut.indexOf(") AS full_name")));
+
+        int nlUnbalOpen = columnAt(nlOut, nlOut.indexOf("AND (") + "AND ".length());
+        assertEquals(nlUnbalOpen + 4, columnAt(nlOut, nlOut.indexOf("u.dept_id = 1")));
+        assertEquals(nlUnbalOpen + 4, columnAt(nlOut, nlOut.indexOf("AND u.role = #{role}")));
+
+        int batchNlOpen = columnAt(nlOut, nlOut.indexOf("(\n", nlOut.indexOf("<foreach")));
+        assertEquals(batchNlOpen + 4, columnAt(nlOut, nlOut.indexOf("#{it.itemId")));
+        assertEquals(nlOut, newlineFacade.formatMapperXml(nlOut, "mysql", 60).getFormattedText());
+    }
+
     private static int columnAt(String text, int index) {
         assertTrue("Expected substring index >= 0", index >= 0);
         int lastNewline = text.lastIndexOf('\n', index);

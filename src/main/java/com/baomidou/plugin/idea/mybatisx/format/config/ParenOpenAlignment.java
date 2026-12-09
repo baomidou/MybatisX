@@ -4,7 +4,9 @@ import java.util.Locale;
 
 /**
  * Alignment policy for content following an opening parenthesis {@code (}
- * in multiline subqueries and parenthesized blocks.
+ * across all wrapped or multiline SQL constructs (subqueries, function calls,
+ * {@code IN (...)} lists, boolean/expression groups, window specs, and non-{@code FORCE_NEWLINE}
+ * {@code INSERT}/{@code VALUES} tuples).
  */
 public enum ParenOpenAlignment {
     /** Continue writing content immediately after {@code (} and align subsequent lines with that column. */
