@@ -218,8 +218,23 @@ public final class ConfigLoader {
         if (map.containsKey("selectColumns")) {
             n.setSelectColumns(SelectColumnsMode.fromString(asString(map.get("selectColumns"), "style.newlines.selectColumns"), null));
         }
+        if (map.containsKey("insertColumns")) {
+            n.setInsertColumns(SelectColumnsMode.fromString(
+                asString(map.get("insertColumns"), "style.newlines.insertColumns"),
+                null,
+                "style.newlines.insertColumns"));
+        }
         if (map.containsKey("insertWidthMode")) {
-            n.setInsertWidthMode(InsertWidthMode.fromString(asString(map.get("insertWidthMode"), "style.newlines.insertWidthMode"), null));
+            String rawWidthMode = asString(map.get("insertWidthMode"), "style.newlines.insertWidthMode");
+            if (rawWidthMode != null && "FORCE_NEWLINE".equalsIgnoreCase(rawWidthMode.trim())) {
+                // Backward compatibility: migrate legacy insertWidthMode=force_newline to insertColumns=always
+                n.setInsertWidthMode(InsertWidthMode.ADAPTIVE);
+                if (n.getInsertColumns() == null) {
+                    n.setInsertColumns(SelectColumnsMode.ALWAYS);
+                }
+            } else {
+                n.setInsertWidthMode(InsertWidthMode.fromString(rawWidthMode, null));
+            }
         }
         if (map.containsKey("insertMaxLineLength")) {
             n.setInsertMaxLineLength(asInteger(map.get("insertMaxLineLength"), "style.newlines.insertMaxLineLength"));

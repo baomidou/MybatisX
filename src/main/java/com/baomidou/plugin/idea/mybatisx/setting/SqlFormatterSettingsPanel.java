@@ -145,6 +145,8 @@ public class SqlFormatterSettingsPanel {
     private final JBCheckBox majorClausesCheckBox = new JBCheckBox();
     private final JBLabel selectColumnsLabel = new JBLabel();
     private final ComboBox<SelectColumnsMode> selectColumnsCombo = new ComboBox<>(SelectColumnsMode.values());
+    private final JBLabel insertColumnsLabel = new JBLabel();
+    private final ComboBox<SelectColumnsMode> insertColumnsCombo = new ComboBox<>(SelectColumnsMode.values());
     private final JBLabel insertWidthModeLabel = new JBLabel();
     private final ComboBox<InsertWidthMode> insertWidthModeCombo = new ComboBox<>(InsertWidthMode.values());
     private final JBLabel insertMaxLineLengthLabel = new JBLabel();
@@ -227,7 +229,9 @@ public class SqlFormatterSettingsPanel {
         previewScroll.addComponentListener(new ComponentAdapter() {
             @Override
             public void componentResized(ComponentEvent e) {
-                if (!updatingUi && insertWidthModeCombo.getSelectedItem() == InsertWidthMode.ADAPTIVE) {
+                if (!updatingUi
+                    && insertColumnsCombo.getSelectedItem() == SelectColumnsMode.AUTO
+                    && insertWidthModeCombo.getSelectedItem() == InsertWidthMode.ADAPTIVE) {
                     updatePreview();
                 }
             }
@@ -272,9 +276,11 @@ public class SqlFormatterSettingsPanel {
         dataTypeCaseCombo.setRenderer(caseRenderer);
         identifierCaseCombo.setRenderer(caseRenderer);
 
-        selectColumnsCombo.setRenderer(SimpleListCellRenderer.create("", mode ->
+        SimpleListCellRenderer<SelectColumnsMode> columnsRenderer = SimpleListCellRenderer.create("", mode ->
             mode == null ? "" : MybatisXBundle.message("sqlFormatter.enum.selectColumns." + mode.name())
-        ));
+        );
+        selectColumnsCombo.setRenderer(columnsRenderer);
+        insertColumnsCombo.setRenderer(columnsRenderer);
         insertWidthModeCombo.setRenderer(SimpleListCellRenderer.create("", mode ->
             mode == null ? "" : MybatisXBundle.message("sqlFormatter.enum.insertWidthMode." + mode.name())
         ));
@@ -321,7 +327,7 @@ public class SqlFormatterSettingsPanel {
 
         dialectLabel.setText(MybatisXBundle.message("sqlFormatter.label.dialect"));
         presetLabel.setText(MybatisXBundle.message("sqlFormatter.label.preset"));
-        indentSizeLabel.setText(MybatisXBundle.message("sqlFormatter.label.indentSize"));
+        updateIndentSizeLabel();
         useTabsCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.useTabs"));
         maxLineLengthLabel.setText(MybatisXBundle.message("sqlFormatter.label.maxLineLength"));
         semicolonLabel.setText(MybatisXBundle.message("sqlFormatter.label.semicolon"));
@@ -332,6 +338,7 @@ public class SqlFormatterSettingsPanel {
 
         majorClausesCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.majorClauses"));
         selectColumnsLabel.setText(MybatisXBundle.message("sqlFormatter.label.selectColumns"));
+        insertColumnsLabel.setText(MybatisXBundle.message("sqlFormatter.label.insertColumns"));
         insertWidthModeLabel.setText(MybatisXBundle.message("sqlFormatter.label.insertWidthMode"));
         insertMaxLineLengthLabel.setText(MybatisXBundle.message("sqlFormatter.label.insertMaxLineLength"));
         insertMaxLineLengthSpinner.setToolTipText(MybatisXBundle.message("sqlFormatter.tooltip.insertMaxLineLength"));
@@ -363,6 +370,7 @@ public class SqlFormatterSettingsPanel {
         dataTypeCaseCombo.repaint();
         identifierCaseCombo.repaint();
         selectColumnsCombo.repaint();
+        insertColumnsCombo.repaint();
         insertWidthModeCombo.repaint();
         commaPositionCombo.repaint();
         logicalOperatorCombo.repaint();
@@ -414,6 +422,7 @@ public class SqlFormatterSettingsPanel {
         return FormBuilder.createFormBuilder()
             .addComponent(majorClausesCheckBox)
             .addLabeledComponent(selectColumnsLabel, selectColumnsCombo)
+            .addLabeledComponent(insertColumnsLabel, insertColumnsCombo)
             .addLabeledComponent(insertWidthModeLabel, insertWidthModeCombo)
             .addLabeledComponent(insertMaxLineLengthLabel, insertMaxLineLengthSpinner)
             .addLabeledComponent(commaPositionLabel, commaPositionCombo)
@@ -472,7 +481,12 @@ public class SqlFormatterSettingsPanel {
                 updatePreview();
             }
         });
-        useTabsCheckBox.addActionListener(previewTrigger);
+        useTabsCheckBox.addActionListener(e -> {
+            updateIndentSizeLabel();
+            if (!updatingUi) {
+                updatePreview();
+            }
+        });
         maxLineLengthSpinner.addChangeListener(e -> {
             if (!updatingUi) {
                 updatePreview();
@@ -487,6 +501,12 @@ public class SqlFormatterSettingsPanel {
 
         majorClausesCheckBox.addActionListener(previewTrigger);
         selectColumnsCombo.addActionListener(previewTrigger);
+        insertColumnsCombo.addActionListener(e -> {
+            updateInsertWidthControls();
+            if (!updatingUi) {
+                updatePreview();
+            }
+        });
         insertWidthModeCombo.addActionListener(e -> {
             updateInsertWidthControls();
             if (!updatingUi) {
@@ -546,6 +566,7 @@ public class SqlFormatterSettingsPanel {
 
             majorClausesCheckBox.setSelected(baseline.isMajorClauses());
             selectColumnsCombo.setSelectedItem(baseline.getSelectColumns());
+            insertColumnsCombo.setSelectedItem(baseline.getInsertColumns());
             insertWidthModeCombo.setSelectedItem(baseline.getInsertWidthMode());
             insertMaxLineLengthSpinner.setNumber(baseline.getInsertMaxLineLength());
             commaPositionCombo.setSelectedItem(baseline.getCommaPosition());
@@ -562,14 +583,23 @@ public class SqlFormatterSettingsPanel {
         } finally {
             updatingUi = false;
         }
+        updateIndentSizeLabel();
         updateInsertWidthControls();
         updateDynamicTagControls();
         updateAnnotationStyleControls();
         updatePreview();
     }
 
+    private void updateIndentSizeLabel() {
+        indentSizeLabel.setText(MybatisXBundle.message(
+            useTabsCheckBox.isSelected() ? "sqlFormatter.label.tabWidth" : "sqlFormatter.label.indentSize"
+        ));
+    }
+
     private void updateInsertWidthControls() {
-        boolean fixed = insertWidthModeCombo.getSelectedItem() == InsertWidthMode.FIXED;
+        boolean auto = insertColumnsCombo.getSelectedItem() == SelectColumnsMode.AUTO;
+        insertWidthModeCombo.setEnabled(auto);
+        boolean fixed = auto && insertWidthModeCombo.getSelectedItem() == InsertWidthMode.FIXED;
         insertMaxLineLengthSpinner.setEnabled(fixed);
     }
 
@@ -818,6 +848,7 @@ public class SqlFormatterSettingsPanel {
 
             majorClausesCheckBox.setSelected(resolved.isMajorClauses());
             selectColumnsCombo.setSelectedItem(resolved.getSelectColumns());
+            insertColumnsCombo.setSelectedItem(resolved.getInsertColumns());
             insertWidthModeCombo.setSelectedItem(resolved.getInsertWidthMode());
             insertMaxLineLengthSpinner.setNumber(resolved.getInsertMaxLineLength());
             commaPositionCombo.setSelectedItem(resolved.getCommaPosition());
@@ -840,6 +871,7 @@ public class SqlFormatterSettingsPanel {
         } finally {
             updatingUi = false;
         }
+        updateIndentSizeLabel();
         updateInsertWidthControls();
         updateDynamicTagControls();
         updateAnnotationStyleControls();
@@ -869,6 +901,7 @@ public class SqlFormatterSettingsPanel {
         SqlFormatterConfig.NewlinesConfig nl = style.getNewlines();
         nl.setMajorClauses(majorClausesCheckBox.isSelected());
         nl.setSelectColumns((SelectColumnsMode) selectColumnsCombo.getSelectedItem());
+        nl.setInsertColumns((SelectColumnsMode) insertColumnsCombo.getSelectedItem());
         nl.setInsertWidthMode((InsertWidthMode) insertWidthModeCombo.getSelectedItem());
         nl.setInsertMaxLineLength(insertMaxLineLengthSpinner.getNumber());
         nl.setCommaPosition((CommaPosition) commaPositionCombo.getSelectedItem());

@@ -41,6 +41,7 @@ public class SqlFormatterSettingsState implements Serializable {
     private String identifierCase;
     private Boolean majorClauses;
     private String selectColumns;
+    private String insertColumns;
     private String insertWidthMode;
     private Integer insertMaxLineLength;
     private String commaPosition;
@@ -150,6 +151,14 @@ public class SqlFormatterSettingsState implements Serializable {
 
     public void setSelectColumns(String selectColumns) {
         this.selectColumns = selectColumns;
+    }
+
+    public String getInsertColumns() {
+        return insertColumns;
+    }
+
+    public void setInsertColumns(String insertColumns) {
+        this.insertColumns = insertColumns;
     }
 
     public String getInsertWidthMode() {
@@ -325,7 +334,16 @@ public class SqlFormatterSettingsState implements Serializable {
         SqlFormatterConfig.NewlinesConfig newlines = style.getNewlines();
         newlines.setMajorClauses(majorClauses);
         newlines.setSelectColumns(safeEnum(selectColumns, SelectColumnsMode.class));
-        newlines.setInsertWidthMode(safeEnum(insertWidthMode, InsertWidthMode.class));
+        SelectColumnsMode resolvedInsertColumns = safeEnum(insertColumns, SelectColumnsMode.class);
+        if (insertWidthMode != null && "FORCE_NEWLINE".equalsIgnoreCase(insertWidthMode.trim())) {
+            newlines.setInsertWidthMode(InsertWidthMode.ADAPTIVE);
+            if (resolvedInsertColumns == null) {
+                resolvedInsertColumns = SelectColumnsMode.ALWAYS;
+            }
+        } else {
+            newlines.setInsertWidthMode(safeEnum(insertWidthMode, InsertWidthMode.class));
+        }
+        newlines.setInsertColumns(resolvedInsertColumns);
         newlines.setInsertMaxLineLength(insertMaxLineLength);
         newlines.setCommaPosition(safeEnum(commaPosition, CommaPosition.class));
         newlines.setJoinBreak(joinBreak);
@@ -376,6 +394,7 @@ public class SqlFormatterSettingsState implements Serializable {
         this.identifierCase = diffEnumName(resolved.getIdentifierCase(), baseline.getIdentifierCase());
         this.majorClauses = diff(resolved.isMajorClauses(), baseline.isMajorClauses());
         this.selectColumns = diffEnumName(resolved.getSelectColumns(), baseline.getSelectColumns());
+        this.insertColumns = diffEnumName(resolved.getInsertColumns(), baseline.getInsertColumns());
         this.insertWidthMode = diffEnumName(resolved.getInsertWidthMode(), baseline.getInsertWidthMode());
         this.insertMaxLineLength = diff(resolved.getInsertMaxLineLength(), baseline.getInsertMaxLineLength());
         this.commaPosition = diffEnumName(resolved.getCommaPosition(), baseline.getCommaPosition());
@@ -414,6 +433,7 @@ public class SqlFormatterSettingsState implements Serializable {
         copy.identifierCase = this.identifierCase;
         copy.majorClauses = this.majorClauses;
         copy.selectColumns = this.selectColumns;
+        copy.insertColumns = this.insertColumns;
         copy.insertWidthMode = this.insertWidthMode;
         copy.insertMaxLineLength = this.insertMaxLineLength;
         copy.commaPosition = this.commaPosition;
@@ -489,6 +509,7 @@ public class SqlFormatterSettingsState implements Serializable {
             && Objects.equals(identifierCase, that.identifierCase)
             && Objects.equals(majorClauses, that.majorClauses)
             && Objects.equals(selectColumns, that.selectColumns)
+            && Objects.equals(insertColumns, that.insertColumns)
             && Objects.equals(insertWidthMode, that.insertWidthMode)
             && Objects.equals(insertMaxLineLength, that.insertMaxLineLength)
             && Objects.equals(commaPosition, that.commaPosition)
@@ -515,7 +536,7 @@ public class SqlFormatterSettingsState implements Serializable {
         return Objects.hash(
             dialect, preset, indentSize, useTabs, maxLineLength,
             keywordCase, functionCase, dataTypeCase, identifierCase,
-            majorClauses, selectColumns, insertWidthMode, insertMaxLineLength, commaPosition, joinBreak,
+            majorClauses, selectColumns, insertColumns, insertWidthMode, insertMaxLineLength, commaPosition, joinBreak,
             joinOnNewLine, logicalOperator, subqueryNewline,
             keywordAlignment, alignAliases, alignOperators, parenOpenAlignment, parenCloseAlignment, semicolon,
             preservePlaceholders, formatDynamicTags, dynamicTagAlignment, formatAnnotationSql, annotationSqlStyle, customDialects

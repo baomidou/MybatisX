@@ -1,6 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.format.mybatis;
 
 import com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagAlignment;
+import com.baomidou.plugin.idea.mybatisx.format.config.SemicolonMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig.ResolvedFormatConfig;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
 import com.baomidou.plugin.idea.mybatisx.format.engine.FormatResult;
@@ -88,10 +89,15 @@ public final class MybatisSqlFormatter {
                 }
 
                 boolean inInsertContext = "insert".equalsIgnoreCase(node.getTagName());
+                // Reusable <sql> fragments are embedded via <include>, so never force trailing semicolons on them.
+                ResolvedFormatConfig stmtConfig = "sql".equalsIgnoreCase(node.getTagName())
+                    && config.getSemicolon() == SemicolonMode.ALWAYS
+                    ? config.withSemicolon(SemicolonMode.PRESERVE)
+                    : config;
                 FragmentContext ctx = formatChildren(
                     node.getChildren(),
                     stmtIndentLevel + 1,
-                    config,
+                    stmtConfig,
                     dialect,
                     warnings,
                     FragmentClauseHint.NONE,
@@ -424,8 +430,12 @@ public final class MybatisSqlFormatter {
         int innerIndentLevel = config.getDynamicTagAlignment() == DynamicTagAlignment.LEFTMOST
             ? indentLevel
             : indentLevel + 1;
+        // <selectKey> runs as an embedded sub-statement in JDBC; avoid forcing trailing ';' under ALWAYS.
+        ResolvedFormatConfig selectKeyConfig = config.getSemicolon() == SemicolonMode.ALWAYS
+            ? config.withSemicolon(SemicolonMode.PRESERVE)
+            : config;
         FragmentContext inner = formatChildren(
-            elem.getChildren(), innerIndentLevel, config, dialect, warnings, FragmentClauseHint.NONE, false, adaptiveInsertWidth
+            elem.getChildren(), innerIndentLevel, selectKeyConfig, dialect, warnings, FragmentClauseHint.NONE, false, adaptiveInsertWidth
         );
         if (inner.formattedBody.isEmpty()) {
             return new RenderedElement(openTag + closeTag, inner.degraded);

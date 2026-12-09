@@ -3,7 +3,7 @@ package com.baomidou.plugin.idea.mybatisx.format.config;
 import java.util.Locale;
 
 /**
- * Line-breaking policy for SELECT projection columns.
+ * Line-breaking policy for SELECT projection columns and INSERT column/value lists.
  */
 public enum SelectColumnsMode {
     ALWAYS,
@@ -11,6 +11,10 @@ public enum SelectColumnsMode {
     AUTO;
 
     public static SelectColumnsMode fromString(String value, SelectColumnsMode defaultValue) {
+        return fromString(value, defaultValue, "style.newlines.selectColumns");
+    }
+
+    public static SelectColumnsMode fromString(String value, SelectColumnsMode defaultValue, String path) {
         if (value == null || value.isBlank()) {
             return defaultValue;
         }
@@ -20,6 +24,6 @@ public enum SelectColumnsMode {
                 return mode;
             }
         }
-        throw new ConfigValidationException("style.newlines.selectColumns", "Unsupported selectColumns mode: " + value);
+        throw new ConfigValidationException(path, "Unsupported mode: " + value);
     }
 }

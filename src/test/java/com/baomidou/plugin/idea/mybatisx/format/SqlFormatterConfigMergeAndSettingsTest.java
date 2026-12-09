@@ -292,20 +292,38 @@ public class SqlFormatterConfigMergeAndSettingsTest {
     }
 
     @Test
-    public void testForceNewlineInsertModeAndPreviewModes() {
-        // YAML & state round-trip for FORCE_NEWLINE
+    public void testInsertColumnsAndUseTabsWidthAndPreviewModes() {
+        // YAML & state round-trip for insertColumns=always and never
         SqlFormatterConfig yamlCfg = ConfigLoader.loadFromYaml("""
+            style:
+              indentSize: 2
+              useTabs: true
+              newlines:
+                insertColumns: always
+            """);
+        ResolvedFormatConfig resolvedCfg = yamlCfg.resolve();
+        assertEquals(SelectColumnsMode.ALWAYS, resolvedCfg.getInsertColumns());
+        assertEquals(2, resolvedCfg.indentDisplayWidth());
+
+        SqlFormatterSettingsState state = new SqlFormatterSettingsState();
+        state.applyFrom(yamlCfg);
+        assertEquals("ALWAYS", state.getInsertColumns());
+        assertEquals(SelectColumnsMode.ALWAYS, state.toSqlFormatterConfig().resolve().getInsertColumns());
+
+        // Backward compatibility: legacy insertWidthMode=force_newline migrates cleanly to insertColumns=ALWAYS
+        SqlFormatterConfig legacyYamlCfg = ConfigLoader.loadFromYaml("""
             style:
               newlines:
                 insertWidthMode: force_newline
             """);
-        assertEquals(InsertWidthMode.FORCE_NEWLINE, yamlCfg.resolve().getInsertWidthMode());
-        assertEquals(0, yamlCfg.resolve().resolveEffectiveInsertWidth(120));
+        assertEquals(InsertWidthMode.ADAPTIVE, legacyYamlCfg.resolve().getInsertWidthMode());
+        assertEquals(SelectColumnsMode.ALWAYS, legacyYamlCfg.resolve().getInsertColumns());
 
-        SqlFormatterSettingsState state = new SqlFormatterSettingsState();
-        state.applyFrom(yamlCfg);
-        assertEquals("FORCE_NEWLINE", state.getInsertWidthMode());
-        assertEquals(InsertWidthMode.FORCE_NEWLINE, state.toSqlFormatterConfig().resolve().getInsertWidthMode());
+        SqlFormatterSettingsState legacyState = new SqlFormatterSettingsState();
+        legacyState.setInsertWidthMode("FORCE_NEWLINE");
+        ResolvedFormatConfig legacyStateResolved = legacyState.toSqlFormatterConfig().resolve();
+        assertEquals(InsertWidthMode.ADAPTIVE, legacyStateResolved.getInsertWidthMode());
+        assertEquals(SelectColumnsMode.ALWAYS, legacyStateResolved.getInsertColumns());
 
         // 6 preview modes: SELECT (default), INSERT, UPDATE, DELETE, ANNOTATION_SELECT, ALL
         assertEquals(6, SqlFormatterSettingsPanel.PreviewMode.values().length);

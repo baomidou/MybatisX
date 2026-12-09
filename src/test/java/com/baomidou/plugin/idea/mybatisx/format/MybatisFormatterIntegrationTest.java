@@ -518,6 +518,45 @@ public class MybatisFormatterIntegrationTest {
         assertEquals(nlOut, newlineFacade.formatMapperXml(nlOut, "mysql", 60).getFormattedText());
     }
 
+    @Test
+    public void testSemicolonAlwaysDoesNotAppendSemicolonToSqlFragmentsOrSelectKey() {
+        SqlFormatterConfig cfg = ConfigLoader.loadFromYaml("""
+            dialect: mysql
+            style:
+              semicolon: always
+            """);
+        SqlFormatterFacade facade = new SqlFormatterFacade(cfg);
+
+        String mapperXml = """
+            <mapper namespace="com.example.SemicolonMapper">
+                <sql id="Base_Column_List">
+                    id, user_name, status
+                </sql>
+
+                <select id="findUsers" resultType="com.example.User">
+                    select <include refid="Base_Column_List"/> from t_user where status = 1
+                </select>
+
+                <insert id="insertUser">
+                    <selectKey keyProperty="id" order="AFTER" resultType="long">
+                        select last_insert_id()
+                    </selectKey>
+                    insert into t_user(user_name, status) values (#{userName}, #{status})
+                </insert>
+            </mapper>""";
+
+        String formatted = facade.formatMapperXml(mapperXml, "mysql").getFormattedText();
+        assertTrue("Reusable <sql> fragment must not end with semicolon:\n" + formatted,
+            formatted.contains("status\n    </sql>"));
+        assertTrue("<selectKey> must not force trailing semicolon under ALWAYS:\n" + formatted,
+            formatted.contains("SELECT LAST_INSERT_ID()\n</selectKey>"));
+        assertTrue("Top-level <select> should get trailing semicolon:\n" + formatted,
+            formatted.contains("WHERE status = 1;\n    </select>"));
+        assertTrue("Top-level <insert> should get trailing semicolon:\n" + formatted,
+            formatted.contains("VALUES (#{userName}, #{status});\n    </insert>"));
+        assertEquals(formatted, facade.formatMapperXml(formatted, "mysql").getFormattedText());
+    }
+
     private static int columnAt(String text, int index) {
         assertTrue("Expected substring index >= 0", index >= 0);
         int lastNewline = text.lastIndexOf('\n', index);

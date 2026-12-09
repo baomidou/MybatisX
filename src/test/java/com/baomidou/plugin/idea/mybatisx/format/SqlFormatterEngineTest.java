@@ -310,12 +310,15 @@ public class SqlFormatterEngineTest {
     }
 
     @Test
-    public void testInsertForceNewlineParenthesisAlignment() {
+    public void testInsertColumnsAlwaysAndNeverUnifiedParenAlignment() {
         SqlFormatterConfig cfg = SqlFormatterConfig.defaults();
+        assertEquals(SelectColumnsMode.AUTO, cfg.resolve().getInsertColumns());
         assertEquals(InsertWidthMode.ADAPTIVE, cfg.resolve().getInsertWidthMode());
         cfg.getStyle().getCaseConfig().setKeywords(CaseOption.LOWER);
         cfg.getStyle().getAlignment().setKeywords(KeywordAlignment.NONE);
-        cfg.getStyle().getNewlines().setInsertWidthMode(InsertWidthMode.FORCE_NEWLINE);
+        cfg.getStyle().getNewlines()
+            .setInsertColumns(SelectColumnsMode.ALWAYS)
+            .setCommaPosition(CommaPosition.BEFORE);
 
         String xmlInput = """
             <mapper namespace="com.example.UserMapper">
@@ -324,26 +327,26 @@ public class SqlFormatterEngineTest {
                 </insert>
             </mapper>""";
 
-        // ParenCloseAlignment.LINE_START: outer INSERT/VALUES closing ')' aligns with the line that contains '('
+        // 1. ParenOpenAlignment.NEWLINE_INDENT + ParenCloseAlignment.LINE_START + CommaPosition.BEFORE
         SqlFormatterFacade lineStartFacade = new SqlFormatterFacade(cfg);
         String expectedLineStartXml = """
             <mapper namespace="com.example.UserMapper">
                 <insert id="insertUser">
-                    insert into t_user
-                           ( id
-                           , user_name
-                           , nick_name
-                           , age
-                           , dept_id
-                           , create_time
+                    insert into t_user(
+                                          id
+                                          , user_name
+                                          , nick_name
+                                          , age
+                                          , dept_id
+                                          , create_time
                     )
-                    values
-                           ( #{id,jdbcType=NUMERIC}
-                           , #{userName,jdbcType=VARCHAR}
-                           , #{nickName,jdbcType=VARCHAR}
-                           , #{age,jdbcType=NUMERIC}
-                           , #{deptId,jdbcType=NUMERIC}
-                           , #{createTime,jdbcType=TIMESTAMP}
+                    values (
+                               #{id,jdbcType=NUMERIC}
+                               , #{userName,jdbcType=VARCHAR}
+                               , #{nickName,jdbcType=VARCHAR}
+                               , #{age,jdbcType=NUMERIC}
+                               , #{deptId,jdbcType=NUMERIC}
+                               , #{createTime,jdbcType=TIMESTAMP}
                     )
                 </insert>
             </mapper>""";
@@ -351,75 +354,88 @@ public class SqlFormatterEngineTest {
         assertEquals(expectedLineStartXml, formattedLineStartXml);
         assertEquals(expectedLineStartXml, lineStartFacade.formatMapperXml(formattedLineStartXml).getFormattedText());
 
-        // ParenCloseAlignment.WITH_OPENING: closing ')' aligns vertically with opening '('
-        cfg.getStyle().getAlignment().setParenClose(ParenCloseAlignment.WITH_OPENING);
-        SqlFormatterFacade facade = new SqlFormatterFacade(cfg);
-        String expectedXml = """
+        // 2. CommaPosition.AFTER + ParenOpenAlignment.AFTER_OPENING + ParenCloseAlignment.WITH_OPENING
+        cfg.getStyle().getNewlines().setCommaPosition(CommaPosition.AFTER);
+        cfg.getStyle().getAlignment()
+            .setParenOpen(ParenOpenAlignment.AFTER_OPENING)
+            .setParenClose(ParenCloseAlignment.WITH_OPENING);
+        SqlFormatterFacade afterFacade = new SqlFormatterFacade(cfg);
+        String expectedAfterXml = """
             <mapper namespace="com.example.UserMapper">
                 <insert id="insertUser">
-                    insert into t_user
-                           ( id
-                           , user_name
-                           , nick_name
-                           , age
-                           , dept_id
-                           , create_time
-                           )
-                    values
-                           ( #{id,jdbcType=NUMERIC}
-                           , #{userName,jdbcType=VARCHAR}
-                           , #{nickName,jdbcType=VARCHAR}
-                           , #{age,jdbcType=NUMERIC}
-                           , #{deptId,jdbcType=NUMERIC}
-                           , #{createTime,jdbcType=TIMESTAMP}
+                    insert into t_user(id,
+                                       user_name,
+                                       nick_name,
+                                       age,
+                                       dept_id,
+                                       create_time
+                                      )
+                    values (#{id,jdbcType=NUMERIC},
+                            #{userName,jdbcType=VARCHAR},
+                            #{nickName,jdbcType=VARCHAR},
+                            #{age,jdbcType=NUMERIC},
+                            #{deptId,jdbcType=NUMERIC},
+                            #{createTime,jdbcType=TIMESTAMP}
                            )
                 </insert>
             </mapper>""";
-        String formattedXml = facade.formatMapperXml(xmlInput).getFormattedText();
-        assertEquals(expectedXml, formattedXml);
-        assertEquals(expectedXml, facade.formatMapperXml(formattedXml).getFormattedText());
+        String formattedAfterXml = afterFacade.formatMapperXml(xmlInput).getFormattedText();
+        assertEquals(expectedAfterXml, formattedAfterXml);
+        assertEquals(expectedAfterXml, afterFacade.formatMapperXml(formattedAfterXml).getFormattedText());
 
-        // Standalone SQL with nested function call & idempotency
+        // 3. Nested function call stays inline unless exceeding maxLineLength, and wraps cleanly when over maxLineLength
         String nestedSql = "insert into t_user(id, user_name, age) values (#{id}, coalesce(#{userName}, 'anon'), #{age})";
-        String expectedSql = ""
-            + "insert into t_user\n"
-            + "       ( id\n"
-            + "       , user_name\n"
-            + "       , age\n"
-            + "       )\n"
-            + "values\n"
-            + "       ( #{id}\n"
-            + "       , COALESCE(#{userName}, 'anon')\n"
-            + "       , #{age}\n"
-            + "       )";
-        assertEquals(expectedSql, facade.formatSql(nestedSql).getFormattedText());
-        assertIdempotent(facade, nestedSql);
+        String nestedOut = afterFacade.formatSql(nestedSql).getFormattedText();
+        assertTrue(nestedOut.contains("COALESCE(#{userName}, 'anon'),"));
+        assertIdempotent(afterFacade, nestedSql);
 
-        // Batch VALUES idempotency
+        SqlFormatterConfig narrowExprCfg = cfg.copy();
+        narrowExprCfg.getStyle().setMaxLineLength(40);
+        SqlFormatterFacade narrowExprFacade = new SqlFormatterFacade(narrowExprCfg);
+        String longNestedSql = "insert into t_user(id, user_name) values (#{id}, coalesce(#{userName,jdbcType=VARCHAR}, 'default_guest_user'))";
+        String longNestedOut = narrowExprFacade.formatSql(longNestedSql).getFormattedText();
+        assertTrue("Long nested expression inside ALWAYS insert should still wrap by maxLineLength:\n" + longNestedOut,
+            longNestedOut.contains("COALESCE(#{userName,jdbcType=VARCHAR},"));
+        assertIdempotent(narrowExprFacade, longNestedSql);
+
+        // 4. Batch VALUES idempotency under both comma positions
         String batchSql = "insert into t_user(id, name) values (1, 'alice'), (2, 'bob')";
         assertIdempotent(lineStartFacade, batchSql);
-        assertIdempotent(facade, batchSql);
+        assertIdempotent(afterFacade, batchSql);
 
-        // River RIGHT alignment + FORCE_NEWLINE + WITH_OPENING
+        // 5. River RIGHT alignment + ALWAYS + BEFORE comma + AFTER_OPENING + WITH_OPENING
         SqlFormatterConfig riverCfg = SqlFormatterConfig.defaults();
         riverCfg.getStyle().getAlignment()
             .setKeywords(KeywordAlignment.RIGHT)
+            .setParenOpen(ParenOpenAlignment.AFTER_OPENING)
             .setParenClose(ParenCloseAlignment.WITH_OPENING);
         riverCfg.getStyle().getCaseConfig().setKeywords(CaseOption.LOWER);
-        riverCfg.getStyle().getNewlines().setInsertWidthMode(InsertWidthMode.FORCE_NEWLINE);
+        riverCfg.getStyle().getNewlines()
+            .setInsertColumns(SelectColumnsMode.ALWAYS)
+            .setCommaPosition(CommaPosition.BEFORE);
         SqlFormatterFacade riverFacade = new SqlFormatterFacade(riverCfg);
         String riverOut = riverFacade.formatSql("insert into t_user(id, name) values (1, 'alice')").getFormattedText();
         String expectedRiver = ""
-            + "insert into t_user\n"
-            + "            ( id\n"
-            + "            , name\n"
-            + "            )\n"
-            + "     values\n"
-            + "            ( 1\n"
-            + "            , 'alice'\n"
+            + "insert into t_user(id\n"
+            + "                   , name\n"
+            + "                  )\n"
+            + "     values (1\n"
+            + "             , 'alice'\n"
             + "            )";
         assertEquals(expectedRiver, riverOut);
         assertIdempotent(riverFacade, riverOut);
+
+        // 6. insertColumns = NEVER keeps column & value lists on single lines even on narrow maxLineLength
+        SqlFormatterConfig neverCfg = SqlFormatterConfig.defaults();
+        neverCfg.getStyle().setMaxLineLength(30);
+        neverCfg.getStyle().getNewlines()
+            .setInsertColumns(SelectColumnsMode.NEVER)
+            .setInsertWidthMode(InsertWidthMode.FIXED)
+            .setInsertMaxLineLength(30);
+        SqlFormatterFacade neverFacade = new SqlFormatterFacade(neverCfg);
+        String neverOut = neverFacade.formatSql("insert into t_user(id, user_name, nick_name) values (1, 'alice', 'ali')").getFormattedText();
+        assertEquals("INSERT INTO t_user(id, user_name, nick_name)\nVALUES (1, 'alice', 'ali')", neverOut);
+        assertIdempotent(neverFacade, neverOut);
     }
 
     @Test
@@ -436,10 +452,12 @@ public class SqlFormatterEngineTest {
         assertEquals(columnAt(lineStartOut, fromOpen), columnAt(lineStartOut, closeParen));
         assertIdempotent(lineStartFacade, raw);
 
-        // Subquery inside INSERT VALUES (FORCE_NEWLINE + LINE_START):
+        // Subquery inside INSERT VALUES (insertColumns=ALWAYS + BEFORE comma + LINE_START):
         // ')' aligns with the ', (' line start; outer VALUES ')' stays aligned with VALUES
         SqlFormatterConfig insertSubCfg = SqlFormatterConfig.defaults().setDialect("mysql");
-        insertSubCfg.getStyle().getNewlines().setInsertWidthMode(InsertWidthMode.FORCE_NEWLINE);
+        insertSubCfg.getStyle().getNewlines()
+            .setInsertColumns(SelectColumnsMode.ALWAYS)
+            .setCommaPosition(CommaPosition.BEFORE);
         insertSubCfg.getStyle().getAlignment().setParenClose(ParenCloseAlignment.LINE_START);
         SqlFormatterFacade insertSubFacade = new SqlFormatterFacade(insertSubCfg);
         String insertSubSql = "insert into t_user(id, dept_id, create_time) values (#{id}, "
@@ -477,6 +495,26 @@ public class SqlFormatterEngineTest {
             + "\t)";
         assertEquals(expectedAndSub, andSubOut);
         assertIdempotent(tabAndFacade, andSubSql);
+
+        // useTabs=true with indentSize=2 uses 2-col tab width consistently instead of hardcoded 4
+        SqlFormatterConfig tab2Cfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        tab2Cfg.getStyle().setUseTabs(true).setIndentSize(2);
+        assertEquals(2, tab2Cfg.resolve().indentDisplayWidth());
+        SqlFormatterFacade tab2Facade = new SqlFormatterFacade(tab2Cfg);
+        String tab2Out = tab2Facade.formatSql(andSubSql).getFormattedText();
+        String expectedTab2 = ""
+            + "SELECT u.id\n"
+            + "FROM t_user u\n"
+            + "WHERE u.status = 1\n"
+            + "\tAND u.age >= 18\n"
+            + "\tAND u.dept_id IN (\n"
+            + "\t                   SELECT d2.id\n"
+            + "\t                   FROM t_dept d2\n"
+            + "\t                   WHERE d2.active = 1\n"
+            + "\t                     OR d2.level > 2\n"
+            + "\t)";
+        assertEquals(expectedTab2, tab2Out);
+        assertIdempotent(tab2Facade, andSubSql);
 
         // Subquery in SELECT projection continuation / leading comma indents from '(' column
         SqlFormatterConfig leadCommaCfg = SqlFormatterConfig.defaults().setDialect("mysql");
