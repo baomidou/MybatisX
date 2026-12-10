@@ -55,6 +55,8 @@ style:
   newlines:
     majorClauses: true
     selectColumns: always   # always | never | auto
+    selectWidthMode: adaptive # adaptive | fixed
+    selectMaxLineLength: 100  # fixed width (used when selectWidthMode is fixed)
     insertColumns: auto     # always | never | auto (legacy insertWidthMode: force_newline migrates to insertColumns: always)
     insertWidthMode: adaptive # adaptive | fixed
     insertMaxLineLength: 100  # fixed width (used when insertWidthMode is fixed)

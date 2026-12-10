@@ -42,6 +42,8 @@ public class SqlFormatterSettingsState implements Serializable {
     private String identifierCase;
     private Boolean majorClauses;
     private String selectColumns;
+    private String selectWidthMode;
+    private Integer selectMaxLineLength;
     private String insertColumns;
     private String insertWidthMode;
     private Integer insertMaxLineLength;
@@ -51,6 +53,8 @@ public class SqlFormatterSettingsState implements Serializable {
     private String logicalOperator;
     private Boolean subqueryNewline;
     private String windowOverWrap;
+    private String functionCallWrap;
+    private Integer functionCallMaxLength;
     private String keywordAlignment;
     private Boolean alignAliases;
     private Boolean alignOperators;
@@ -166,6 +170,22 @@ public class SqlFormatterSettingsState implements Serializable {
         this.selectColumns = selectColumns;
     }
 
+    public String getSelectWidthMode() {
+        return selectWidthMode;
+    }
+
+    public void setSelectWidthMode(String selectWidthMode) {
+        this.selectWidthMode = selectWidthMode;
+    }
+
+    public Integer getSelectMaxLineLength() {
+        return selectMaxLineLength;
+    }
+
+    public void setSelectMaxLineLength(Integer selectMaxLineLength) {
+        this.selectMaxLineLength = selectMaxLineLength;
+    }
+
     public String getInsertColumns() {
         return insertColumns;
     }
@@ -236,6 +256,22 @@ public class SqlFormatterSettingsState implements Serializable {
 
     public void setWindowOverWrap(String windowOverWrap) {
         this.windowOverWrap = windowOverWrap;
+    }
+
+    public String getFunctionCallWrap() {
+        return functionCallWrap;
+    }
+
+    public void setFunctionCallWrap(String functionCallWrap) {
+        this.functionCallWrap = functionCallWrap;
+    }
+
+    public Integer getFunctionCallMaxLength() {
+        return functionCallMaxLength;
+    }
+
+    public void setFunctionCallMaxLength(Integer functionCallMaxLength) {
+        this.functionCallMaxLength = functionCallMaxLength;
     }
 
     public String getKeywordAlignment() {
@@ -380,6 +416,8 @@ public class SqlFormatterSettingsState implements Serializable {
         SqlFormatterConfig.NewlinesConfig newlines = style.getNewlines();
         newlines.setMajorClauses(majorClauses);
         newlines.setSelectColumns(safeEnum(selectColumns, SelectColumnsMode.class));
+        newlines.setSelectWidthMode(safeEnum(selectWidthMode, InsertWidthMode.class));
+        newlines.setSelectMaxLineLength(selectMaxLineLength);
         SelectColumnsMode resolvedInsertColumns = safeEnum(insertColumns, SelectColumnsMode.class);
         if (insertWidthMode != null && "FORCE_NEWLINE".equalsIgnoreCase(insertWidthMode.trim())) {
             newlines.setInsertWidthMode(InsertWidthMode.ADAPTIVE);
@@ -397,6 +435,8 @@ public class SqlFormatterSettingsState implements Serializable {
         newlines.setLogicalOperator(safeEnum(logicalOperator, OperatorPosition.class));
         newlines.setSubqueryNewline(subqueryNewline);
         newlines.setWindowOverWrap(safeEnum(windowOverWrap, SelectColumnsMode.class));
+        newlines.setFunctionCallWrap(safeEnum(functionCallWrap, SelectColumnsMode.class));
+        newlines.setFunctionCallMaxLength(functionCallMaxLength);
 
         SqlFormatterConfig.AlignmentConfig alignment = style.getAlignment();
         alignment.setKeywords(safeEnum(keywordAlignment, KeywordAlignment.class));
@@ -444,6 +484,8 @@ public class SqlFormatterSettingsState implements Serializable {
         this.identifierCase = diffEnumName(resolved.getIdentifierCase(), baseline.getIdentifierCase());
         this.majorClauses = diff(resolved.isMajorClauses(), baseline.isMajorClauses());
         this.selectColumns = diffEnumName(resolved.getSelectColumns(), baseline.getSelectColumns());
+        this.selectWidthMode = diffEnumName(resolved.getSelectWidthMode(), baseline.getSelectWidthMode());
+        this.selectMaxLineLength = diff(resolved.getSelectMaxLineLength(), baseline.getSelectMaxLineLength());
         this.insertColumns = diffEnumName(resolved.getInsertColumns(), baseline.getInsertColumns());
         this.insertWidthMode = diffEnumName(resolved.getInsertWidthMode(), baseline.getInsertWidthMode());
         this.insertMaxLineLength = diff(resolved.getInsertMaxLineLength(), baseline.getInsertMaxLineLength());
@@ -453,6 +495,8 @@ public class SqlFormatterSettingsState implements Serializable {
         this.logicalOperator = diffEnumName(resolved.getLogicalOperator(), baseline.getLogicalOperator());
         this.subqueryNewline = diff(resolved.isSubqueryNewline(), baseline.isSubqueryNewline());
         this.windowOverWrap = diffEnumName(resolved.getWindowOverWrap(), baseline.getWindowOverWrap());
+        this.functionCallWrap = diffEnumName(resolved.getFunctionCallWrap(), baseline.getFunctionCallWrap());
+        this.functionCallMaxLength = diff(resolved.getFunctionCallMaxLength(), baseline.getFunctionCallMaxLength());
         this.keywordAlignment = diffEnumName(resolved.getKeywordAlignment(), baseline.getKeywordAlignment());
         this.alignAliases = diff(resolved.isAlignAliases(), baseline.isAlignAliases());
         this.alignOperators = diff(resolved.isAlignOperators(), baseline.isAlignOperators());
@@ -487,6 +531,8 @@ public class SqlFormatterSettingsState implements Serializable {
         copy.identifierCase = this.identifierCase;
         copy.majorClauses = this.majorClauses;
         copy.selectColumns = this.selectColumns;
+        copy.selectWidthMode = this.selectWidthMode;
+        copy.selectMaxLineLength = this.selectMaxLineLength;
         copy.insertColumns = this.insertColumns;
         copy.insertWidthMode = this.insertWidthMode;
         copy.insertMaxLineLength = this.insertMaxLineLength;
@@ -496,6 +542,8 @@ public class SqlFormatterSettingsState implements Serializable {
         copy.logicalOperator = this.logicalOperator;
         copy.subqueryNewline = this.subqueryNewline;
         copy.windowOverWrap = this.windowOverWrap;
+        copy.functionCallWrap = this.functionCallWrap;
+        copy.functionCallMaxLength = this.functionCallMaxLength;
         copy.keywordAlignment = this.keywordAlignment;
         copy.alignAliases = this.alignAliases;
         copy.alignOperators = this.alignOperators;
@@ -602,6 +650,8 @@ public class SqlFormatterSettingsState implements Serializable {
             && Objects.equals(identifierCase, that.identifierCase)
             && Objects.equals(majorClauses, that.majorClauses)
             && Objects.equals(selectColumns, that.selectColumns)
+            && Objects.equals(selectWidthMode, that.selectWidthMode)
+            && Objects.equals(selectMaxLineLength, that.selectMaxLineLength)
             && Objects.equals(insertColumns, that.insertColumns)
             && Objects.equals(insertWidthMode, that.insertWidthMode)
             && Objects.equals(insertMaxLineLength, that.insertMaxLineLength)
@@ -611,6 +661,8 @@ public class SqlFormatterSettingsState implements Serializable {
             && Objects.equals(logicalOperator, that.logicalOperator)
             && Objects.equals(subqueryNewline, that.subqueryNewline)
             && Objects.equals(windowOverWrap, that.windowOverWrap)
+            && Objects.equals(functionCallWrap, that.functionCallWrap)
+            && Objects.equals(functionCallMaxLength, that.functionCallMaxLength)
             && Objects.equals(keywordAlignment, that.keywordAlignment)
             && Objects.equals(alignAliases, that.alignAliases)
             && Objects.equals(alignOperators, that.alignOperators)
@@ -633,8 +685,8 @@ public class SqlFormatterSettingsState implements Serializable {
         return Objects.hash(
             dialect, preset, indentSize, useTabs, maxLineLength, preserveBlankLines,
             keywordCase, functionCase, dataTypeCase, identifierCase,
-            majorClauses, selectColumns, insertColumns, insertWidthMode, insertMaxLineLength, commaPosition, joinBreak,
-            joinOnNewLine, logicalOperator, subqueryNewline, windowOverWrap,
+            majorClauses, selectColumns, selectWidthMode, selectMaxLineLength, insertColumns, insertWidthMode, insertMaxLineLength, commaPosition, joinBreak,
+            joinOnNewLine, logicalOperator, subqueryNewline, windowOverWrap, functionCallWrap, functionCallMaxLength,
             keywordAlignment, alignAliases, alignOperators, parenOpenAlignment, parenCloseAlignment, semicolon,
             preservePlaceholders, formatDynamicTags, dynamicTagAlignment, branchTagBodyIndent, containerTagBodyIndent,
             formatAnnotationSql, annotationSqlStyle,

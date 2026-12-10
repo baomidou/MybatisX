@@ -24,6 +24,8 @@
     "newlines": {
       "majorClauses": true,
       "selectColumns": "always",
+      "selectWidthMode": "adaptive",
+      "selectMaxLineLength": 100,
       "insertColumns": "auto",
       "insertWidthMode": "adaptive",
       "insertMaxLineLength": 100,

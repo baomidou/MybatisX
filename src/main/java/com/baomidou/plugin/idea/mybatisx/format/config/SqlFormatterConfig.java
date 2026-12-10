@@ -166,6 +166,11 @@ public class SqlFormatterConfig {
         NewlinesConfig n = effectiveStyle.getNewlines();
         boolean majorClauses = pick(n == null ? null : n.getMajorClauses(), baseline.majorClauses);
         SelectColumnsMode selectColumns = pick(n == null ? null : n.getSelectColumns(), baseline.selectColumns);
+        InsertWidthMode selectWidthMode = pick(n == null ? null : n.getSelectWidthMode(), baseline.selectWidthMode);
+        int selectMaxLineLength = pick(n == null ? null : n.getSelectMaxLineLength(), baseline.selectMaxLineLength);
+        if (selectMaxLineLength < 20 || selectMaxLineLength > 500) {
+            throw new ConfigValidationException("style.newlines.selectMaxLineLength", "Must be between 20 and 500, got: " + selectMaxLineLength);
+        }
         SelectColumnsMode insertColumns = pick(n == null ? null : n.getInsertColumns(), baseline.insertColumns);
         InsertWidthMode insertWidthMode = pick(n == null ? null : n.getInsertWidthMode(), baseline.insertWidthMode);
         int insertMaxLineLength = pick(n == null ? null : n.getInsertMaxLineLength(), baseline.insertMaxLineLength);
@@ -178,6 +183,11 @@ public class SqlFormatterConfig {
         OperatorPosition logicalOperator = pick(n == null ? null : n.getLogicalOperator(), baseline.logicalOperator);
         boolean subqueryNewline = pick(n == null ? null : n.getSubqueryNewline(), baseline.subqueryNewline);
         SelectColumnsMode windowOverWrap = pick(n == null ? null : n.getWindowOverWrap(), baseline.windowOverWrap);
+        SelectColumnsMode functionCallWrap = pick(n == null ? null : n.getFunctionCallWrap(), baseline.functionCallWrap);
+        int functionCallMaxLength = pick(n == null ? null : n.getFunctionCallMaxLength(), baseline.functionCallMaxLength);
+        if (functionCallMaxLength < 10 || functionCallMaxLength > 500) {
+            throw new ConfigValidationException("style.newlines.functionCallMaxLength", "Must be between 10 and 500, got: " + functionCallMaxLength);
+        }
 
         AlignmentConfig a = effectiveStyle.getAlignment();
         KeywordAlignment keywordAlignment = pick(a == null ? null : a.getKeywords(), baseline.keywordAlignment);
@@ -221,6 +231,8 @@ public class SqlFormatterConfig {
             idCase,
             majorClauses,
             selectColumns,
+            selectWidthMode,
+            selectMaxLineLength,
             insertColumns,
             insertWidthMode,
             insertMaxLineLength,
@@ -230,6 +242,8 @@ public class SqlFormatterConfig {
             logicalOperator,
             subqueryNewline,
             windowOverWrap,
+            functionCallWrap,
+            functionCallMaxLength,
             keywordAlignment,
             alignAliases,
             alignOperators,
@@ -310,6 +324,8 @@ public class SqlFormatterConfig {
         sb.append("  newlines:\n");
         sb.append("    majorClauses: ").append(resolved.isMajorClauses()).append('\n');
         sb.append("    selectColumns: ").append(resolved.getSelectColumns().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    selectWidthMode: ").append(resolved.getSelectWidthMode().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    selectMaxLineLength: ").append(resolved.getSelectMaxLineLength()).append('\n');
         sb.append("    insertColumns: ").append(resolved.getInsertColumns().name().toLowerCase(Locale.ROOT)).append('\n');
         sb.append("    insertWidthMode: ").append(resolved.getInsertWidthMode().name().toLowerCase(Locale.ROOT)).append('\n');
         sb.append("    insertMaxLineLength: ").append(resolved.getInsertMaxLineLength()).append('\n');
@@ -319,6 +335,8 @@ public class SqlFormatterConfig {
         sb.append("    logicalOperator: ").append(resolved.getLogicalOperator().name().toLowerCase(Locale.ROOT)).append('\n');
         sb.append("    subqueryNewline: ").append(resolved.isSubqueryNewline()).append('\n');
         sb.append("    windowOverWrap: ").append(resolved.getWindowOverWrap().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    functionCallWrap: ").append(resolved.getFunctionCallWrap().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    functionCallMaxLength: ").append(resolved.getFunctionCallMaxLength()).append('\n');
         sb.append("  alignment:\n");
         sb.append("    keywords: ").append(resolved.getKeywordAlignment().name().toLowerCase(Locale.ROOT)).append('\n');
         sb.append("    aliases: ").append(resolved.isAlignAliases()).append('\n');
@@ -429,6 +447,8 @@ public class SqlFormatterConfig {
         final CaseOption identifierCase;
         final boolean majorClauses;
         final SelectColumnsMode selectColumns;
+        final InsertWidthMode selectWidthMode;
+        final int selectMaxLineLength;
         final SelectColumnsMode insertColumns;
         final InsertWidthMode insertWidthMode;
         final int insertMaxLineLength;
@@ -438,6 +458,8 @@ public class SqlFormatterConfig {
         final OperatorPosition logicalOperator;
         final boolean subqueryNewline;
         final SelectColumnsMode windowOverWrap;
+        final SelectColumnsMode functionCallWrap;
+        final int functionCallMaxLength;
         final KeywordAlignment keywordAlignment;
         final boolean alignAliases;
         final boolean alignOperators;
@@ -449,11 +471,13 @@ public class SqlFormatterConfig {
                          CaseOption keywordCase, CaseOption functionCase,
                          CaseOption dataTypeCase, CaseOption identifierCase,
                          boolean majorClauses, SelectColumnsMode selectColumns,
+                         InsertWidthMode selectWidthMode, int selectMaxLineLength,
                          SelectColumnsMode insertColumns,
                          InsertWidthMode insertWidthMode, int insertMaxLineLength,
                          CommaPosition commaPosition, boolean joinBreak,
                          boolean joinOnNewLine, OperatorPosition logicalOperator,
                          boolean subqueryNewline, SelectColumnsMode windowOverWrap,
+                         SelectColumnsMode functionCallWrap, int functionCallMaxLength,
                          KeywordAlignment keywordAlignment,
                          boolean alignAliases, boolean alignOperators,
                          ParenOpenAlignment parenOpenAlignment,
@@ -468,6 +492,8 @@ public class SqlFormatterConfig {
             this.identifierCase = identifierCase;
             this.majorClauses = majorClauses;
             this.selectColumns = selectColumns;
+            this.selectWidthMode = selectWidthMode;
+            this.selectMaxLineLength = selectMaxLineLength;
             this.insertColumns = insertColumns;
             this.insertWidthMode = insertWidthMode;
             this.insertMaxLineLength = insertMaxLineLength;
@@ -477,6 +503,8 @@ public class SqlFormatterConfig {
             this.logicalOperator = logicalOperator;
             this.subqueryNewline = subqueryNewline;
             this.windowOverWrap = windowOverWrap;
+            this.functionCallWrap = functionCallWrap;
+            this.functionCallMaxLength = functionCallMaxLength;
             this.keywordAlignment = keywordAlignment;
             this.alignAliases = alignAliases;
             this.alignOperators = alignOperators;
@@ -490,22 +518,25 @@ public class SqlFormatterConfig {
                 case COMPACT -> new Baseline(
                     2, false, 120,
                     CaseOption.UPPER, CaseOption.UPPER, CaseOption.UPPER, CaseOption.PRESERVE,
-                    true, SelectColumnsMode.AUTO, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 120, CommaPosition.AFTER,
+                    true, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 120, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 120, CommaPosition.AFTER,
                     true, false, OperatorPosition.AFTER, false, SelectColumnsMode.NEVER,
+                    SelectColumnsMode.AUTO, 40,
                     KeywordAlignment.NONE, false, false, ParenOpenAlignment.LINE_START_INDENT, ParenCloseAlignment.LINE_START, SemicolonMode.PRESERVE
                 );
                 case ALIGNED -> new Baseline(
                     4, false, 100,
                     CaseOption.UPPER, CaseOption.UPPER, CaseOption.UPPER, CaseOption.PRESERVE,
-                    true, SelectColumnsMode.ALWAYS, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 100, CommaPosition.BEFORE,
+                    true, SelectColumnsMode.ALWAYS, InsertWidthMode.ADAPTIVE, 100, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 100, CommaPosition.BEFORE,
                     true, true, OperatorPosition.BEFORE, true, SelectColumnsMode.NEVER,
+                    SelectColumnsMode.AUTO, 40,
                     KeywordAlignment.RIGHT, true, true, ParenOpenAlignment.LINE_START_INDENT, ParenCloseAlignment.LINE_START, SemicolonMode.PRESERVE
                 );
                 case STANDARD -> new Baseline(
                     4, false, 100,
                     CaseOption.UPPER, CaseOption.UPPER, CaseOption.UPPER, CaseOption.PRESERVE,
-                    true, SelectColumnsMode.ALWAYS, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 100, CommaPosition.AFTER,
+                    true, SelectColumnsMode.ALWAYS, InsertWidthMode.ADAPTIVE, 100, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 100, CommaPosition.AFTER,
                     true, false, OperatorPosition.BEFORE, true, SelectColumnsMode.NEVER,
+                    SelectColumnsMode.AUTO, 40,
                     KeywordAlignment.NONE, false, false, ParenOpenAlignment.LINE_START_INDENT, ParenCloseAlignment.LINE_START, SemicolonMode.PRESERVE
                 );
             };
@@ -731,6 +762,8 @@ public class SqlFormatterConfig {
     public static class NewlinesConfig {
         private Boolean majorClauses;
         private SelectColumnsMode selectColumns;
+        private InsertWidthMode selectWidthMode;
+        private Integer selectMaxLineLength;
         private SelectColumnsMode insertColumns;
         private InsertWidthMode insertWidthMode;
         private Integer insertMaxLineLength;
@@ -740,6 +773,8 @@ public class SqlFormatterConfig {
         private OperatorPosition logicalOperator;
         private Boolean subqueryNewline;
         private SelectColumnsMode windowOverWrap;
+        private SelectColumnsMode functionCallWrap;
+        private Integer functionCallMaxLength;
 
         public Boolean getMajorClauses() {
             return majorClauses;
@@ -756,6 +791,24 @@ public class SqlFormatterConfig {
 
         public NewlinesConfig setSelectColumns(SelectColumnsMode selectColumns) {
             this.selectColumns = selectColumns;
+            return this;
+        }
+
+        public InsertWidthMode getSelectWidthMode() {
+            return selectWidthMode;
+        }
+
+        public NewlinesConfig setSelectWidthMode(InsertWidthMode selectWidthMode) {
+            this.selectWidthMode = selectWidthMode;
+            return this;
+        }
+
+        public Integer getSelectMaxLineLength() {
+            return selectMaxLineLength;
+        }
+
+        public NewlinesConfig setSelectMaxLineLength(Integer selectMaxLineLength) {
+            this.selectMaxLineLength = selectMaxLineLength;
             return this;
         }
 
@@ -840,10 +893,30 @@ public class SqlFormatterConfig {
             return this;
         }
 
+        public SelectColumnsMode getFunctionCallWrap() {
+            return functionCallWrap;
+        }
+
+        public NewlinesConfig setFunctionCallWrap(SelectColumnsMode functionCallWrap) {
+            this.functionCallWrap = functionCallWrap;
+            return this;
+        }
+
+        public Integer getFunctionCallMaxLength() {
+            return functionCallMaxLength;
+        }
+
+        public NewlinesConfig setFunctionCallMaxLength(Integer functionCallMaxLength) {
+            this.functionCallMaxLength = functionCallMaxLength;
+            return this;
+        }
+
         public void mergeFrom(NewlinesConfig override) {
             if (override == null) return;
             if (override.majorClauses != null) this.majorClauses = override.majorClauses;
             if (override.selectColumns != null) this.selectColumns = override.selectColumns;
+            if (override.selectWidthMode != null) this.selectWidthMode = override.selectWidthMode;
+            if (override.selectMaxLineLength != null) this.selectMaxLineLength = override.selectMaxLineLength;
             if (override.insertColumns != null) this.insertColumns = override.insertColumns;
             if (override.insertWidthMode != null) this.insertWidthMode = override.insertWidthMode;
             if (override.insertMaxLineLength != null) this.insertMaxLineLength = override.insertMaxLineLength;
@@ -853,12 +926,16 @@ public class SqlFormatterConfig {
             if (override.logicalOperator != null) this.logicalOperator = override.logicalOperator;
             if (override.subqueryNewline != null) this.subqueryNewline = override.subqueryNewline;
             if (override.windowOverWrap != null) this.windowOverWrap = override.windowOverWrap;
+            if (override.functionCallWrap != null) this.functionCallWrap = override.functionCallWrap;
+            if (override.functionCallMaxLength != null) this.functionCallMaxLength = override.functionCallMaxLength;
         }
 
         public NewlinesConfig copy() {
             NewlinesConfig copy = new NewlinesConfig();
             copy.majorClauses = this.majorClauses;
             copy.selectColumns = this.selectColumns;
+            copy.selectWidthMode = this.selectWidthMode;
+            copy.selectMaxLineLength = this.selectMaxLineLength;
             copy.insertColumns = this.insertColumns;
             copy.insertWidthMode = this.insertWidthMode;
             copy.insertMaxLineLength = this.insertMaxLineLength;
@@ -868,6 +945,8 @@ public class SqlFormatterConfig {
             copy.logicalOperator = this.logicalOperator;
             copy.subqueryNewline = this.subqueryNewline;
             copy.windowOverWrap = this.windowOverWrap;
+            copy.functionCallWrap = this.functionCallWrap;
+            copy.functionCallMaxLength = this.functionCallMaxLength;
             return copy;
         }
     }
@@ -1057,6 +1136,8 @@ public class SqlFormatterConfig {
         private final CaseOption identifierCase;
         private final boolean majorClauses;
         private final SelectColumnsMode selectColumns;
+        private final InsertWidthMode selectWidthMode;
+        private final int selectMaxLineLength;
         private final SelectColumnsMode insertColumns;
         private final InsertWidthMode insertWidthMode;
         private final int insertMaxLineLength;
@@ -1066,6 +1147,8 @@ public class SqlFormatterConfig {
         private final OperatorPosition logicalOperator;
         private final boolean subqueryNewline;
         private final SelectColumnsMode windowOverWrap;
+        private final SelectColumnsMode functionCallWrap;
+        private final int functionCallMaxLength;
         private final KeywordAlignment keywordAlignment;
         private final boolean alignAliases;
         private final boolean alignOperators;
@@ -1093,6 +1176,8 @@ public class SqlFormatterConfig {
                                     CaseOption identifierCase,
                                     boolean majorClauses,
                                     SelectColumnsMode selectColumns,
+                                    InsertWidthMode selectWidthMode,
+                                    int selectMaxLineLength,
                                     SelectColumnsMode insertColumns,
                                     InsertWidthMode insertWidthMode,
                                     int insertMaxLineLength,
@@ -1102,6 +1187,8 @@ public class SqlFormatterConfig {
                                     OperatorPosition logicalOperator,
                                     boolean subqueryNewline,
                                     SelectColumnsMode windowOverWrap,
+                                    SelectColumnsMode functionCallWrap,
+                                    int functionCallMaxLength,
                                     KeywordAlignment keywordAlignment,
                                     boolean alignAliases,
                                     boolean alignOperators,
@@ -1128,6 +1215,8 @@ public class SqlFormatterConfig {
             this.identifierCase = identifierCase;
             this.majorClauses = majorClauses;
             this.selectColumns = selectColumns;
+            this.selectWidthMode = selectWidthMode;
+            this.selectMaxLineLength = selectMaxLineLength;
             this.insertColumns = insertColumns;
             this.insertWidthMode = insertWidthMode;
             this.insertMaxLineLength = insertMaxLineLength;
@@ -1137,6 +1226,8 @@ public class SqlFormatterConfig {
             this.logicalOperator = logicalOperator;
             this.subqueryNewline = subqueryNewline;
             this.windowOverWrap = windowOverWrap;
+            this.functionCallWrap = functionCallWrap;
+            this.functionCallMaxLength = functionCallMaxLength;
             this.keywordAlignment = keywordAlignment;
             this.alignAliases = alignAliases;
             this.alignOperators = alignOperators;
@@ -1204,6 +1295,28 @@ public class SqlFormatterConfig {
             return selectColumns;
         }
 
+        public InsertWidthMode getSelectWidthMode() {
+            return selectWidthMode;
+        }
+
+        public int getSelectMaxLineLength() {
+            return selectMaxLineLength;
+        }
+
+        /**
+         * Resolves the effective max line length for SELECT projection lists when {@code selectColumns} is {@code AUTO},
+         * given an optional runtime editor viewport width in columns.
+         */
+        public int resolveEffectiveSelectWidth(Integer adaptiveWidthColumns) {
+            if (selectWidthMode == InsertWidthMode.FIXED) {
+                return selectMaxLineLength;
+            }
+            if (adaptiveWidthColumns != null && adaptiveWidthColumns >= 20) {
+                return adaptiveWidthColumns;
+            }
+            return maxLineLength;
+        }
+
         public SelectColumnsMode getInsertColumns() {
             return insertColumns;
         }
@@ -1252,6 +1365,14 @@ public class SqlFormatterConfig {
 
         public SelectColumnsMode getWindowOverWrap() {
             return windowOverWrap;
+        }
+
+        public SelectColumnsMode getFunctionCallWrap() {
+            return functionCallWrap;
+        }
+
+        public int getFunctionCallMaxLength() {
+            return functionCallMaxLength;
         }
 
         public KeywordAlignment getKeywordAlignment() {
@@ -1322,8 +1443,9 @@ public class SqlFormatterConfig {
             return new ResolvedFormatConfig(
                 dialect, customDialects, preset, indentSize, useTabs, maxLineLength, preserveBlankLines,
                 keywordCase, functionCase, dataTypeCase, identifierCase,
-                majorClauses, selectColumns, insertColumns, insertWidthMode, insertMaxLineLength,
+                majorClauses, selectColumns, selectWidthMode, selectMaxLineLength, insertColumns, insertWidthMode, insertMaxLineLength,
                 commaPosition, joinBreak, joinOnNewLine, logicalOperator, subqueryNewline, windowOverWrap,
+                functionCallWrap, functionCallMaxLength,
                 keywordAlignment, alignAliases, alignOperators, parenOpenAlignment, parenCloseAlignment,
                 target, preservePlaceholders, formatDynamicTags, dynamicTagAlignment,
                 branchTagBodyIndent, containerTagBodyIndent,

@@ -916,4 +916,95 @@ public class SqlFormatterEngineTest {
             alwaysOut.contains("COUNT(*) OVER () AS r2"));
         assertIdempotent(alwaysFacade, alwaysSql);
     }
+
+    @Test
+    public void testFunctionCallWrapModesAndThreshold() {
+        // Default: AUTO with maxInlineLength = 40
+        SqlFormatterConfig autoCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        autoCfg.getStyle().setMaxLineLength(45); // narrow global line width
+        assertEquals(SelectColumnsMode.AUTO, autoCfg.resolve().getFunctionCallWrap());
+        assertEquals(40, autoCfg.resolve().getFunctionCallMaxLength());
+        SqlFormatterFacade autoFacade = new SqlFormatterFacade(autoCfg);
+
+        // Short function call (<= 40 chars) stays on a single line even when total line exceeds maxLineLength
+        String shortSql = "select u.id from t_user u where u.user_name like concat('%', #{keyword}, '%') order by u.id desc";
+        String shortOut = autoFacade.formatSql(shortSql).getFormattedText();
+        assertTrue("Expected short CONCAT(...) to stay on one line:\n" + shortOut,
+            shortOut.contains("CONCAT('%', #{keyword}, '%')"));
+        assertIdempotent(autoFacade, shortSql);
+
+        // Long function call (> 40 chars) wraps in AUTO mode, while inner short functions remain inline
+        String longSql = "select coalesce(nullif(trim(u.name), ''), concat(u.first_name, '-', u.last_name)) as display_name from t_user u";
+        String longOut = autoFacade.formatSql(longSql).getFormattedText();
+        assertTrue("Expected outer COALESCE(...) > 40 chars to wrap:\n" + longOut,
+            longOut.contains("COALESCE(\n"));
+        assertTrue("Expected inner short NULLIF(TRIM(u.name), '') to stay inline:\n" + longOut,
+            longOut.contains("NULLIF(TRIM(u.name), '')"));
+        assertTrue("Expected inner short CONCAT(...) to stay inline:\n" + longOut,
+            longOut.contains("CONCAT(u.first_name, '-', u.last_name)"));
+        assertIdempotent(autoFacade, longSql);
+
+        // Dialect-agnostic: custom UDF / schema-qualified function works without wordlist entry
+        SqlFormatterConfig pgCfg = SqlFormatterConfig.defaults().setDialect("postgresql");
+        pgCfg.getStyle().setMaxLineLength(40);
+        SqlFormatterFacade pgFacade = new SqlFormatterFacade(pgCfg);
+        String udfSql = "select u.id from t_user u where my_schema.my_udf(u.a, u.b) = 1";
+        String udfOut = pgFacade.formatSql(udfSql).getFormattedText();
+        assertTrue("Expected short custom UDF to stay on one line:\n" + udfOut,
+            udfOut.contains("my_schema.my_udf(u.a, u.b)"));
+        assertIdempotent(pgFacade, udfSql);
+
+        // NEVER: keeps even long function calls on a single line
+        SqlFormatterConfig neverCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        neverCfg.getStyle().getNewlines().setFunctionCallWrap(SelectColumnsMode.NEVER);
+        SqlFormatterFacade neverFacade = new SqlFormatterFacade(neverCfg);
+        String neverOut = neverFacade.formatSql(longSql).getFormattedText();
+        assertTrue("Expected long COALESCE(...) to stay on one line in NEVER:\n" + neverOut,
+            neverOut.contains("COALESCE(NULLIF(TRIM(u.name), ''), CONCAT(u.first_name, '-', u.last_name))"));
+        assertIdempotent(neverFacade, longSql);
+
+        // ALWAYS: wraps even short splittable function calls
+        SqlFormatterConfig alwaysCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        alwaysCfg.getStyle().getNewlines().setFunctionCallWrap(SelectColumnsMode.ALWAYS);
+        SqlFormatterFacade alwaysFacade = new SqlFormatterFacade(alwaysCfg);
+        String alwaysOut = alwaysFacade.formatSql(shortSql).getFormattedText();
+        assertTrue("Expected short CONCAT(...) to wrap in ALWAYS:\n" + alwaysOut,
+            alwaysOut.contains("CONCAT(\n"));
+        assertIdempotent(alwaysFacade, shortSql);
+    }
+
+    @Test
+    public void testSelectAdaptiveAndFixedWidthWrapping() {
+        String sql = "select u.id, u.user_name, u.email, u.status, u.created_at from t_user u";
+
+        // ADAPTIVE: uses runtime adaptive width when available
+        SqlFormatterConfig adaptiveCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        adaptiveCfg.getStyle().setMaxLineLength(100);
+        adaptiveCfg.getStyle().getNewlines()
+            .setSelectColumns(SelectColumnsMode.AUTO)
+            .setSelectWidthMode(InsertWidthMode.ADAPTIVE)
+            .setSelectMaxLineLength(40);
+        SqlFormatterFacade adaptiveFacade = new SqlFormatterFacade(adaptiveCfg);
+
+        String wideOut = adaptiveFacade.formatSql(sql, null, 120).getFormattedText();
+        assertTrue("Expected SELECT list to stay on one line under wide adaptive width (120):\n" + wideOut,
+            wideOut.startsWith("SELECT u.id, u.user_name, u.email, u.status, u.created_at\nFROM"));
+
+        String narrowOut = adaptiveFacade.formatSql(sql, null, 40).getFormattedText();
+        assertTrue("Expected SELECT list to wrap under narrow adaptive width (40):\n" + narrowOut,
+            narrowOut.contains("SELECT u.id,\n"));
+
+        // FIXED: ignores runtime adaptive width and uses selectMaxLineLength
+        SqlFormatterConfig fixedCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        fixedCfg.getStyle().setMaxLineLength(100);
+        fixedCfg.getStyle().getNewlines()
+            .setSelectColumns(SelectColumnsMode.AUTO)
+            .setSelectWidthMode(InsertWidthMode.FIXED)
+            .setSelectMaxLineLength(40);
+        SqlFormatterFacade fixedFacade = new SqlFormatterFacade(fixedCfg);
+
+        String fixedWideOut = fixedFacade.formatSql(sql, null, 160).getFormattedText();
+        assertTrue("Expected FIXED selectMaxLineLength=40 to wrap even with wide adaptive width 160:\n" + fixedWideOut,
+            fixedWideOut.contains("SELECT u.id,\n"));
+    }
 }

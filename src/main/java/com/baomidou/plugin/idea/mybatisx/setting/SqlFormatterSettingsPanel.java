@@ -53,6 +53,7 @@ import com.intellij.ui.components.JBTextField;
 import com.intellij.ui.table.JBTable;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
+import com.intellij.util.ui.UIUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -63,9 +64,12 @@ import javax.swing.DefaultComboBoxModel;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JComponent;
+import javax.swing.JFormattedTextField;
 import javax.swing.JPanel;
 import javax.swing.JScrollBar;
+import javax.swing.JSpinner;
 import javax.swing.JTable;
+import javax.swing.KeyStroke;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
@@ -89,11 +93,13 @@ import java.awt.event.ActionEvent;
 import java.awt.event.ActionListener;
 import java.awt.event.ComponentAdapter;
 import java.awt.event.ComponentEvent;
+import java.awt.event.KeyEvent;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.text.ParseException;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.EnumMap;
@@ -242,8 +248,12 @@ public class SqlFormatterSettingsPanel {
     );
 
     private final JBLabel livePreviewLabel = new JBLabel();
+    private final JBLabel previewOriginalLabel = new JBLabel();
+    private final JBLabel previewFormattedLabel = new JBLabel();
     private final JBLabel previewModeLabel = new JBLabel();
     private final ComboBox<PreviewMode> previewModeCombo = new ComboBox<>(PreviewMode.values());
+    private final JBTextArea previewSourceArea = new JBTextArea();
+    private final JBScrollPane previewSourceScroll;
     private final JBTextArea previewArea = new JBTextArea();
     private final JBScrollPane previewScroll;
     private final JPanel previewPanel;
@@ -256,6 +266,7 @@ public class SqlFormatterSettingsPanel {
     private final Timer previewDebounceTimer;
     private volatile boolean disposed;
     private boolean updatingUi;
+    private boolean updatingPreviewSource;
 
     public SqlFormatterSettingsPanel() {
         dialectCombo.setEditable(true);
@@ -275,19 +286,30 @@ public class SqlFormatterSettingsPanel {
         tabbedPane.addTab("", buildBasicPanel());
         tabbedPane.addTab("", buildAdvancedPanel());
 
+        Font previewFont = resolvePreviewFont();
+        previewSourceArea.setEditable(true);
+        previewSourceArea.setFont(previewFont);
+        previewSourceArea.setRows(16);
+        previewSourceArea.setText(getPreviewSample(PreviewMode.SELECT));
+        previewSourceArea.setCaretPosition(0);
+        previewSourceScroll = new JBScrollPane(previewSourceArea);
+        previewSourceScroll.setPreferredSize(new Dimension(-1, 300));
+
         previewArea.setEditable(false);
-        previewArea.setFont(resolvePreviewFont());
-        previewArea.setRows(11);
+        previewArea.setFont(previewFont);
+        previewArea.setRows(16);
         previewDebounceTimer = new Timer(50, e -> dispatchPreviewUpdate());
         previewDebounceTimer.setRepeats(false);
         previewScroll = new JBScrollPane(previewArea);
-        previewScroll.setPreferredSize(new Dimension(-1, 200));
+        previewScroll.setPreferredSize(new Dimension(-1, 300));
         previewScroll.addComponentListener(new ComponentAdapter() {
             @Override
             public void componentResized(ComponentEvent e) {
                 if (!updatingUi
-                    && insertColumnsCombo.getSelectedItem() == SelectColumnsMode.AUTO
-                    && advancedValues.get(AdvancedSettingId.INSERT_WIDTH_MODE) == InsertWidthMode.ADAPTIVE) {
+                    && ((insertColumnsCombo.getSelectedItem() == SelectColumnsMode.AUTO
+                        && advancedValues.get(AdvancedSettingId.INSERT_WIDTH_MODE) == InsertWidthMode.ADAPTIVE)
+                    || (selectColumnsCombo.getSelectedItem() == SelectColumnsMode.AUTO
+                        && advancedValues.get(AdvancedSettingId.SELECT_WIDTH_MODE) == InsertWidthMode.ADAPTIVE))) {
                     updatePreview();
                 }
             }
@@ -299,9 +321,21 @@ public class SqlFormatterSettingsPanel {
         previewModePanel.add(previewModeCombo);
         previewHeader.add(previewModePanel, BorderLayout.EAST);
 
+        JPanel leftPreviewPane = new JPanel(new BorderLayout(0, 2));
+        leftPreviewPane.add(previewOriginalLabel, BorderLayout.NORTH);
+        leftPreviewPane.add(previewSourceScroll, BorderLayout.CENTER);
+
+        JPanel rightPreviewPane = new JPanel(new BorderLayout(0, 2));
+        rightPreviewPane.add(previewFormattedLabel, BorderLayout.NORTH);
+        rightPreviewPane.add(previewScroll, BorderLayout.CENTER);
+
+        JPanel splitPreviewPanel = new JPanel(new GridLayout(1, 2, 8, 0));
+        splitPreviewPanel.add(leftPreviewPane);
+        splitPreviewPanel.add(rightPreviewPane);
+
         previewPanel = new JPanel(new BorderLayout(0, 4));
         previewPanel.add(previewHeader, BorderLayout.NORTH);
-        previewPanel.add(previewScroll, BorderLayout.CENTER);
+        previewPanel.add(splitPreviewPanel, BorderLayout.CENTER);
         previewPanel.setBorder(JBUI.Borders.emptyTop(6));
 
         rootPanel.add(topBanner, BorderLayout.NORTH);
@@ -389,6 +423,8 @@ public class SqlFormatterSettingsPanel {
         customDialectsDescLabel.setText(MybatisXBundle.message("sqlFormatter.customDialects.description"));
         customDialectTableModel.fireTableStructureChanged();
         livePreviewLabel.setText(MybatisXBundle.message("sqlFormatter.label.livePreview"));
+        previewOriginalLabel.setText(MybatisXBundle.message("sqlFormatter.label.previewOriginal"));
+        previewFormattedLabel.setText(MybatisXBundle.message("sqlFormatter.label.previewFormatted"));
         previewModeLabel.setText(MybatisXBundle.message("sqlFormatter.label.previewMode"));
 
         for (HelpTutorialButton helpButton : helpButtons) {
@@ -486,16 +522,18 @@ public class SqlFormatterSettingsPanel {
     }
 
     private void configureAdvancedTableColumns() {
-        if (advancedSettingsTable.getColumnModel().getColumnCount() < 3) {
+        if (advancedSettingsTable.getColumnModel().getColumnCount() < AdvancedSettingsTableModel.COLUMN_COUNT) {
             return;
         }
-        advancedSettingsTable.getColumnModel().getColumn(0).setPreferredWidth(180);
-        advancedSettingsTable.getColumnModel().getColumn(0).setCellRenderer(new AdvancedNameCellRenderer());
-        advancedSettingsTable.getColumnModel().getColumn(1).setPreferredWidth(360);
-        advancedSettingsTable.getColumnModel().getColumn(1).setCellRenderer(new AdvancedDescriptionCellRenderer());
-        advancedSettingsTable.getColumnModel().getColumn(2).setPreferredWidth(210);
-        advancedSettingsTable.getColumnModel().getColumn(2).setCellRenderer(new AdvancedValueCellRenderer());
-        advancedSettingsTable.getColumnModel().getColumn(2).setCellEditor(new AdvancedValueCellEditor());
+        advancedSettingsTable.getColumnModel().getColumn(AdvancedSettingsTableModel.COL_NAME).setPreferredWidth(180);
+        advancedSettingsTable.getColumnModel().getColumn(AdvancedSettingsTableModel.COL_NAME).setCellRenderer(new AdvancedNameCellRenderer());
+        advancedSettingsTable.getColumnModel().getColumn(AdvancedSettingsTableModel.COL_KEY).setPreferredWidth(215);
+        advancedSettingsTable.getColumnModel().getColumn(AdvancedSettingsTableModel.COL_KEY).setCellRenderer(new AdvancedKeyCellRenderer());
+        advancedSettingsTable.getColumnModel().getColumn(AdvancedSettingsTableModel.COL_VALUE).setPreferredWidth(155);
+        advancedSettingsTable.getColumnModel().getColumn(AdvancedSettingsTableModel.COL_VALUE).setCellRenderer(new AdvancedValueCellRenderer());
+        advancedSettingsTable.getColumnModel().getColumn(AdvancedSettingsTableModel.COL_VALUE).setCellEditor(new AdvancedValueCellEditor());
+        advancedSettingsTable.getColumnModel().getColumn(AdvancedSettingsTableModel.COL_DESCRIPTION).setPreferredWidth(270);
+        advancedSettingsTable.getColumnModel().getColumn(AdvancedSettingsTableModel.COL_DESCRIPTION).setCellRenderer(new AdvancedDescriptionCellRenderer());
     }
 
     private void installListeners() {
@@ -519,7 +557,12 @@ public class SqlFormatterSettingsPanel {
         });
         keywordCaseCombo.addActionListener(previewTrigger);
 
-        selectColumnsCombo.addActionListener(previewTrigger);
+        selectColumnsCombo.addActionListener(e -> {
+            if (!updatingUi) {
+                advancedTableModel.fireTableDataChanged();
+                updatePreview();
+            }
+        });
         insertColumnsCombo.addActionListener(e -> {
             if (!updatingUi) {
                 advancedTableModel.fireTableDataChanged();
@@ -532,7 +575,20 @@ public class SqlFormatterSettingsPanel {
 
         formatDynamicTagsCheckBox.addActionListener(previewTrigger);
         formatAnnotationSqlCheckBox.addActionListener(previewTrigger);
-        previewModeCombo.addActionListener(previewTrigger);
+        previewModeCombo.addActionListener(e -> {
+            if (!updatingUi) {
+                loadPreviewSample((PreviewMode) previewModeCombo.getSelectedItem());
+                updatePreview();
+            }
+        });
+        previewSourceArea.getDocument().addDocumentListener(new DocumentAdapter() {
+            @Override
+            protected void textChanged(@NotNull DocumentEvent e) {
+                if (!updatingPreviewSource && !updatingUi) {
+                    updatePreview();
+                }
+            }
+        });
 
         advancedSearchField.getDocument().addDocumentListener(new DocumentAdapter() {
             @Override
@@ -653,6 +709,14 @@ public class SqlFormatterSettingsPanel {
         if (!enableSqlFormatCheckBox.isSelected()) {
             return false;
         }
+        if (id == AdvancedSettingId.SELECT_WIDTH_MODE || id == AdvancedSettingId.SELECT_MAX_LINE_LENGTH) {
+            if (selectColumnsCombo.getSelectedItem() != SelectColumnsMode.AUTO) {
+                return false;
+            }
+        }
+        if (id == AdvancedSettingId.SELECT_MAX_LINE_LENGTH) {
+            return advancedValues.get(AdvancedSettingId.SELECT_WIDTH_MODE) == InsertWidthMode.FIXED;
+        }
         if (id == AdvancedSettingId.INSERT_WIDTH_MODE || id == AdvancedSettingId.INSERT_MAX_LINE_LENGTH) {
             if (insertColumnsCombo.getSelectedItem() != SelectColumnsMode.AUTO) {
                 return false;
@@ -667,6 +731,14 @@ public class SqlFormatterSettingsPanel {
     private @Nullable String getAdvancedDisabledReason(AdvancedSettingId id) {
         if (!enableSqlFormatCheckBox.isSelected()) {
             return null;
+        }
+        if ((id == AdvancedSettingId.SELECT_WIDTH_MODE || id == AdvancedSettingId.SELECT_MAX_LINE_LENGTH)
+            && selectColumnsCombo.getSelectedItem() != SelectColumnsMode.AUTO) {
+            return MybatisXBundle.message("sqlFormatter.advanced.disabled.selectColumnsNotAuto");
+        }
+        if (id == AdvancedSettingId.SELECT_MAX_LINE_LENGTH
+            && advancedValues.get(AdvancedSettingId.SELECT_WIDTH_MODE) != InsertWidthMode.FIXED) {
+            return MybatisXBundle.message("sqlFormatter.advanced.disabled.selectWidthNotFixed");
         }
         if ((id == AdvancedSettingId.INSERT_WIDTH_MODE || id == AdvancedSettingId.INSERT_MAX_LINE_LENGTH)
             && insertColumnsCombo.getSelectedItem() != SelectColumnsMode.AUTO) {
@@ -861,6 +933,16 @@ public class SqlFormatterSettingsPanel {
         previewDebounceTimer.restart();
     }
 
+    private void loadPreviewSample(@Nullable PreviewMode mode) {
+        updatingPreviewSource = true;
+        try {
+            previewSourceArea.setText(getPreviewSample(mode));
+            previewSourceArea.setCaretPosition(0);
+        } finally {
+            updatingPreviewSource = false;
+        }
+    }
+
     private void dispatchPreviewUpdate() {
         if (disposed) {
             return;
@@ -868,7 +950,7 @@ public class SqlFormatterSettingsPanel {
         final SqlFormatterConfig cfg;
         final Integer previewAdaptiveWidth;
         final PreviewMode selectedPreviewMode = (PreviewMode) previewModeCombo.getSelectedItem();
-        final String previewSample = getPreviewSample(selectedPreviewMode);
+        final String previewSource = previewSourceArea.getText();
         try {
             cfg = toSqlFormatterConfig();
             previewAdaptiveWidth = computePreviewAdaptiveColumns();
@@ -886,9 +968,18 @@ public class SqlFormatterSettingsPanel {
                 SqlFormatterFacade facade = new SqlFormatterFacade(cfg);
                 if (selectedPreviewMode == PreviewMode.ANNOTATION_SELECT) {
                     resultText = MybatisSqlPostFormatProcessor.formatAnnotationPreview(
-                        PREVIEW_ANNOTATION_SELECT_SQL, facade, previewAdaptiveWidth);
+                        previewSource, facade, previewAdaptiveWidth);
                 } else {
-                    var formatResult = facade.formatMapperXml(previewSample, null, previewAdaptiveWidth);
+                    String trimmed = previewSource == null ? "" : previewSource.trim();
+                    boolean looksLikeMapperXml = trimmed.contains("<mapper")
+                        || trimmed.startsWith("<select")
+                        || trimmed.startsWith("<insert")
+                        || trimmed.startsWith("<update")
+                        || trimmed.startsWith("<delete")
+                        || trimmed.startsWith("<sql");
+                    var formatResult = looksLikeMapperXml
+                        ? facade.formatMapperXml(previewSource, null, previewAdaptiveWidth)
+                        : facade.formatSql(previewSource, null, previewAdaptiveWidth);
                     resultText = formatResult.getFormattedText();
                     if (!formatResult.getWarnings().isEmpty()) {
                         resultText = "<!-- WARNING: " + String.join(" | ", formatResult.getWarnings()) + " -->\n" + resultText;
@@ -1053,6 +1144,8 @@ public class SqlFormatterSettingsPanel {
         SqlFormatterConfig.NewlinesConfig nl = style.getNewlines();
         nl.setMajorClauses(getBoolAdv(AdvancedSettingId.MAJOR_CLAUSES));
         nl.setSelectColumns((SelectColumnsMode) selectColumnsCombo.getSelectedItem());
+        nl.setSelectWidthMode(getEnumAdv(AdvancedSettingId.SELECT_WIDTH_MODE, InsertWidthMode.class));
+        nl.setSelectMaxLineLength(getIntAdv(AdvancedSettingId.SELECT_MAX_LINE_LENGTH));
         nl.setInsertColumns((SelectColumnsMode) insertColumnsCombo.getSelectedItem());
         nl.setInsertWidthMode(getEnumAdv(AdvancedSettingId.INSERT_WIDTH_MODE, InsertWidthMode.class));
         nl.setInsertMaxLineLength(getIntAdv(AdvancedSettingId.INSERT_MAX_LINE_LENGTH));
@@ -1062,6 +1155,8 @@ public class SqlFormatterSettingsPanel {
         nl.setLogicalOperator((OperatorPosition) logicalOperatorCombo.getSelectedItem());
         nl.setSubqueryNewline(subqueryNewlineCheckBox.isSelected());
         nl.setWindowOverWrap(getEnumAdv(AdvancedSettingId.WINDOW_OVER_WRAP, SelectColumnsMode.class));
+        nl.setFunctionCallWrap(getEnumAdv(AdvancedSettingId.FUNCTION_CALL_WRAP, SelectColumnsMode.class));
+        nl.setFunctionCallMaxLength(getIntAdv(AdvancedSettingId.FUNCTION_CALL_MAX_LENGTH));
 
         SqlFormatterConfig.AlignmentConfig align = style.getAlignment();
         align.setKeywords(getEnumAdv(AdvancedSettingId.KEYWORD_ALIGNMENT, KeywordAlignment.class));
@@ -1138,6 +1233,10 @@ public class SqlFormatterSettingsPanel {
             AdvancedValueType.ENUM, true, 0, 0, CaseOption.class, "sqlFormatter.enum.case."),
         MAJOR_CLAUSES("style.newlines.majorClauses", "sqlFormatter.checkbox.majorClauses", "sqlFormatter.advanced.desc.majorClauses",
             AdvancedValueType.BOOLEAN, true, 0, 0, null, null),
+        SELECT_WIDTH_MODE("style.newlines.selectWidthMode", "sqlFormatter.label.selectWidthMode", "sqlFormatter.advanced.desc.selectWidthMode",
+            AdvancedValueType.ENUM, true, 0, 0, InsertWidthMode.class, "sqlFormatter.enum.insertWidthMode."),
+        SELECT_MAX_LINE_LENGTH("style.newlines.selectMaxLineLength", "sqlFormatter.label.selectMaxLineLength", "sqlFormatter.advanced.desc.selectMaxLineLength",
+            AdvancedValueType.INT, true, 20, 500, null, null),
         INSERT_WIDTH_MODE("style.newlines.insertWidthMode", "sqlFormatter.label.insertWidthMode", "sqlFormatter.advanced.desc.insertWidthMode",
             AdvancedValueType.ENUM, true, 0, 0, InsertWidthMode.class, "sqlFormatter.enum.insertWidthMode."),
         INSERT_MAX_LINE_LENGTH("style.newlines.insertMaxLineLength", "sqlFormatter.label.insertMaxLineLength", "sqlFormatter.advanced.desc.insertMaxLineLength",
@@ -1148,6 +1247,10 @@ public class SqlFormatterSettingsPanel {
             AdvancedValueType.BOOLEAN, true, 0, 0, null, null),
         WINDOW_OVER_WRAP("style.newlines.windowOverWrap", "sqlFormatter.label.windowOverWrap", "sqlFormatter.advanced.desc.windowOverWrap",
             AdvancedValueType.ENUM, true, 0, 0, SelectColumnsMode.class, "sqlFormatter.enum.selectColumns."),
+        FUNCTION_CALL_WRAP("style.newlines.functionCallWrap", "sqlFormatter.label.functionCallWrap", "sqlFormatter.advanced.desc.functionCallWrap",
+            AdvancedValueType.ENUM, true, 0, 0, SelectColumnsMode.class, "sqlFormatter.enum.selectColumns."),
+        FUNCTION_CALL_MAX_LENGTH("style.newlines.functionCallMaxLength", "sqlFormatter.label.functionCallMaxLength", "sqlFormatter.advanced.desc.functionCallMaxLength",
+            AdvancedValueType.INT, true, 10, 500, null, null),
         KEYWORD_ALIGNMENT("style.alignment.keywords", "sqlFormatter.label.keywordAlignment", "sqlFormatter.advanced.desc.keywordAlignment",
             AdvancedValueType.ENUM, true, 0, 0, KeywordAlignment.class, "sqlFormatter.enum.keywordAlignment."),
         ALIGN_ALIASES("style.alignment.aliases", "sqlFormatter.checkbox.alignAliases", "sqlFormatter.advanced.desc.alignAliases",
@@ -1230,11 +1333,15 @@ public class SqlFormatterSettingsPanel {
                 case DATA_TYPE_CASE -> cfg.getDataTypeCase();
                 case IDENTIFIER_CASE -> cfg.getIdentifierCase();
                 case MAJOR_CLAUSES -> cfg.isMajorClauses();
+                case SELECT_WIDTH_MODE -> cfg.getSelectWidthMode();
+                case SELECT_MAX_LINE_LENGTH -> cfg.getSelectMaxLineLength();
                 case INSERT_WIDTH_MODE -> cfg.getInsertWidthMode();
                 case INSERT_MAX_LINE_LENGTH -> cfg.getInsertMaxLineLength();
                 case COMMA_POSITION -> cfg.getCommaPosition();
                 case JOIN_ON_NEW_LINE -> cfg.isJoinOnNewLine();
                 case WINDOW_OVER_WRAP -> cfg.getWindowOverWrap();
+                case FUNCTION_CALL_WRAP -> cfg.getFunctionCallWrap();
+                case FUNCTION_CALL_MAX_LENGTH -> cfg.getFunctionCallMaxLength();
                 case KEYWORD_ALIGNMENT -> cfg.getKeywordAlignment();
                 case ALIGN_ALIASES -> cfg.isAlignAliases();
                 case ALIGN_OPERATORS -> cfg.isAlignOperators();
@@ -1253,10 +1360,17 @@ public class SqlFormatterSettingsPanel {
     }
 
     private final class AdvancedSettingsTableModel extends AbstractTableModel {
+        static final int COL_NAME = 0;
+        static final int COL_KEY = 1;
+        static final int COL_VALUE = 2;
+        static final int COL_DESCRIPTION = 3;
+        static final int COLUMN_COUNT = 4;
+
         private final String[] columnKeys = {
             "sqlFormatter.advanced.column.name",
-            "sqlFormatter.advanced.column.description",
-            "sqlFormatter.advanced.column.value"
+            "sqlFormatter.advanced.column.key",
+            "sqlFormatter.advanced.column.value",
+            "sqlFormatter.advanced.column.description"
         };
         private final List<AdvancedSettingId> visibleRows = new ArrayList<>(Arrays.asList(AdvancedSettingId.values()));
 
@@ -1305,7 +1419,7 @@ public class SqlFormatterSettingsPanel {
 
         @Override
         public boolean isCellEditable(int rowIndex, int columnIndex) {
-            return columnIndex == 2 && rowIndex >= 0 && rowIndex < visibleRows.size()
+            return columnIndex == COL_VALUE && rowIndex >= 0 && rowIndex < visibleRows.size()
                 && isAdvancedSettingEnabled(visibleRows.get(rowIndex));
         }
 
@@ -1313,16 +1427,17 @@ public class SqlFormatterSettingsPanel {
         public Object getValueAt(int rowIndex, int columnIndex) {
             AdvancedSettingId id = visibleRows.get(rowIndex);
             return switch (columnIndex) {
-                case 0 -> id.displayName();
-                case 1 -> id.description();
-                case 2 -> advancedValues.get(id);
+                case COL_NAME -> id.displayName();
+                case COL_KEY -> id.yamlKey;
+                case COL_VALUE -> advancedValues.get(id);
+                case COL_DESCRIPTION -> id.description();
                 default -> "";
             };
         }
 
         @Override
         public void setValueAt(Object aValue, int rowIndex, int columnIndex) {
-            if (columnIndex != 2 || rowIndex < 0 || rowIndex >= visibleRows.size()) {
+            if (columnIndex != COL_VALUE || rowIndex < 0 || rowIndex >= visibleRows.size()) {
                 return;
             }
             AdvancedSettingId id = visibleRows.get(rowIndex);
@@ -1336,11 +1451,11 @@ public class SqlFormatterSettingsPanel {
                 case STRING -> aValue == null ? "" : String.valueOf(aValue).trim();
             };
             advancedValues.put(id, normalized);
-            fireTableCellUpdated(rowIndex, 0);
-            fireTableCellUpdated(rowIndex, 2);
+            fireTableCellUpdated(rowIndex, COL_NAME);
+            fireTableCellUpdated(rowIndex, COL_VALUE);
             if (id == AdvancedSettingId.USE_TABS) {
                 updateIndentSizeLabel();
-            } else if (id == AdvancedSettingId.INSERT_WIDTH_MODE) {
+            } else if (id == AdvancedSettingId.INSERT_WIDTH_MODE || id == AdvancedSettingId.SELECT_WIDTH_MODE) {
                 fireTableDataChanged();
             }
             if (!updatingUi) {
@@ -1359,7 +1474,9 @@ public class SqlFormatterSettingsPanel {
         }
         if (comp instanceof JComponent jc && id != null) {
             String disabledReason = getAdvancedDisabledReason(id);
-            jc.setToolTipText(disabledReason != null ? disabledReason : id.yamlKey);
+            jc.setToolTipText(disabledReason != null
+                ? disabledReason + " (" + id.yamlKey + ")"
+                : id.yamlKey);
         }
     }
 
@@ -1377,6 +1494,22 @@ public class SqlFormatterSettingsPanel {
         }
     }
 
+    private final class AdvancedKeyCellRenderer extends DefaultTableCellRenderer {
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
+            Component comp = super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+            AdvancedSettingId id = (row >= 0 && row < advancedTableModel.getRowCount())
+                ? advancedTableModel.getSettingAt(row)
+                : null;
+            comp.setFont(new Font(Font.MONOSPACED, Font.PLAIN, comp.getFont().getSize()));
+            applyRowDisabledStyle(comp, table, isSelected, id);
+            if (id != null && isAdvancedSettingEnabled(id) && !isSelected) {
+                comp.setForeground(UIUtil.getContextHelpForeground());
+            }
+            return comp;
+        }
+    }
+
     private final class AdvancedDescriptionCellRenderer extends DefaultTableCellRenderer {
         @Override
         public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected, boolean hasFocus, int row, int column) {
@@ -1385,6 +1518,9 @@ public class SqlFormatterSettingsPanel {
                 ? advancedTableModel.getSettingAt(row)
                 : null;
             applyRowDisabledStyle(comp, table, isSelected, id);
+            if (comp instanceof JComponent jc && id != null && getAdvancedDisabledReason(id) == null) {
+                jc.setToolTipText(id.description());
+            }
             return comp;
         }
     }
@@ -1430,6 +1566,46 @@ public class SqlFormatterSettingsPanel {
                     stopCellEditing();
                 }
             });
+            textField.addActionListener(e -> stopCellEditing());
+            if (intSpinner.getEditor() instanceof JSpinner.DefaultEditor defaultEditor) {
+                JFormattedTextField spinnerTextField = defaultEditor.getTextField();
+                spinnerTextField.addActionListener(e -> stopCellEditing());
+            }
+            KeyStroke enterKey = KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, 0);
+            intSpinner.getInputMap(JComponent.WHEN_ANCESTOR_OF_FOCUSED_COMPONENT).put(enterKey, "commitAndStopEditing");
+            intSpinner.getActionMap().put("commitAndStopEditing", new AbstractAction() {
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                    stopCellEditing();
+                }
+            });
+        }
+
+        @Override
+        public boolean stopCellEditing() {
+            if (currentId != null && currentId.type == AdvancedValueType.INT) {
+                commitSpinnerEdit();
+            }
+            return super.stopCellEditing();
+        }
+
+        private void commitSpinnerEdit() {
+            try {
+                intSpinner.commitEdit();
+            } catch (ParseException ex) {
+                if (intSpinner.getEditor() instanceof JSpinner.DefaultEditor defaultEditor) {
+                    String text = defaultEditor.getTextField().getText();
+                    if (text != null) {
+                        try {
+                            int parsed = Integer.parseInt(text.trim());
+                            int clamped = Math.max(intSpinner.getMin(), Math.min(intSpinner.getMax(), parsed));
+                            intSpinner.setNumber(clamped);
+                        } catch (NumberFormatException ignored) {
+                            // Keep current spinner number when input is not a valid integer
+                        }
+                    }
+                }
+            }
         }
 
         @Override

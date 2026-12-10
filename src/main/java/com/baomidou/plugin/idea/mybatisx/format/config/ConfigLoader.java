@@ -34,8 +34,10 @@ public final class ConfigLoader {
         "keywords", "functions", "dataTypes", "identifiers"
     );
     private static final Set<String> NEWLINES_KEYS = Set.of(
-        "majorClauses", "selectColumns", "insertColumns", "insertWidthMode", "insertMaxLineLength",
-        "commaPosition", "joinBreak", "joinOnNewLine", "logicalOperator", "subqueryNewline", "windowOverWrap"
+        "majorClauses", "selectColumns", "selectWidthMode", "selectMaxLineLength",
+        "insertColumns", "insertWidthMode", "insertMaxLineLength",
+        "commaPosition", "joinBreak", "joinOnNewLine", "logicalOperator", "subqueryNewline", "windowOverWrap",
+        "functionCallWrap", "functionCallMaxLength"
     );
     private static final Set<String> ALIGNMENT_KEYS = Set.of(
         "keywords", "aliases", "operators", "parenOpen", "parenClose"
@@ -48,10 +50,13 @@ public final class ConfigLoader {
         "dialect", "customDialects", "style", "mybatis",
         "style.preset", "style.indentSize", "style.useTabs", "style.maxLineLength", "style.preserveBlankLines", "style.semicolon",
         "style.case.keywords", "style.case.functions", "style.case.dataTypes", "style.case.identifiers",
-        "style.newlines.majorClauses", "style.newlines.selectColumns", "style.newlines.insertColumns",
+        "style.newlines.majorClauses", "style.newlines.selectColumns",
+        "style.newlines.selectWidthMode", "style.newlines.selectMaxLineLength",
+        "style.newlines.insertColumns",
         "style.newlines.insertWidthMode", "style.newlines.insertMaxLineLength", "style.newlines.commaPosition",
         "style.newlines.joinBreak", "style.newlines.joinOnNewLine", "style.newlines.logicalOperator",
         "style.newlines.subqueryNewline", "style.newlines.windowOverWrap",
+        "style.newlines.functionCallWrap", "style.newlines.functionCallMaxLength",
         "style.alignment.keywords", "style.alignment.aliases", "style.alignment.operators",
         "style.alignment.parenOpen", "style.alignment.parenClose",
         "mybatis.preservePlaceholders", "mybatis.formatDynamicTags", "mybatis.dynamicTagAlignment",
@@ -383,6 +388,15 @@ public final class ConfigLoader {
         if (map.containsKey("selectColumns")) {
             n.setSelectColumns(SelectColumnsMode.fromString(asString(map.get("selectColumns"), "style.newlines.selectColumns"), null));
         }
+        if (map.containsKey("selectWidthMode")) {
+            n.setSelectWidthMode(InsertWidthMode.fromString(
+                asString(map.get("selectWidthMode"), "style.newlines.selectWidthMode"),
+                null,
+                "style.newlines.selectWidthMode"));
+        }
+        if (map.containsKey("selectMaxLineLength")) {
+            n.setSelectMaxLineLength(asInteger(map.get("selectMaxLineLength"), "style.newlines.selectMaxLineLength"));
+        }
         if (map.containsKey("insertColumns")) {
             n.setInsertColumns(SelectColumnsMode.fromString(
                 asString(map.get("insertColumns"), "style.newlines.insertColumns"),
@@ -424,6 +438,15 @@ public final class ConfigLoader {
                 asString(map.get("windowOverWrap"), "style.newlines.windowOverWrap"),
                 null,
                 "style.newlines.windowOverWrap"));
+        }
+        if (map.containsKey("functionCallWrap")) {
+            n.setFunctionCallWrap(SelectColumnsMode.fromString(
+                asString(map.get("functionCallWrap"), "style.newlines.functionCallWrap"),
+                null,
+                "style.newlines.functionCallWrap"));
+        }
+        if (map.containsKey("functionCallMaxLength")) {
+            n.setFunctionCallMaxLength(asInteger(map.get("functionCallMaxLength"), "style.newlines.functionCallMaxLength"));
         }
         return n;
     }

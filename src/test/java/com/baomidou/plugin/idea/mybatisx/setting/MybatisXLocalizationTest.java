@@ -159,8 +159,9 @@ public class MybatisXLocalizationTest extends LightJavaCodeInsightFixtureTestCas
             assertEquals("高级设置", tabs.getTitleAt(1));
             TableModel advancedModel = extractField(formatterPanel, "advancedTableModel", TableModel.class);
             assertEquals("配置项", advancedModel.getColumnName(0));
-            assertEquals("配置含义", advancedModel.getColumnName(1));
+            assertEquals("配置键 (.sqlformat)", advancedModel.getColumnName(1));
             assertEquals("配置值", advancedModel.getColumnName(2));
+            assertEquals("配置含义", advancedModel.getColumnName(3));
             TableModel dialectModel = extractField(formatterPanel, "customDialectTableModel", TableModel.class);
             assertEquals("名称", dialectModel.getColumnName(0));
 
@@ -190,6 +191,9 @@ public class MybatisXLocalizationTest extends LightJavaCodeInsightFixtureTestCas
             assertEquals("Basic Settings", tabs.getTitleAt(0));
             assertEquals("Advanced Settings", tabs.getTitleAt(1));
             assertEquals("Setting", advancedModel.getColumnName(0));
+            assertEquals("Config Key (.sqlformat)", advancedModel.getColumnName(1));
+            assertEquals("Value", advancedModel.getColumnName(2));
+            assertEquals("Meaning", advancedModel.getColumnName(3));
             assertEquals("Name", dialectModel.getColumnName(0));
 
             formatPresentation = myFixture.testAction(new FormatSqlAction());

@@ -436,15 +436,16 @@ public final class SqlFormatterEngine {
                                          Map<String, TagDescriptor> tagDescriptors) {
         List<ScopeState> allScopes = new ArrayList<>();
         int insertMaxLen = config.resolveEffectiveInsertWidth(adaptiveInsertWidth);
+        int selectMaxLen = config.resolveEffectiveSelectWidth(adaptiveInsertWidth);
         List<LogicalLine> lines = buildLogicalLines(
-            tokens, config, initialIndentLevel, clauseHint, insertMaxLen, allScopes, tagDescriptors
+            tokens, config, initialIndentLevel, clauseHint, insertMaxLen, selectMaxLen, allScopes, tagDescriptors
         );
         if (lines.isEmpty()) {
             return "";
         }
         estimateScopeBaseColumns(lines, allScopes, config);
-        if (config.getMaxLineLength() > 0 || insertMaxLen > 0) {
-            lines = wrapLongLines(lines, allScopes, config, insertMaxLen);
+        if (config.getMaxLineLength() > 0 || insertMaxLen > 0 || selectMaxLen > 0) {
+            lines = wrapLongLines(lines, allScopes, config, insertMaxLen, selectMaxLen);
         }
         return renderLines(lines, allScopes, config);
     }
@@ -454,6 +455,7 @@ public final class SqlFormatterEngine {
                                                 int initialIndentLevel,
                                                 FragmentClauseHint clauseHint,
                                                 int insertMaxLen,
+                                                int selectMaxLen,
                                                 List<ScopeState> allScopes,
                                                 Map<String, TagDescriptor> tagDescriptors) {
         List<LogicalLine> lines = new ArrayList<>();
@@ -786,7 +788,7 @@ public final class SqlFormatterEngine {
                     scope.betweenPendingAnd = false;
 
                     if (newClause == ClauseKind.SELECT) {
-                        scope.selectExpandColumns = shouldExpandSelectColumns(tokens, i, parenDepth, config);
+                        scope.selectExpandColumns = shouldExpandSelectColumns(tokens, i, parenDepth, config, selectMaxLen);
                     }
 
                     boolean breakMajor = config.isMajorClauses() && !currentLine.isEmpty();
@@ -1312,6 +1314,23 @@ public final class SqlFormatterEngine {
                         && (scanInfo.hasSplittableAtDepth1[j] || scanInfo.hasBinaryOpFallbackAtDepth1[j])) {
                         return true;
                     }
+                } else if (isFunctionCallParen(tokens, j, null, 0)) {
+                    SelectColumnsMode fnWrap = config.getFunctionCallWrap();
+                    if (fnWrap == SelectColumnsMode.NEVER) {
+                        offset += scanInfo.normalizedSpanLen[j];
+                        j = childEnd + 1;
+                        continue;
+                    }
+                    if (fnWrap == SelectColumnsMode.ALWAYS
+                        && (scanInfo.hasSplittableAtDepth1[j] || scanInfo.hasBinaryOpFallbackAtDepth1[j])) {
+                        return true;
+                    }
+                    if (fnWrap == SelectColumnsMode.AUTO
+                        && functionCallLength(tokens, j, scanInfo) <= config.getFunctionCallMaxLength()) {
+                        offset += scanInfo.normalizedSpanLen[j];
+                        j = childEnd + 1;
+                        continue;
+                    }
                 }
                 if (offset + scanInfo.normalizedSpanLen[j] > effectiveMaxLen) {
                     if (scanInfo.hasSplittableAtDepth1[j]
@@ -1364,6 +1383,22 @@ public final class SqlFormatterEngine {
             }
             if (config.getInsertColumns() == SelectColumnsMode.NEVER) {
                 return false;
+            }
+        }
+
+        if (!isDirectInsertParen && isFunctionCallParen(tokens, lparenIndex, scope, parenDepth)) {
+            SelectColumnsMode fnWrap = config.getFunctionCallWrap();
+            if (fnWrap == SelectColumnsMode.NEVER) {
+                return false;
+            }
+            if (fnWrap == SelectColumnsMode.ALWAYS) {
+                return scanInfo.hasSplittableAtDepth1[lparenIndex] || scanInfo.hasBinaryOpFallbackAtDepth1[lparenIndex];
+            }
+            if (functionCallLength(tokens, lparenIndex, scanInfo) <= config.getFunctionCallMaxLength()) {
+                return false;
+            }
+            if (scanInfo.hasSplittableAtDepth1[lparenIndex] || scanInfo.hasBinaryOpFallbackAtDepth1[lparenIndex]) {
+                return true;
             }
         }
 
@@ -1425,6 +1460,38 @@ public final class SqlFormatterEngine {
         return replacement;
     }
 
+    private static final Set<String> NON_FUNCTION_ATTACH_CONTEXTS = Set.of(
+        "TABLE", "VIEW", "INTO", "INDEX", "WITH"
+    );
+
+    private static boolean isFunctionCallParen(List<SqlToken> tokens,
+                                               int lparenIndex,
+                                               ScopeState scope,
+                                               int parenDepth) {
+        if (lparenIndex <= 0 || lparenIndex >= tokens.size()) {
+            return false;
+        }
+        SqlToken prev = tokens.get(lparenIndex - 1);
+        if (!shouldAttachLparen(prev) || isWindowOverParen(tokens, lparenIndex)) {
+            return false;
+        }
+        if (scope != null && scope.currentClause == ClauseKind.WITH && parenDepth == scope.parenDepthAtEntry) {
+            return false;
+        }
+        if (prev.getType() != SqlTokenType.FUNCTION && prev.getType() != SqlTokenType.DATA_TYPE && lparenIndex >= 2) {
+            SqlToken prev2 = tokens.get(lparenIndex - 2);
+            if (prev2.getType() == SqlTokenType.KEYWORD && NON_FUNCTION_ATTACH_CONTEXTS.contains(prev2.upperText())) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static int functionCallLength(List<SqlToken> tokens, int lparenIndex, ParenScanInfo scanInfo) {
+        int nameLen = lparenIndex > 0 ? tokens.get(lparenIndex - 1).getText().length() : 0;
+        return nameLen + scanInfo.normalizedSpanLen[lparenIndex];
+    }
+
     private static boolean isWindowOverParen(List<SqlToken> tokens, int lparenIndex) {
         for (int j = lparenIndex - 1; j >= 0; j--) {
             SqlToken t = tokens.get(j);
@@ -1479,7 +1546,8 @@ public final class SqlFormatterEngine {
         return false;
     }
 
-    private static boolean shouldExpandSelectColumns(List<SqlToken> tokens, int selectIdx, int baseDepth, ResolvedFormatConfig config) {
+    private static boolean shouldExpandSelectColumns(List<SqlToken> tokens, int selectIdx, int baseDepth,
+                                                   ResolvedFormatConfig config, int selectMaxLen) {
         SelectColumnsMode mode = config.getSelectColumns();
         if (mode == SelectColumnsMode.ALWAYS) {
             return true;
@@ -1517,11 +1585,11 @@ public final class SqlFormatterEngine {
                 }
             }
             estimatedLength += t.getText().length() + 1;
-            if (estimatedLength > config.getMaxLineLength()) {
+            if (selectMaxLen > 0 && estimatedLength > selectMaxLen) {
                 return true;
             }
         }
-        return commaCount > 0 && estimatedLength > config.getMaxLineLength();
+        return commaCount > 0 && selectMaxLen > 0 && estimatedLength > selectMaxLen;
     }
 
     private static boolean shouldBreakOnComma(ScopeState scope, boolean atScopeTopLevel, SqlToken next, ResolvedFormatConfig config) {
@@ -1573,15 +1641,17 @@ public final class SqlFormatterEngine {
     private List<LogicalLine> wrapLongLines(List<LogicalLine> lines,
                                             List<ScopeState> allScopes,
                                             ResolvedFormatConfig config,
-                                            int insertMaxLen) {
+                                            int insertMaxLen,
+                                            int selectMaxLen) {
         Map<Integer, Integer> scopeRiverWidth = computeScopeRiverWidths(lines, config);
-        return wrapLongLinesInternal(lines, allScopes, config, insertMaxLen, scopeRiverWidth);
+        return wrapLongLinesInternal(lines, allScopes, config, insertMaxLen, selectMaxLen, scopeRiverWidth);
     }
 
     private List<LogicalLine> wrapLongLinesInternal(List<LogicalLine> lines,
                                                     List<ScopeState> allScopes,
                                                     ResolvedFormatConfig config,
                                                     int insertMaxLen,
+                                                    int selectMaxLen,
                                                     Map<Integer, Integer> scopeRiverWidth) {
         List<LogicalLine> result = new ArrayList<>(lines.size());
         for (LogicalLine line : lines) {
@@ -1595,7 +1665,9 @@ public final class SqlFormatterEngine {
                 && !(config.getInsertWidthMode() == InsertWidthMode.FIXED
                     && line.scope.parentScope != null
                     && line.scope.parentScope.kind == ScopeKind.PAREN_BLOCK);
-            int maxLen = useInsertWidth ? insertMaxLen : config.getMaxLineLength();
+            boolean useSelectWidth = line.clause == ClauseKind.SELECT
+                && config.getSelectColumns() == SelectColumnsMode.AUTO;
+            int maxLen = useInsertWidth ? insertMaxLen : (useSelectWidth ? selectMaxLen : config.getMaxLineLength());
             if (maxLen <= 0) {
                 result.add(line);
                 continue;
@@ -1668,7 +1740,7 @@ public final class SqlFormatterEngine {
             }
 
             // Recursively wrap tail if still too long
-            result.addAll(wrapLongLinesInternal(List.of(tail), allScopes, config, insertMaxLen, scopeRiverWidth));
+            result.addAll(wrapLongLinesInternal(List.of(tail), allScopes, config, insertMaxLen, selectMaxLen, scopeRiverWidth));
         }
         return result;
     }

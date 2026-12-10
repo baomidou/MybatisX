@@ -232,8 +232,53 @@ public class SqlFormatterConfigMergeAndSettingsTest {
         assertEquals(origResolved.getIndentSize(), reparsed.getIndentSize());
         assertEquals(origResolved.getKeywordAlignment(), reparsed.getKeywordAlignment());
         assertEquals(origResolved.getCustomDialects(), reparsed.getCustomDialects());
+        assertEquals(origResolved.getSelectWidthMode(), reparsed.getSelectWidthMode());
+        assertEquals(origResolved.getSelectMaxLineLength(), reparsed.getSelectMaxLineLength());
         assertEquals(origResolved.getInsertWidthMode(), reparsed.getInsertWidthMode());
         assertEquals(origResolved.getInsertMaxLineLength(), reparsed.getInsertMaxLineLength());
+    }
+
+    @Test
+    public void testSelectWidthSettingsInheritanceAndYamlOverride() {
+        SqlFormatterConfig defaults = SqlFormatterConfig.defaults();
+        assertEquals(InsertWidthMode.ADAPTIVE, defaults.resolve().getSelectWidthMode());
+        assertEquals(100, defaults.resolve().getSelectMaxLineLength());
+
+        SqlFormatterSettingsState state = new SqlFormatterSettingsState();
+        state.applyFrom(defaults);
+        assertNull(state.getSelectWidthMode());
+        assertNull(state.getSelectMaxLineLength());
+
+        SqlFormatterConfig fixed = SqlFormatterConfig.defaults();
+        fixed.getStyle().getNewlines()
+            .setSelectColumns(SelectColumnsMode.AUTO)
+            .setSelectWidthMode(InsertWidthMode.FIXED)
+            .setSelectMaxLineLength(76);
+        state.applyFrom(fixed);
+        assertEquals("FIXED", state.getSelectWidthMode());
+        assertEquals(Integer.valueOf(76), state.getSelectMaxLineLength());
+
+        ResolvedFormatConfig restored = state.toSqlFormatterConfig().resolve();
+        assertEquals(InsertWidthMode.FIXED, restored.getSelectWidthMode());
+        assertEquals(76, restored.getSelectMaxLineLength());
+        assertEquals(76, restored.resolveEffectiveSelectWidth(160));
+
+        SqlFormatterConfig yamlCfg = ConfigLoader.loadFromYaml("""
+            style:
+              newlines:
+                selectColumns: auto
+                selectWidthMode: fixed
+                selectMaxLineLength: 68
+            """);
+        assertEquals(InsertWidthMode.FIXED, yamlCfg.resolve().getSelectWidthMode());
+        assertEquals(68, yamlCfg.resolve().getSelectMaxLineLength());
+
+        try {
+            ConfigLoader.loadFromYaml("style:\n  newlines:\n    selectMaxLineLength: 10\n");
+            org.junit.Assert.fail("Expected ConfigValidationException for selectMaxLineLength < 20");
+        } catch (ConfigValidationException expected) {
+            assertTrue(expected.getMessage().contains("20"));
+        }
     }
 
     @Test
@@ -494,6 +539,13 @@ public class SqlFormatterConfigMergeAndSettingsTest {
         adaptiveCfg.getStyle().getNewlines().setInsertWidthMode(InsertWidthMode.FIXED);
         assertEquals(64, adaptiveCfg.resolve().resolveEffectiveInsertWidth(72));
 
+        adaptiveCfg.getStyle().getNewlines().setSelectWidthMode(InsertWidthMode.ADAPTIVE);
+        adaptiveCfg.getStyle().getNewlines().setSelectMaxLineLength(64);
+        assertEquals(96, adaptiveCfg.resolve().resolveEffectiveSelectWidth(null));
+        assertEquals(72, adaptiveCfg.resolve().resolveEffectiveSelectWidth(72));
+        adaptiveCfg.getStyle().getNewlines().setSelectWidthMode(InsertWidthMode.FIXED);
+        assertEquals(64, adaptiveCfg.resolve().resolveEffectiveSelectWidth(72));
+
         // #8: style.preset: null in .sqlformat must not override global ALIGNED preset
         SqlFormatterConfig globalAligned = SqlFormatterConfig.defaults();
         globalAligned.getStyle().setPreset(StylePreset.ALIGNED);
@@ -637,9 +689,13 @@ public class SqlFormatterConfigMergeAndSettingsTest {
             var modelField = SqlFormatterSettingsPanel.class.getDeclaredField("advancedTableModel");
             modelField.setAccessible(true);
             javax.swing.table.TableModel model = (javax.swing.table.TableModel) modelField.get(panel);
-            assertEquals(3, model.getColumnCount());
+            assertEquals(4, model.getColumnCount());
             int totalRows = model.getRowCount();
             assertTrue("Expected > 15 advanced settings rows, got: " + totalRows, totalRows > 15);
+            assertEquals("style.useTabs", model.getValueAt(0, 1));
+            assertEquals("style.maxLineLength", model.getValueAt(1, 1));
+            assertFalse("Config key column should be read-only", model.isCellEditable(0, 1));
+            assertFalse("Description column should be read-only", model.isCellEditable(0, 3));
 
             // Edit maxLineLength (row 1) via table model and verify round-trip to config
             model.setValueAt(128, 1, 2);
@@ -655,6 +711,51 @@ public class SqlFormatterConfigMergeAndSettingsTest {
             com.intellij.ui.components.JBTextField search = (com.intellij.ui.components.JBTextField) searchField.get(panel);
             search.setText("parenOpen");
             assertEquals(1, model.getRowCount());
+        } finally {
+            panel.dispose();
+        }
+    }
+
+    @Test
+    public void testAdvancedSpinnerEditorCommitsAndStopsOnEnter() throws Exception {
+        SqlFormatterSettingsPanel panel = new SqlFormatterSettingsPanel();
+        try {
+            var tableField = SqlFormatterSettingsPanel.class.getDeclaredField("advancedSettingsTable");
+            tableField.setAccessible(true);
+            javax.swing.JTable table = (javax.swing.JTable) tableField.get(panel);
+
+            // Row 1 is maxLineLength (INT)
+            assertTrue(table.editCellAt(1, 2));
+            assertTrue(table.isEditing());
+
+            java.awt.Component editorComp = table.getEditorComponent();
+            assertTrue(editorComp instanceof javax.swing.JSpinner);
+            javax.swing.JSpinner spinner = (javax.swing.JSpinner) editorComp;
+            javax.swing.JFormattedTextField spinnerTextField =
+                ((javax.swing.JSpinner.DefaultEditor) spinner.getEditor()).getTextField();
+
+            // Simulate manual typing and pressing Enter (ActionEvent)
+            spinnerTextField.setText("144");
+            for (java.awt.event.ActionListener listener : spinnerTextField.getActionListeners()) {
+                listener.actionPerformed(new java.awt.event.ActionEvent(
+                    spinnerTextField, java.awt.event.ActionEvent.ACTION_PERFORMED, ""));
+            }
+
+            assertFalse("Cell editing should stop after pressing Enter", table.isEditing());
+            assertEquals(144, table.getValueAt(1, 2));
+            assertEquals(144, panel.toSqlFormatterConfig().resolve().getMaxLineLength());
+
+            // Also verify out-of-range manual input is clamped on Enter
+            assertTrue(table.editCellAt(1, 2));
+            spinnerTextField.setText("999");
+            for (java.awt.event.ActionListener listener : spinnerTextField.getActionListeners()) {
+                listener.actionPerformed(new java.awt.event.ActionEvent(
+                    spinnerTextField, java.awt.event.ActionEvent.ACTION_PERFORMED, ""));
+            }
+
+            assertFalse(table.isEditing());
+            assertEquals(500, table.getValueAt(1, 2));
+            assertEquals(500, panel.toSqlFormatterConfig().resolve().getMaxLineLength());
         } finally {
             panel.dispose();
         }

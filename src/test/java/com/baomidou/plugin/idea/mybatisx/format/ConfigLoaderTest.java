@@ -224,4 +224,34 @@ public class ConfigLoaderTest {
         ConfigLoader.LoadResult exampleJson = ConfigLoader.loadWithWarnings(Paths.get("config/sql-formatter.example.json"));
         assertTrue("Example JSON should have no warnings: " + exampleJson.getWarnings(), exampleJson.getWarnings().isEmpty());
     }
+
+    @Test
+    public void testFunctionCallWrapAndLengthValidation() {
+        String yaml = """
+            style:
+              newlines:
+                functionCallWrap: never
+                functionCallMaxLength: 55
+            """;
+        ConfigLoader.LoadResult res = ConfigLoader.loadFromYamlWithWarnings(yaml);
+        assertTrue(res.getWarnings().isEmpty());
+        var resolved = res.getConfig().resolve();
+        assertEquals(SelectColumnsMode.NEVER, resolved.getFunctionCallWrap());
+        assertEquals(55, resolved.getFunctionCallMaxLength());
+        String exported = res.getConfig().toYaml();
+        assertTrue(exported.contains("functionCallWrap: never"));
+        assertTrue(exported.contains("functionCallMaxLength: 55"));
+
+        String invalidYaml = """
+            style:
+              newlines:
+                functionCallMaxLength: 5
+            """;
+        try {
+            ConfigLoader.loadFromYaml(invalidYaml).resolve();
+            org.junit.Assert.fail("Expected ConfigValidationException for functionCallMaxLength < 10");
+        } catch (ConfigValidationException expected) {
+            assertTrue(expected.getMessage().contains("10"));
+        }
+    }
 }
