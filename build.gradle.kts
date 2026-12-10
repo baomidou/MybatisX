@@ -1,5 +1,10 @@
 import org.jetbrains.intellij.platform.gradle.TestFrameworkType
+import java.io.ByteArrayOutputStream
 import java.io.File
+import java.util.zip.Deflater
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
+import java.util.zip.ZipOutputStream
 
 plugins {
     id("org.jetbrains.intellij.platform") version "2.18.1"
@@ -62,10 +67,75 @@ dependencies {
 
 tasks.withType<JavaCompile> {
     options.encoding = "UTF-8"
+    options.debugOptions.debugLevel = "lines,source"
 }
 
 tasks.named("buildSearchableOptions").configure {
     enabled = false
+}
+
+fun recompressZipStream(input: java.io.InputStream, output: java.io.OutputStream, recompressNestedJars: Boolean) {
+    val tmpZip = File.createTempFile("mybatisx-recomp-", ".zip")
+    try {
+        tmpZip.outputStream().use { input.copyTo(it) }
+        ZipFile(tmpZip).use { zipFile ->
+            ZipOutputStream(output).use { zos ->
+                zos.setLevel(Deflater.BEST_COMPRESSION)
+                val entries = zipFile.entries()
+                while (entries.hasMoreElements()) {
+                    val entry = entries.nextElement()
+                    val newEntry = ZipEntry(entry.name)
+                    if (entry.lastModifiedTime != null) {
+                        newEntry.lastModifiedTime = entry.lastModifiedTime
+                    }
+                    if (entry.isDirectory) {
+                        zos.putNextEntry(newEntry)
+                        zos.closeEntry()
+                        continue
+                    }
+                    zos.putNextEntry(newEntry)
+                    zipFile.getInputStream(entry).use { entryStream ->
+                        if (recompressNestedJars && entry.name.endsWith(".jar", ignoreCase = true)) {
+                            val jarBytes = ByteArrayOutputStream()
+                            recompressZipStream(entryStream, jarBytes, false)
+                            zos.write(jarBytes.toByteArray())
+                        } else {
+                            entryStream.copyTo(zos)
+                        }
+                    }
+                    zos.closeEntry()
+                }
+            }
+        }
+    } finally {
+        tmpZip.delete()
+    }
+}
+
+fun recompressPluginArchive(zipFile: File) {
+    val tmpOut = File(zipFile.parentFile, "${zipFile.name}.tmp")
+    zipFile.inputStream().buffered().use { input ->
+        tmpOut.outputStream().buffered().use { output ->
+            recompressZipStream(input, output, recompressNestedJars = true)
+        }
+    }
+    if (!tmpOut.renameTo(zipFile)) {
+        tmpOut.copyTo(zipFile, overwrite = true)
+        tmpOut.delete()
+    }
+}
+
+tasks.named("buildPlugin").configure {
+    doLast {
+        outputs.files.files
+            .filter { it.isFile && it.extension.equals("zip", ignoreCase = true) }
+            .forEach { archive ->
+                val before = archive.length()
+                recompressPluginArchive(archive)
+                val after = archive.length()
+                logger.lifecycle("Recompressed ${archive.name}: $before -> $after bytes")
+            }
+    }
 }
 
 // =========================================================================
