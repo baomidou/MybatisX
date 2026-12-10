@@ -290,7 +290,7 @@ public final class MybatisSqlFormatter {
                 case XML_COMMENT -> {
                     String marker = SqlLexer.BLOCK_MARKER_PREFIX + (stream.blockSeq++) + SqlLexer.MARKER_SUFFIX;
                     stream.markerReplacements.put(marker, child.getRawText().trim());
-                    ensureSurroundingNewlines(stream.syntheticSql, marker);
+                    ensureMarkerSeparator(stream.syntheticSql, marker, dialect);
                 }
                 case CDATA_SECTION -> {
                     String inner = extractCdataInner(child.getRawText());
@@ -302,20 +302,20 @@ public final class MybatisSqlFormatter {
                     } else if (!config.isFormatDynamicTags()) {
                         String marker = SqlLexer.BLOCK_MARKER_PREFIX + (stream.blockSeq++) + SqlLexer.MARKER_SUFFIX;
                         stream.markerReplacements.put(marker, child.getRawText().trim());
-                        ensureSurroundingNewlines(stream.syntheticSql, marker);
+                        ensureMarkerSeparator(stream.syntheticSql, marker, dialect);
                     } else if (trimmedInner.isEmpty()) {
                         String marker = SqlLexer.BLOCK_MARKER_PREFIX + (stream.blockSeq++) + SqlLexer.MARKER_SUFFIX;
                         stream.markerReplacements.put(marker, "<![CDATA[]]>");
                         stream.tagDescriptors.put(marker, new TagDescriptor("cdata", TagSemantic.CDATA, "<![CDATA[]]>", false, false, true));
-                        ensureSurroundingNewlines(stream.syntheticSql, marker);
+                        ensureMarkerSeparator(stream.syntheticSql, marker, dialect);
                     } else {
                         String openMarker = SqlLexer.TAG_OPEN_MARKER_PREFIX + (stream.tagSeq++) + SqlLexer.MARKER_SUFFIX;
                         String closeMarker = SqlLexer.TAG_CLOSE_MARKER_PREFIX + (stream.tagSeq++) + SqlLexer.MARKER_SUFFIX;
                         stream.tagDescriptors.put(openMarker, new TagDescriptor("cdata", TagSemantic.CDATA, "<![CDATA[", false, false, true));
                         stream.tagDescriptors.put(closeMarker, new TagDescriptor("cdata", TagSemantic.CDATA, "]]>", false, false, true));
-                        ensureSurroundingNewlines(stream.syntheticSql, openMarker);
+                        ensureMarkerSeparator(stream.syntheticSql, openMarker, dialect);
                         stream.syntheticSql.append(inner);
-                        ensureSurroundingNewlines(stream.syntheticSql, closeMarker);
+                        ensureMarkerSeparator(stream.syntheticSql, closeMarker, dialect);
                     }
                 }
                 case DYNAMIC_ELEMENT -> {
@@ -329,7 +329,7 @@ public final class MybatisSqlFormatter {
                         if ("include".equals(tagLower)) {
                             ensureSpaceSeparator(stream.syntheticSql, marker);
                         } else {
-                            ensureSurroundingNewlines(stream.syntheticSql, marker);
+                            ensureMarkerSeparator(stream.syntheticSql, marker, dialect);
                         }
                         continue;
                     }
@@ -349,7 +349,7 @@ public final class MybatisSqlFormatter {
                         String openTag = normalizeTagWhitespace(child.getOpenTag());
                         stream.markerReplacements.put(marker, openTag);
                         stream.tagDescriptors.put(marker, new TagDescriptor("bind", TagSemantic.IF, openTag, false, false, true));
-                        ensureSurroundingNewlines(stream.syntheticSql, marker);
+                        ensureMarkerSeparator(stream.syntheticSql, marker, dialect);
                         continue;
                     }
 
@@ -363,7 +363,7 @@ public final class MybatisSqlFormatter {
                         String marker = SqlLexer.BLOCK_MARKER_PREFIX + (stream.blockSeq++) + SqlLexer.MARKER_SUFFIX;
                         stream.markerReplacements.put(marker, elem.renderedWithoutLeadingIndent);
                         stream.tagDescriptors.put(marker, new TagDescriptor("selectKey", TagSemantic.IF, elem.renderedWithoutLeadingIndent, false, false, true));
-                        ensureSurroundingNewlines(stream.syntheticSql, marker);
+                        ensureMarkerSeparator(stream.syntheticSql, marker, dialect);
                         continue;
                     }
 
@@ -372,7 +372,7 @@ public final class MybatisSqlFormatter {
                         String marker = SqlLexer.BLOCK_MARKER_PREFIX + (stream.blockSeq++) + SqlLexer.MARKER_SUFFIX;
                         stream.markerReplacements.put(marker, openTag);
                         stream.tagDescriptors.put(marker, new TagDescriptor(tagLower, TagSemantic.IF, openTag, false, false, true));
-                        ensureSurroundingNewlines(stream.syntheticSql, marker);
+                        ensureMarkerSeparator(stream.syntheticSql, marker, dialect);
                         continue;
                     }
 
@@ -382,7 +382,7 @@ public final class MybatisSqlFormatter {
                         String marker = SqlLexer.BLOCK_MARKER_PREFIX + (stream.blockSeq++) + SqlLexer.MARKER_SUFFIX;
                         stream.markerReplacements.put(marker, combined);
                         stream.tagDescriptors.put(marker, new TagDescriptor(tagLower, TagSemantic.IF, combined, false, false, true));
-                        ensureSurroundingNewlines(stream.syntheticSql, marker);
+                        ensureMarkerSeparator(stream.syntheticSql, marker, dialect);
                         continue;
                     }
 
@@ -400,14 +400,14 @@ public final class MybatisSqlFormatter {
                     stream.tagDescriptors.put(openMarker, new TagDescriptor(tagLower, semantic, openTag, hasOpenParenAttr, hasCloseParenAttr, true));
                     stream.tagDescriptors.put(closeMarker, new TagDescriptor(tagLower, semantic, closeTag, hasOpenParenAttr, hasCloseParenAttr, true));
 
-                    ensureSurroundingNewlines(stream.syntheticSql, openMarker);
+                    ensureMarkerSeparator(stream.syntheticSql, openMarker, dialect);
                     List<MybatisXmlNode> childNodes = "choose".equals(tagLower)
                         ? filterChooseChildren(child.getChildren())
                         : child.getChildren();
                     if (appendNodesToStream(childNodes, baseIndentLevel, config, dialect, warnings, adaptiveInsertWidth, stream)) {
                         degraded = true;
                     }
-                    ensureSurroundingNewlines(stream.syntheticSql, closeMarker);
+                    ensureMarkerSeparator(stream.syntheticSql, closeMarker, dialect);
                 }
                 default -> {
                 }
@@ -540,11 +540,91 @@ public final class MybatisSqlFormatter {
         sb.append(marker).append(' ');
     }
 
-    private static void ensureSurroundingNewlines(StringBuilder sb, String marker) {
-        if (sb.length() > 0 && sb.charAt(sb.length() - 1) != '\n') {
-            sb.append('\n');
+    private static void ensureMarkerSeparator(StringBuilder sb, String marker, SqlDialect dialect) {
+        if (sb.length() > 0) {
+            if (endsWithUnclosedLineComment(sb, dialect)) {
+                sb.append('\n');
+            } else if (!Character.isWhitespace(sb.charAt(sb.length() - 1))) {
+                sb.append(' ');
+            }
         }
-        sb.append(marker).append('\n');
+        sb.append(marker).append(' ');
+    }
+
+    /**
+     * Checks whether the trailing line of {@code sb} contains an unclosed single-line comment
+     * ({@code --} or dialect-enabled {@code #}), so a synthetic marker appended after it will not
+     * be swallowed into the comment.
+     */
+    private static boolean endsWithUnclosedLineComment(CharSequence sb, SqlDialect dialect) {
+        int lineStart = 0;
+        for (int i = sb.length() - 1; i >= 0; i--) {
+            char c = sb.charAt(i);
+            if (c == '\n' || c == '\r') {
+                lineStart = i + 1;
+                break;
+            }
+        }
+        boolean inSingle = false;
+        boolean inDouble = false;
+        boolean inBacktick = false;
+        boolean inBlockComment = false;
+        boolean hashComment = dialect != null && dialect.isSupportsHashLineComment();
+        int len = sb.length();
+        for (int i = lineStart; i < len; i++) {
+            char c = sb.charAt(i);
+            char next = i + 1 < len ? sb.charAt(i + 1) : '\0';
+            if (inBlockComment) {
+                if (c == '*' && next == '/') {
+                    inBlockComment = false;
+                    i++;
+                }
+                continue;
+            }
+            if (inSingle) {
+                if (c == '\\' && next != '\0') {
+                    i++;
+                } else if (c == '\'' && next == '\'') {
+                    i++;
+                } else if (c == '\'') {
+                    inSingle = false;
+                }
+                continue;
+            }
+            if (inDouble) {
+                if (c == '\\' && next != '\0') {
+                    i++;
+                } else if (c == '"' && next == '"') {
+                    i++;
+                } else if (c == '"') {
+                    inDouble = false;
+                }
+                continue;
+            }
+            if (inBacktick) {
+                if (c == '`' && next == '`') {
+                    i++;
+                } else if (c == '`') {
+                    inBacktick = false;
+                }
+                continue;
+            }
+            if (c == '/' && next == '*') {
+                inBlockComment = true;
+                i++;
+            } else if (c == '\'') {
+                inSingle = true;
+            } else if (c == '"') {
+                inDouble = true;
+            } else if (c == '`') {
+                inBacktick = true;
+            } else if (c == '-' && next == '-') {
+                return true;
+            } else if (hashComment && c == '#' && next != '{') {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static String extractCdataInner(String rawCdata) {

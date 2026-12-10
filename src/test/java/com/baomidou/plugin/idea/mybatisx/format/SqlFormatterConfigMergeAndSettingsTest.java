@@ -678,6 +678,80 @@ public class SqlFormatterConfigMergeAndSettingsTest {
     }
 
     @Test
+    public void testPreserveBlankLinesWithDynamicTagsDoesNotFabricateBlankLines() {
+        SqlFormatterConfig preserveCfg = ConfigLoader.loadFromYaml("""
+            dialect: mysql
+            style:
+              preset: standard
+              preserveBlankLines: true
+              newlines:
+                insertColumns: auto
+            """);
+        SqlFormatterFacade facade = new SqlFormatterFacade(preserveCfg);
+
+        String xmlWithoutBlankLines = """
+            <mapper namespace="DemoMapper">
+                <insert id="batchUpsertUsersForeach">
+                    <selectKey keyProperty="id" order="AFTER" resultType="java.lang.Long">
+                        SELECT LAST_INSERT_ID()
+                    </selectKey>
+                    INSERT INTO t_user(user_name, nick_name)
+                    VALUES
+                    <foreach collection="users" item="u" separator=",">
+                        (#{u.userName}, #{u.nickName})
+                    </foreach>
+                    ON DUPLICATE KEY UPDATE nick_name = VALUES(nick_name)
+                </insert>
+            </mapper>
+            """;
+        String formatted = facade.formatMapperXml(xmlWithoutBlankLines).getFormattedText();
+        assertFalse("Should not fabricate blank line after <foreach>:\n" + formatted,
+            formatted.contains("separator=\",\">\n\n"));
+        assertFalse("Should not fabricate blank line after </foreach>:\n" + formatted,
+            formatted.contains("</foreach>\n\n"));
+        assertFalse("Should not fabricate blank line after </selectKey>:\n" + formatted,
+            formatted.contains("</selectKey>\n\n"));
+
+        // Intentional blank line inside <foreach> / after </foreach> should still be preserved
+        String xmlWithIntentionalBlankLine = """
+            <mapper namespace="DemoMapper">
+                <insert id="batchUpsertUsersForeach">
+                    INSERT INTO t_user(user_name, nick_name)
+                    VALUES
+                    <foreach collection="users" item="u" separator=",">
+
+                        (#{u.userName}, #{u.nickName})
+                    </foreach>
+
+                    ON DUPLICATE KEY UPDATE nick_name = VALUES(nick_name)
+                </insert>
+            </mapper>
+            """;
+        String preserved = facade.formatMapperXml(xmlWithIntentionalBlankLine).getFormattedText();
+        assertTrue("Intentional blank line after <foreach> should be preserved:\n" + preserved,
+            preserved.contains("separator=\",\">\n\n"));
+        assertTrue("Intentional blank line after </foreach> should be preserved:\n" + preserved,
+            preserved.contains("</foreach>\n\n"));
+
+        // Unclosed single-line comment right before a dynamic tag must not swallow the tag marker
+        String xmlWithLineCommentBeforeTag = """
+            <mapper namespace="DemoMapper">
+                <select id="findUsers" resultType="User">
+                    SELECT id, user_name
+                    FROM t_user -- base table<if test="status != null">
+                        WHERE status = #{status}
+                    </if>
+                </select>
+            </mapper>
+            """;
+        String commentFormatted = facade.formatMapperXml(xmlWithLineCommentBeforeTag).getFormattedText();
+        assertTrue("Line comment should remain intact before <if>:\n" + commentFormatted,
+            commentFormatted.contains("-- base table\n"));
+        assertTrue("<if> tag should remain outside the line comment:\n" + commentFormatted,
+            commentFormatted.contains("<if test=\"status != null\">"));
+    }
+
+    @Test
     public void testTwoTierPanelAdvancedTableEditingAndFiltering() throws Exception {
         SqlFormatterSettingsPanel panel = new SqlFormatterSettingsPanel();
         try {
