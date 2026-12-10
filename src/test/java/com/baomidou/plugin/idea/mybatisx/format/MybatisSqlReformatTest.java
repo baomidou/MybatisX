@@ -22,6 +22,7 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         MybatisXSettings settings = MybatisXSettings.getInstance();
         previousEnabled = settings.getEnableSqlFormatter();
         previousReformatAtCaretOnly = settings.getReformatStatementAtCaretOnly();
+        settings.setEnableSqlFormatter(Boolean.TRUE);
     }
 
     @Override

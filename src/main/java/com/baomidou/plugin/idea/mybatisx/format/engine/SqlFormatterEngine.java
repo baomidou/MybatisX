@@ -2142,9 +2142,14 @@ public final class SqlFormatterEngine {
             return " ".repeat(targetVisualCol);
         }
         int tabWidth = Math.max(1, config.indentDisplayWidth());
-        int maxTabs = scope.kind == ScopeKind.ROOT
-            ? targetVisualCol / tabWidth
-            : scope.resolvedLeadingTabCount;
+        int maxTabs;
+        if (scope.kind == ScopeKind.ROOT) {
+            maxTabs = targetVisualCol / tabWidth;
+        } else if (config.getParenOpenAlignment() == ParenOpenAlignment.LINE_START_INDENT) {
+            maxTabs = scope.resolvedLeadingTabCount + Math.max(0, (targetVisualCol - scope.resolvedBaseVisualCol) / tabWidth);
+        } else {
+            maxTabs = scope.resolvedLeadingTabCount;
+        }
         return buildVisualIndentWithTabLimit(targetVisualCol, maxTabs, config);
     }
 

@@ -127,7 +127,8 @@ public class MybatisFormatterIntegrationTest {
         assertTrue(formatted.contains("&gt;="));
         assertTrue(formatted.contains("&lt;&gt;"));
         assertTrue(formatted.contains("SELECT <include refid=\"Base_Column_List\"/>,"));
-        assertTrue(formatted.contains("AND title LIKE CONCAT('%', #{title, jdbcType=VARCHAR}, '%')"));
+        assertTrue("Expected wrapped CONCAT(...) preserving placeholder:\n" + formatted,
+            formatted.contains("AND title LIKE CONCAT(\n                    '%', #{title, jdbcType=VARCHAR}, '%'\n                )"));
         assertTrue(formatted.contains("ORDER BY ${sortColumn} DESC"));
 
         // Strict idempotency
@@ -555,7 +556,7 @@ public class MybatisFormatterIntegrationTest {
         assertFalse(res.isDegraded());
         String out = res.getFormattedText();
 
-        int subSelectCol = columnAt(out, out.indexOf("SELECT a.id, a.train_no, b.id"));
+        int subSelectCol = columnAt(out, out.indexOf("SELECT a.id,", out.indexOf("FROM (")));
         int subFromCol = columnAt(out, out.indexOf("FROM te_train_on_way_base_data_info"));
         int subLeftCol = columnAt(out, out.indexOf("LEFT JOIN te_ord_order_box"));
         int whereOpenCol = columnAt(out, out.indexOf("<where>"));
@@ -605,7 +606,7 @@ public class MybatisFormatterIntegrationTest {
         assertTrue("Reusable <sql> fragment must not end with semicolon:\n" + formatted,
             formatted.contains("status\n    </sql>"));
         assertTrue("<selectKey> must not force trailing semicolon under ALWAYS:\n" + formatted,
-            formatted.contains("SELECT LAST_INSERT_ID()\n</selectKey>"));
+            formatted.contains("SELECT LAST_INSERT_ID()\n        </selectKey>"));
         assertTrue("Top-level <select> should get trailing semicolon:\n" + formatted,
             formatted.contains("WHERE status = 1;\n    </select>"));
         assertTrue("Top-level <insert> should get trailing semicolon:\n" + formatted,

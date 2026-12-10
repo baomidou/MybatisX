@@ -113,7 +113,7 @@ public final class MybatisSqlFormatter {
                 if (ctx.formattedBody.isEmpty()) {
                     out.append(node.getCloseTag().trim());
                 } else {
-                    String normalizedBody = ctx.formattedBody.replace("\n", lineSep);
+                    String normalizedBody = applyLineSeparator(ctx.formattedBody, lineSep);
                     out.append(lineSep)
                         .append(normalizedBody)
                         .append(lineSep)
@@ -183,7 +183,7 @@ public final class MybatisSqlFormatter {
             FormatResult plain = sqlEngine.format(sql, config, dialect, adaptiveInsertWidth);
             warnings.addAll(plain.getWarnings());
             return new FormatResult(
-                plain.getFormattedText().replace("\n", lineSep),
+                applyLineSeparator(plain.getFormattedText(), lineSep),
                 dialect.getName(),
                 dialect.isFallbackUsed(),
                 true,
@@ -197,7 +197,7 @@ public final class MybatisSqlFormatter {
             FormatResult plain = sqlEngine.format(sql, config, dialect, adaptiveInsertWidth);
             warnings.addAll(plain.getWarnings());
             return new FormatResult(
-                plain.getFormattedText().replace("\n", lineSep),
+                applyLineSeparator(plain.getFormattedText(), lineSep),
                 dialect.getName(),
                 dialect.isFallbackUsed(),
                 plain.isDegraded(),
@@ -210,7 +210,7 @@ public final class MybatisSqlFormatter {
             scan.getNodes(), 0, config, dialect, warnings, FragmentClauseHint.NONE, inInsertContext, adaptiveInsertWidth
         );
         return new FormatResult(
-            ctx.formattedBody.replace("\n", lineSep),
+            applyLineSeparator(ctx.formattedBody, lineSep),
             dialect.getName(),
             dialect.isFallbackUsed(),
             ctx.degraded,
@@ -616,6 +616,10 @@ public final class MybatisSqlFormatter {
             idx = after;
         }
         return false;
+    }
+
+    private static String applyLineSeparator(String text, String lineSep) {
+        return text.replace("\r\n", "\n").replace("\n", lineSep);
     }
 
     private static String detectLineSeparator(String text) {

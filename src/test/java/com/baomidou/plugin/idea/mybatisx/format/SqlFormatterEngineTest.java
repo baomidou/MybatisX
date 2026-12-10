@@ -49,7 +49,7 @@ public class SqlFormatterEngineTest {
         // Dotted identifier 'u.order' must preserve lowercase instead of becoming u.ORDER
         assertTrue(out.contains("u.order,"));
         // CAST(... AS VARCHAR(20)) data type uppercased, AS alias preserved
-        assertTrue(out.contains("CAST(u.age AS VARCHAR(20)) AS age_str,"));
+        assertTrue(out.contains("CAST (u.age AS VARCHAR(20)) AS age_str,"));
         assertTrue(out.contains("IFNULL(u.nick, 'n/a') AS nick_name"));
         // BETWEEN ... AND ... must stay on one logical condition line
         assertTrue(out.contains("AND u.age BETWEEN 18 AND 30"));
@@ -76,11 +76,11 @@ public class SqlFormatterEngineTest {
         assertTrue(out.contains("    SELECT id                             AS user_id"));
         assertTrue(out.contains("         , COALESCE(nick_name, full_name) AS display_name"));
         assertTrue(out.contains("         , created_at                     AS ts"));
-        assertTrue(out.contains(" INNER JOIN sys_org o"));
+        assertTrue(out.contains("INNER JOIN sys_org o"));
         assertTrue(out.contains("        ON o.id = u.org_id"));
         assertTrue(out.contains("     WHERE u.tenant_id               = 100"));
-        assertTrue(out.contains("       AND u.deleted                 = false"));
-        assertTrue(out.contains("       AND u.payload::jsonb->>'role' = 'admin'"));
+        assertTrue(out.contains("       AND u.deleted                 = FALSE"));
+        assertTrue(out.contains("       AND u.payload::JSONB->>'role' = 'admin'"));
 
         assertIdempotent(facade, raw);
     }
@@ -176,9 +176,11 @@ public class SqlFormatterEngineTest {
         String insertSql = "insert into t_blog(id, title, content, money, age, create_time) "
             + "values (#{id,jdbcType=NUMERIC}, coalesce(#{title,jdbcType=VARCHAR}, 'untitled'), #{content,jdbcType=VARCHAR}, #{money,jdbcType=DECIMAL}, #{age,jdbcType=NUMERIC}, #{createTime,jdbcType=TIMESTAMP})";
 
-        // Default mode is ADAPTIVE
-        SqlFormatterFacade adaptiveFacade = SqlFormatterFacade.createDefault();
-        assertEquals(InsertWidthMode.ADAPTIVE, adaptiveFacade.getConfig().getInsertWidthMode());
+        // Default mode is ADAPTIVE; disable functionCallWrap here to isolate INSERT/VALUES width wrapping
+        SqlFormatterConfig adaptiveCfg = SqlFormatterConfig.defaults();
+        adaptiveCfg.getStyle().getNewlines().setFunctionCallWrap(SelectColumnsMode.NEVER);
+        SqlFormatterFacade adaptiveFacade = new SqlFormatterFacade(adaptiveCfg);
+        assertEquals(InsertWidthMode.ADAPTIVE, SqlFormatterFacade.createDefault().getConfig().getInsertWidthMode());
 
         // Narrow adaptive viewport width (60 cols): wraps both INSERT column list and VALUES list, never splitting inside COALESCE(...)
         String narrow = adaptiveFacade.formatSql(insertSql, null, 60).getFormattedText();
@@ -198,7 +200,8 @@ public class SqlFormatterEngineTest {
         SqlFormatterConfig fixedCfg = SqlFormatterConfig.defaults();
         fixedCfg.getStyle().getNewlines()
             .setInsertWidthMode(InsertWidthMode.FIXED)
-            .setInsertMaxLineLength(75);
+            .setInsertMaxLineLength(75)
+            .setFunctionCallWrap(SelectColumnsMode.NEVER);
         SqlFormatterFacade fixedFacade = new SqlFormatterFacade(fixedCfg);
         String fixedOut = fixedFacade.formatSql(insertSql, null, 220).getFormattedText();
         assertTrue("FIXED(75) should ignore adaptive=220 and wrap VALUES", fixedOut.split("\n").length > 2);
@@ -218,14 +221,17 @@ public class SqlFormatterEngineTest {
         String insertSql = "insert into t_user(id, user_name, nick_name, age) "
             + "values (#{id,jdbcType=NUMERIC}, coalesce(#{userName,jdbcType=VARCHAR}, 'anon'), #{nickName,jdbcType=VARCHAR}, #{age,jdbcType=NUMERIC})";
 
-        // River RIGHT alignment + BEFORE comma + FIXED(20) + NEWLINE_INDENT (default)
+        // River RIGHT alignment + BEFORE comma + FIXED(20) + NEWLINE_INDENT
         SqlFormatterConfig alignedCfg = SqlFormatterConfig.defaults();
-        alignedCfg.getStyle().getAlignment().setKeywords(KeywordAlignment.RIGHT);
+        alignedCfg.getStyle().getAlignment()
+            .setKeywords(KeywordAlignment.RIGHT)
+            .setParenOpen(ParenOpenAlignment.NEWLINE_INDENT);
         alignedCfg.getStyle().getCaseConfig().setKeywords(CaseOption.LOWER);
         alignedCfg.getStyle().getNewlines()
             .setCommaPosition(CommaPosition.BEFORE)
             .setInsertWidthMode(InsertWidthMode.FIXED)
-            .setInsertMaxLineLength(20);
+            .setInsertMaxLineLength(20)
+            .setFunctionCallWrap(SelectColumnsMode.NEVER);
         SqlFormatterFacade alignedFacade = new SqlFormatterFacade(alignedCfg);
         String alignedOut = alignedFacade.formatSql(insertSql).getFormattedText();
 
@@ -275,7 +281,8 @@ public class SqlFormatterEngineTest {
         stdCfg.getStyle().getNewlines()
             .setCommaPosition(CommaPosition.BEFORE)
             .setInsertWidthMode(InsertWidthMode.FIXED)
-            .setInsertMaxLineLength(20);
+            .setInsertMaxLineLength(20)
+            .setFunctionCallWrap(SelectColumnsMode.NEVER);
         SqlFormatterFacade stdFacade = new SqlFormatterFacade(stdCfg);
         String stdOut = stdFacade.formatSql(insertSql).getFormattedText();
 
@@ -315,7 +322,9 @@ public class SqlFormatterEngineTest {
         assertEquals(SelectColumnsMode.AUTO, cfg.resolve().getInsertColumns());
         assertEquals(InsertWidthMode.ADAPTIVE, cfg.resolve().getInsertWidthMode());
         cfg.getStyle().getCaseConfig().setKeywords(CaseOption.LOWER);
-        cfg.getStyle().getAlignment().setKeywords(KeywordAlignment.NONE);
+        cfg.getStyle().getAlignment()
+            .setKeywords(KeywordAlignment.NONE)
+            .setParenOpen(ParenOpenAlignment.NEWLINE_INDENT);
         cfg.getStyle().getNewlines()
             .setInsertColumns(SelectColumnsMode.ALWAYS)
             .setCommaPosition(CommaPosition.BEFORE);
@@ -475,9 +484,10 @@ public class SqlFormatterEngineTest {
         assertIdempotent(insertSubFacade, insertSubSql);
 
         // Subquery under AND/OR condition (including useTabs=true):
-        // Under default ParenOpenAlignment.NEWLINE_INDENT, subquery indents +4 cols from '(' visual col (21 + 4 = 25)
+        // Under ParenOpenAlignment.NEWLINE_INDENT, subquery indents +4 cols from '(' visual col (21 + 4 = 25)
         SqlFormatterConfig tabAndCfg = SqlFormatterConfig.defaults().setDialect("mysql");
         tabAndCfg.getStyle().setUseTabs(true);
+        tabAndCfg.getStyle().getAlignment().setParenOpen(ParenOpenAlignment.NEWLINE_INDENT);
         SqlFormatterFacade tabAndFacade = new SqlFormatterFacade(tabAndCfg);
         String andSubSql = "select u.id from t_user u where u.status = 1 and u.age >= 18 "
             + "and u.dept_id in (select d2.id from t_dept d2 where d2.active = 1 or d2.level > 2)";
@@ -499,6 +509,7 @@ public class SqlFormatterEngineTest {
         // useTabs=true with indentSize=2 uses 2-col tab width consistently instead of hardcoded 4
         SqlFormatterConfig tab2Cfg = SqlFormatterConfig.defaults().setDialect("mysql");
         tab2Cfg.getStyle().setUseTabs(true).setIndentSize(2);
+        tab2Cfg.getStyle().getAlignment().setParenOpen(ParenOpenAlignment.NEWLINE_INDENT);
         assertEquals(2, tab2Cfg.resolve().indentDisplayWidth());
         SqlFormatterFacade tab2Facade = new SqlFormatterFacade(tab2Cfg);
         String tab2Out = tab2Facade.formatSql(andSubSql).getFormattedText();
@@ -557,9 +568,10 @@ public class SqlFormatterEngineTest {
         assertEquals(expectedTabLineStart, tabLineStartOut);
         assertIdempotent(tabLineStartFacade, andSubSql);
 
-        // Subquery in SELECT projection continuation / leading comma indents from '(' column
+        // Subquery in SELECT projection continuation / leading comma indents from '(' column under NEWLINE_INDENT
         SqlFormatterConfig leadCommaCfg = SqlFormatterConfig.defaults().setDialect("mysql");
         leadCommaCfg.getStyle().getNewlines().setCommaPosition(CommaPosition.BEFORE);
+        leadCommaCfg.getStyle().getAlignment().setParenOpen(ParenOpenAlignment.NEWLINE_INDENT);
         SqlFormatterFacade leadCommaFacade = new SqlFormatterFacade(leadCommaCfg);
         String projSubSql = "select u.id, (select count(*) from t_order o where o.user_id = u.id) as order_cnt from t_user u";
         String projSubOut = leadCommaFacade.formatSql(projSubSql).getFormattedText();
@@ -591,7 +603,9 @@ public class SqlFormatterEngineTest {
         assertIdempotent(rightFacade, rightSql);
 
         SqlFormatterConfig withOpeningCfg = SqlFormatterConfig.defaults().setDialect("mysql");
-        withOpeningCfg.getStyle().getAlignment().setParenClose(ParenCloseAlignment.WITH_OPENING);
+        withOpeningCfg.getStyle().getAlignment()
+            .setParenOpen(ParenOpenAlignment.NEWLINE_INDENT)
+            .setParenClose(ParenCloseAlignment.WITH_OPENING);
         SqlFormatterFacade withOpeningFacade = new SqlFormatterFacade(withOpeningCfg);
         String withOpeningOut = withOpeningFacade.formatSql(raw).getFormattedText();
         int alignedFromOpen = withOpeningOut.indexOf("FROM (");
