@@ -155,7 +155,7 @@ public class SqlFormatterConfig {
         if (maxLineLength < 20 || maxLineLength > 500) {
             throw new ConfigValidationException("style.maxLineLength", "Must be between 20 and 500, got: " + maxLineLength);
         }
-        boolean preserveBlankLines = pick(effectiveStyle.getPreserveBlankLines(), false);
+        boolean preserveBlankLines = false;
 
         CaseConfig c = effectiveStyle.getCaseConfig();
         CaseOption kwCase = pick(c == null ? null : c.getKeywords(), baseline.keywordCase);

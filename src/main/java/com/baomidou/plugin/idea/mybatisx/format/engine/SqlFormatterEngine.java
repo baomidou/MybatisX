@@ -1990,10 +1990,6 @@ public final class SqlFormatterEngine {
             StringBuilder targetPhysLine;
             int bodyStartCharIdxOnPhysLine;
 
-            if (applyAlignments && config.isPreserveBlankLines() && line.blankLineBefore && !physicalLines.isEmpty()) {
-                physicalLines.add(new StringBuilder());
-            }
-
             if (line.attachToOpenParen && !physicalLines.isEmpty() && scope.openLine != null) {
                 targetPhysLine = physicalLines.get(physicalLines.size() - 1);
                 bodyStartCharIdxOnPhysLine = appendAttachedLineContent(

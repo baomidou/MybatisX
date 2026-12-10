@@ -638,40 +638,40 @@ public class SqlFormatterConfigMergeAndSettingsTest {
 
     @Test
     public void testPreserveBlankLinesAndPlaceholderNormalization() {
-        // #16: preserveBlankLines = false collapses blank lines; true preserves at most 1 blank line
+        // Blank lines inside statements are always collapsed (preserveBlankLines is deprecated/fixed false)
         String sql = "select id, name\nfrom t_user\n\n\nwhere id = #{  userId ,  jdbcType = NUMERIC }";
 
         SqlFormatterConfig defaultCfg = SqlFormatterConfig.defaults().setDialect("mysql");
         String defaultFormatted = new SqlFormatterFacade(defaultCfg).formatSql(sql).getFormattedText();
-        assertFalse("Default preserveBlankLines=false should not keep blank lines:\n" + defaultFormatted,
+        assertFalse("Default config should collapse blank lines:\n" + defaultFormatted,
             defaultFormatted.contains("\n\n"));
         assertTrue("Default preservePlaceholders=true keeps placeholder verbatim:\n" + defaultFormatted,
             defaultFormatted.contains("#{  userId ,  jdbcType = NUMERIC }"));
 
-        SqlFormatterConfig preserveCfg = ConfigLoader.loadFromYaml("""
+        SqlFormatterConfig legacyPreserveCfg = ConfigLoader.loadFromYaml("""
             dialect: mysql
             style:
               preserveBlankLines: true
             mybatis:
               preservePlaceholders: false
             """);
-        String preservedFormatted = new SqlFormatterFacade(preserveCfg).formatSql(sql).getFormattedText();
-        assertTrue("Expected single preserved blank line before WHERE:\n" + preservedFormatted,
-            preservedFormatted.contains("\n\nWHERE id = "));
-        assertFalse("Multiple blank lines should collapse to 1:\n" + preservedFormatted,
-            preservedFormatted.contains("\n\n\n"));
+        assertFalse("preserveBlankLines should always resolve to false",
+            legacyPreserveCfg.resolve().isPreserveBlankLines());
+        String formatted = new SqlFormatterFacade(legacyPreserveCfg).formatSql(sql).getFormattedText();
+        assertFalse("Blank lines should still be collapsed even when legacy preserveBlankLines=true is set:\n" + formatted,
+            formatted.contains("\n\n"));
         // #17: preservePlaceholders = false normalizes internal placeholder spacing
-        assertTrue("Expected normalized placeholder #{userId, jdbcType=NUMERIC}:\n" + preservedFormatted,
-            preservedFormatted.contains("#{userId, jdbcType=NUMERIC}"));
+        assertTrue("Expected normalized placeholder #{userId, jdbcType=NUMERIC}:\n" + formatted,
+            formatted.contains("#{userId, jdbcType=NUMERIC}"));
 
-        // SettingsState & Panel round-trip for preserveBlankLines
+        // SettingsState & Panel always keep preserveBlankLines disabled
         SqlFormatterSettingsState state = new SqlFormatterSettingsState();
-        state.applyFrom(preserveCfg);
-        assertEquals(Boolean.TRUE, state.getPreserveBlankLines());
+        state.applyFrom(legacyPreserveCfg);
+        assertNull(state.getPreserveBlankLines());
         SqlFormatterSettingsPanel panel = new SqlFormatterSettingsPanel();
         try {
             panel.loadFrom(state);
-            assertTrue(panel.toSqlFormatterConfig().resolve().isPreserveBlankLines());
+            assertFalse(panel.toSqlFormatterConfig().resolve().isPreserveBlankLines());
         } finally {
             panel.dispose();
         }
@@ -679,59 +679,40 @@ public class SqlFormatterConfigMergeAndSettingsTest {
 
     @Test
     public void testPreserveBlankLinesWithDynamicTagsDoesNotFabricateBlankLines() {
-        SqlFormatterConfig preserveCfg = ConfigLoader.loadFromYaml("""
+        SqlFormatterConfig cfg = ConfigLoader.loadFromYaml("""
             dialect: mysql
             style:
               preset: standard
-              preserveBlankLines: true
               newlines:
                 insertColumns: auto
             """);
-        SqlFormatterFacade facade = new SqlFormatterFacade(preserveCfg);
+        SqlFormatterFacade facade = new SqlFormatterFacade(cfg);
 
-        String xmlWithoutBlankLines = """
+        String xmlWithAndWithoutBlankLines = """
             <mapper namespace="DemoMapper">
                 <insert id="batchUpsertUsersForeach">
                     <selectKey keyProperty="id" order="AFTER" resultType="java.lang.Long">
                         SELECT LAST_INSERT_ID()
                     </selectKey>
+
                     INSERT INTO t_user(user_name, nick_name)
                     VALUES
                     <foreach collection="users" item="u" separator=",">
+
                         (#{u.userName}, #{u.nickName})
                     </foreach>
+
                     ON DUPLICATE KEY UPDATE nick_name = VALUES(nick_name)
                 </insert>
             </mapper>
             """;
-        String formatted = facade.formatMapperXml(xmlWithoutBlankLines).getFormattedText();
-        assertFalse("Should not fabricate blank line after <foreach>:\n" + formatted,
+        String formatted = facade.formatMapperXml(xmlWithAndWithoutBlankLines).getFormattedText();
+        assertFalse("Should collapse blank line after <foreach>:\n" + formatted,
             formatted.contains("separator=\",\">\n\n"));
-        assertFalse("Should not fabricate blank line after </foreach>:\n" + formatted,
+        assertFalse("Should collapse blank line after </foreach>:\n" + formatted,
             formatted.contains("</foreach>\n\n"));
-        assertFalse("Should not fabricate blank line after </selectKey>:\n" + formatted,
+        assertFalse("Should collapse blank line after </selectKey>:\n" + formatted,
             formatted.contains("</selectKey>\n\n"));
-
-        // Intentional blank line inside <foreach> / after </foreach> should still be preserved
-        String xmlWithIntentionalBlankLine = """
-            <mapper namespace="DemoMapper">
-                <insert id="batchUpsertUsersForeach">
-                    INSERT INTO t_user(user_name, nick_name)
-                    VALUES
-                    <foreach collection="users" item="u" separator=",">
-
-                        (#{u.userName}, #{u.nickName})
-                    </foreach>
-
-                    ON DUPLICATE KEY UPDATE nick_name = VALUES(nick_name)
-                </insert>
-            </mapper>
-            """;
-        String preserved = facade.formatMapperXml(xmlWithIntentionalBlankLine).getFormattedText();
-        assertTrue("Intentional blank line after <foreach> should be preserved:\n" + preserved,
-            preserved.contains("separator=\",\">\n\n"));
-        assertTrue("Intentional blank line after </foreach> should be preserved:\n" + preserved,
-            preserved.contains("</foreach>\n\n"));
 
         // Unclosed single-line comment right before a dynamic tag must not swallow the tag marker
         String xmlWithLineCommentBeforeTag = """

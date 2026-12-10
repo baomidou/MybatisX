@@ -1085,7 +1085,7 @@ public class SqlFormatterSettingsPanel {
         style.setIndentSize(indentSizeSpinner.getNumber());
         style.setUseTabs(getBoolAdv(AdvancedSettingId.USE_TABS));
         style.setMaxLineLength(getIntAdv(AdvancedSettingId.MAX_LINE_LENGTH));
-        style.setPreserveBlankLines(getBoolAdv(AdvancedSettingId.PRESERVE_BLANK_LINES));
+        style.setPreserveBlankLines(false);
         style.setSemicolon(getEnumAdv(AdvancedSettingId.SEMICOLON, SemicolonMode.class));
 
         SqlFormatterConfig.CaseConfig caseCfg = style.getCaseConfig();
@@ -1170,8 +1170,6 @@ public class SqlFormatterSettingsPanel {
             AdvancedValueType.BOOLEAN, true, 0, 0, null, null),
         MAX_LINE_LENGTH("style.maxLineLength", "sqlFormatter.label.maxLineLength", "sqlFormatter.advanced.desc.maxLineLength",
             AdvancedValueType.INT, true, 20, 500, null, null),
-        PRESERVE_BLANK_LINES("style.preserveBlankLines", "sqlFormatter.checkbox.preserveBlankLines", "sqlFormatter.advanced.desc.preserveBlankLines",
-            AdvancedValueType.BOOLEAN, true, 0, 0, null, null),
         SEMICOLON("style.semicolon", "sqlFormatter.label.semicolon", "sqlFormatter.advanced.desc.semicolon",
             AdvancedValueType.ENUM, true, 0, 0, SemicolonMode.class, "sqlFormatter.enum.semicolon."),
         FUNCTION_CASE("style.case.functions", "sqlFormatter.label.functionCase", "sqlFormatter.advanced.desc.functionCase",
@@ -1354,7 +1352,6 @@ public class SqlFormatterSettingsPanel {
             return switch (this) {
                 case USE_TABS -> cfg.isUseTabs();
                 case MAX_LINE_LENGTH -> cfg.getMaxLineLength();
-                case PRESERVE_BLANK_LINES -> cfg.isPreserveBlankLines();
                 case SEMICOLON -> cfg.getSemicolon();
                 case FUNCTION_CASE -> cfg.getFunctionCase();
                 case DATA_TYPE_CASE -> cfg.getDataTypeCase();

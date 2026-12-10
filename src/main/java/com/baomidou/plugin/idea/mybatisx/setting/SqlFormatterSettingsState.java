@@ -404,7 +404,7 @@ public class SqlFormatterSettingsState implements Serializable {
         style.setIndentSize(indentSize);
         style.setUseTabs(useTabs);
         style.setMaxLineLength(maxLineLength);
-        style.setPreserveBlankLines(preserveBlankLines);
+        style.setPreserveBlankLines(false);
         style.setSemicolon(safeEnum(semicolon, SemicolonMode.class));
 
         SqlFormatterConfig.CaseConfig caseConfig = style.getCaseConfig();
@@ -477,7 +477,7 @@ public class SqlFormatterSettingsState implements Serializable {
         this.indentSize = diff(resolved.getIndentSize(), baseline.getIndentSize());
         this.useTabs = diff(resolved.isUseTabs(), baseline.isUseTabs());
         this.maxLineLength = diff(resolved.getMaxLineLength(), baseline.getMaxLineLength());
-        this.preserveBlankLines = diff(resolved.isPreserveBlankLines(), false);
+        this.preserveBlankLines = null;
         this.keywordCase = diffEnumName(resolved.getKeywordCase(), baseline.getKeywordCase());
         this.functionCase = diffEnumName(resolved.getFunctionCase(), baseline.getFunctionCase());
         this.dataTypeCase = diffEnumName(resolved.getDataTypeCase(), baseline.getDataTypeCase());
