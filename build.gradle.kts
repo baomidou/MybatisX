@@ -74,7 +74,40 @@ tasks.named("buildSearchableOptions").configure {
     enabled = false
 }
 
-fun recompressZipStream(input: java.io.InputStream, output: java.io.OutputStream, recompressNestedJars: Boolean) {
+val freemarkerExcludedPrefixes = listOf(
+    "freemarker/ext/jakarta/",
+    "freemarker/ext/jsp/",
+    "freemarker/ext/servlet/",
+    "freemarker/ext/xml/",
+    "freemarker/ext/jdom/",
+    "freemarker/ext/jython/",
+    "freemarker/ext/ant/",
+    "freemarker/ext/rhino/",
+    "META-INF/native-image/",
+    "META-INF/maven/"
+)
+
+val mbgExcludedPrefixes = listOf(
+    "org/mybatis/generator/runtime/kotlin/",
+    "org/mybatis/generator/ant/",
+    "META-INF/maven/"
+)
+
+fun excludedPrefixesForNestedJar(entryName: String): List<String> {
+    val fileName = entryName.substringAfterLast('/')
+    return when {
+        fileName.startsWith("freemarker-") -> freemarkerExcludedPrefixes
+        fileName.startsWith("mybatis-generator-core-") -> mbgExcludedPrefixes
+        else -> emptyList()
+    }
+}
+
+fun recompressZipStream(
+    input: java.io.InputStream,
+    output: java.io.OutputStream,
+    recompressNestedJars: Boolean,
+    excludedPrefixes: List<String> = emptyList()
+) {
     val tmpZip = File.createTempFile("mybatisx-recomp-", ".zip")
     try {
         tmpZip.outputStream().use { input.copyTo(it) }
@@ -84,6 +117,9 @@ fun recompressZipStream(input: java.io.InputStream, output: java.io.OutputStream
                 val entries = zipFile.entries()
                 while (entries.hasMoreElements()) {
                     val entry = entries.nextElement()
+                    if (excludedPrefixes.any { entry.name.startsWith(it) }) {
+                        continue
+                    }
                     val newEntry = ZipEntry(entry.name)
                     if (entry.lastModifiedTime != null) {
                         newEntry.lastModifiedTime = entry.lastModifiedTime
@@ -97,7 +133,12 @@ fun recompressZipStream(input: java.io.InputStream, output: java.io.OutputStream
                     zipFile.getInputStream(entry).use { entryStream ->
                         if (recompressNestedJars && entry.name.endsWith(".jar", ignoreCase = true)) {
                             val jarBytes = ByteArrayOutputStream()
-                            recompressZipStream(entryStream, jarBytes, false)
+                            recompressZipStream(
+                                entryStream,
+                                jarBytes,
+                                recompressNestedJars = false,
+                                excludedPrefixes = excludedPrefixesForNestedJar(entry.name)
+                            )
                             zos.write(jarBytes.toByteArray())
                         } else {
                             entryStream.copyTo(zos)
