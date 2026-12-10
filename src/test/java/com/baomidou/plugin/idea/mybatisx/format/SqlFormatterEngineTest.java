@@ -1005,8 +1005,11 @@ public class SqlFormatterEngineTest {
             wideOut.startsWith("SELECT u.id, u.user_name, u.email, u.status, u.created_at\nFROM"));
 
         String narrowOut = adaptiveFacade.formatSql(sql, null, 40).getFormattedText();
-        assertTrue("Expected SELECT list to wrap under narrow adaptive width (40):\n" + narrowOut,
-            narrowOut.contains("SELECT u.id,\n"));
+        assertEquals(
+            "SELECT u.id, u.user_name, u.email,\n    u.status, u.created_at\nFROM t_user u",
+            narrowOut
+        );
+        assertEquals(narrowOut, adaptiveFacade.formatSql(narrowOut, null, 40).getFormattedText());
 
         // FIXED: ignores runtime adaptive width and uses selectMaxLineLength
         SqlFormatterConfig fixedCfg = SqlFormatterConfig.defaults().setDialect("mysql");
@@ -1018,7 +1021,61 @@ public class SqlFormatterEngineTest {
         SqlFormatterFacade fixedFacade = new SqlFormatterFacade(fixedCfg);
 
         String fixedWideOut = fixedFacade.formatSql(sql, null, 160).getFormattedText();
-        assertTrue("Expected FIXED selectMaxLineLength=40 to wrap even with wide adaptive width 160:\n" + fixedWideOut,
-            fixedWideOut.contains("SELECT u.id,\n"));
+        assertEquals(
+            "SELECT u.id, u.user_name, u.email,\n    u.status, u.created_at\nFROM t_user u",
+            fixedWideOut
+        );
+        assertEquals(fixedWideOut, fixedFacade.formatSql(fixedWideOut, null, 160).getFormattedText());
+    }
+
+    @Test
+    public void testSelectColumnsNeverAlwaysAutoModes() {
+        String sql = "select a.id, a.train_no, a.container_owner_ship, a.container_type, a.update_time, a.create_id, a.box_id "
+            + "from (select a.id, a.train_no, a.container_owner_ship from t_box a) t";
+
+        // 1. NEVER: accumulates all SELECT fields on one line until FROM even under narrow maxLineLength
+        SqlFormatterConfig neverCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        neverCfg.getStyle().setMaxLineLength(30);
+        neverCfg.getStyle().getNewlines()
+            .setSelectColumns(SelectColumnsMode.NEVER)
+            .setSelectWidthMode(InsertWidthMode.FIXED)
+            .setSelectMaxLineLength(30);
+        SqlFormatterFacade neverFacade = new SqlFormatterFacade(neverCfg);
+        String neverOut = neverFacade.formatSql(sql).getFormattedText();
+        assertEquals(
+            "SELECT a.id, a.train_no, a.container_owner_ship, a.container_type, a.update_time, a.create_id, a.box_id\n"
+                + "FROM (\n"
+                + "    SELECT a.id, a.train_no, a.container_owner_ship\n"
+                + "    FROM t_box a\n"
+                + ") t",
+            neverOut
+        );
+        assertIdempotent(neverFacade, neverOut);
+
+        // 2. ALWAYS: every SELECT column is placed on its own line regardless of width
+        SqlFormatterConfig alwaysCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        alwaysCfg.getStyle().setMaxLineLength(200);
+        alwaysCfg.getStyle().getNewlines().setSelectColumns(SelectColumnsMode.ALWAYS);
+        SqlFormatterFacade alwaysFacade = new SqlFormatterFacade(alwaysCfg);
+        String alwaysOut = alwaysFacade.formatSql("select a.id, a.train_no, a.box_id from t_box a").getFormattedText();
+        assertEquals("SELECT a.id,\n    a.train_no,\n    a.box_id\nFROM t_box a", alwaysOut);
+        assertIdempotent(alwaysFacade, alwaysOut);
+
+        // 3. AUTO with alignAliases + BEFORE comma: multi-column lines pack greedily without misaligning AS
+        SqlFormatterConfig autoAliasCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        autoAliasCfg.getStyle().getAlignment().setAliases(true);
+        autoAliasCfg.getStyle().getNewlines()
+            .setSelectColumns(SelectColumnsMode.AUTO)
+            .setSelectWidthMode(InsertWidthMode.FIXED)
+            .setSelectMaxLineLength(45)
+            .setCommaPosition(CommaPosition.BEFORE);
+        SqlFormatterFacade autoAliasFacade = new SqlFormatterFacade(autoAliasCfg);
+        String aliasSql = "select a.id as id, a.train_no as trainNo, a.box_id as boxId from t_box a";
+        String aliasOut = autoAliasFacade.formatSql(aliasSql).getFormattedText();
+        assertEquals(
+            "SELECT a.id AS id, a.train_no AS trainNo\n    , a.box_id AS boxId\nFROM t_box a",
+            aliasOut
+        );
+        assertIdempotent(autoAliasFacade, aliasOut);
     }
 }

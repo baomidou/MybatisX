@@ -1548,48 +1548,7 @@ public final class SqlFormatterEngine {
 
     private static boolean shouldExpandSelectColumns(List<SqlToken> tokens, int selectIdx, int baseDepth,
                                                    ResolvedFormatConfig config, int selectMaxLen) {
-        SelectColumnsMode mode = config.getSelectColumns();
-        if (mode == SelectColumnsMode.ALWAYS) {
-            return true;
-        }
-        if (mode == SelectColumnsMode.NEVER) {
-            return false;
-        }
-        // AUTO: inspect normalized length of the projection list until FROM / end at same depth
-        int depth = baseDepth;
-        int commaCount = 0;
-        int estimatedLength = "SELECT ".length() + baseDepth * config.indentDisplayWidth();
-        for (int i = selectIdx + 1; i < tokens.size(); i++) {
-            SqlToken t = tokens.get(i);
-            if (t.getType() == SqlTokenType.LINE_COMMENT
-                || t.getType() == SqlTokenType.MYBATIS_BLOCK_TAG
-                || t.getType() == SqlTokenType.MYBATIS_TAG_OPEN) {
-                return true;
-            }
-            if (t.getType() == SqlTokenType.MYBATIS_TAG_CLOSE) {
-                continue;
-            }
-            if (t.getType() == SqlTokenType.LPAREN) {
-                depth++;
-            } else if (t.getType() == SqlTokenType.RPAREN) {
-                if (depth == baseDepth) {
-                    break;
-                }
-                depth--;
-            } else if (depth == baseDepth) {
-                if (t.getType() == SqlTokenType.KEYWORD && MAJOR_CLAUSES.contains(t.upperText())) {
-                    break;
-                }
-                if (t.getType() == SqlTokenType.COMMA) {
-                    commaCount++;
-                }
-            }
-            estimatedLength += t.getText().length() + 1;
-            if (selectMaxLen > 0 && estimatedLength > selectMaxLen) {
-                return true;
-            }
-        }
-        return commaCount > 0 && selectMaxLen > 0 && estimatedLength > selectMaxLen;
+        return config.getSelectColumns() == SelectColumnsMode.ALWAYS;
     }
 
     private static boolean shouldBreakOnComma(ScopeState scope, boolean atScopeTopLevel, SqlToken next, ResolvedFormatConfig config) {
@@ -1656,6 +1615,10 @@ public final class SqlFormatterEngine {
         List<LogicalLine> result = new ArrayList<>(lines.size());
         for (LogicalLine line : lines) {
             if (line.kind == LineKind.BLOCK_MARKER || line.kind == LineKind.DYNAMIC_TAG || line.bodyTokens.size() <= 1) {
+                result.add(line);
+                continue;
+            }
+            if (line.clause == ClauseKind.SELECT && config.getSelectColumns() == SelectColumnsMode.NEVER) {
                 result.add(line);
                 continue;
             }
@@ -2225,6 +2188,30 @@ public final class SqlFormatterEngine {
         return -1;
     }
 
+    private static boolean hasAnyMultiColumnSelectLine(List<LogicalLine> lines, List<Integer> groupIndices) {
+        for (int lineIdx : groupIndices) {
+            List<RenderedToken> tokens = lines.get(lineIdx).bodyTokens;
+            int depth = lines.get(lineIdx).initialParenDepth;
+            boolean sawTopComma = false;
+            for (RenderedToken t : tokens) {
+                if (t.type == SqlTokenType.LINE_COMMENT || t.type == SqlTokenType.BLOCK_COMMENT) {
+                    continue;
+                }
+                if (sawTopComma) {
+                    return true;
+                }
+                if (t.type == SqlTokenType.LPAREN) {
+                    depth++;
+                } else if (t.type == SqlTokenType.RPAREN && depth > 0) {
+                    depth--;
+                } else if (depth == 0 && t.type == SqlTokenType.COMMA) {
+                    sawTopComma = true;
+                }
+            }
+        }
+        return false;
+    }
+
     private static void applyAliasAlignment(List<LogicalLine> lines, List<String> bodyStrings) {
         int i = 0;
         while (i < lines.size()) {
@@ -2256,7 +2243,7 @@ public final class SqlFormatterEngine {
                 scan++;
             }
             i = Math.max(i + 1, scan);
-            if (groupIndices.size() < 2) {
+            if (groupIndices.size() < 2 || hasAnyMultiColumnSelectLine(lines, groupIndices)) {
                 continue;
             }
             // Find max expression length before " AS " in groupIndices
