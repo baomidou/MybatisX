@@ -10,24 +10,24 @@
         {
           "type": "string",
           "enum": [
-            "ansi",
-            "mysql",
-            "postgresql",
-            "sqlserver",
-            "oracle",
-            "sqlite",
-            "bigquery",
-            "snowflake",
-            "mariadb",
-            "tidb",
-            "postgres",
-            "pg",
-            "pgsql",
-            "mssql",
-            "tsql",
-            "sql_server",
-            "plsql",
-            "bq"
+            "ANSI",
+            "MYSQL",
+            "POSTGRESQL",
+            "SQLSERVER",
+            "ORACLE",
+            "SQLITE",
+            "BIGQUERY",
+            "SNOWFLAKE",
+            "MARIADB",
+            "TIDB",
+            "POSTGRES",
+            "PG",
+            "PGSQL",
+            "MSSQL",
+            "TSQL",
+            "SQL_SERVER",
+            "PLSQL",
+            "BQ"
           ]
         },
         {
@@ -37,25 +37,25 @@
     },
     "caseOption": {
       "type": "string",
-      "enum": ["upper", "lower", "preserve"]
+      "enum": ["UPPER", "LOWER", "PRESERVE"]
     },
     "wrapMode": {
       "type": "string",
-      "enum": ["always", "never", "auto"]
+      "enum": ["ALWAYS", "NEVER", "AUTO"]
     },
     "widthMode": {
       "type": "string",
-      "enum": ["adaptive", "fixed"]
+      "enum": ["ADAPTIVE", "FIXED"]
     },
     "tagBodyIndent": {
       "type": "string",
-      "enum": ["indent", "align"]
+      "enum": ["INDENT", "ALIGN"]
     }
   },
   "properties": {
     "dialect": {
       "$ref": "#/definitions/dialectName",
-      "default": "ansi",
+      "default": "ANSI",
       "description": "SQL dialect used for lexing and formatting (built-in dialect, alias, or custom dialect name)."
     },
     "customDialects": {
@@ -67,7 +67,7 @@
         "properties": {
           "extends": {
             "$ref": "#/definitions/dialectName",
-            "description": "Base dialect to extend from (default: ansi)."
+            "description": "Base dialect to extend from (default: ANSI)."
           },
           "extendsDialect": {
             "$ref": "#/definitions/dialectName",
@@ -114,9 +114,9 @@
       "properties": {
         "preset": {
           "type": "string",
-          "enum": ["standard", "compact", "aligned"],
-          "default": "standard",
-          "description": "Base style preset (standard, compact, or aligned)."
+          "enum": ["STANDARD", "COMPACT", "ALIGNED"],
+          "default": "STANDARD",
+          "description": "Base style preset (STANDARD, COMPACT, or ALIGNED)."
         },
         "indentSize": {
           "type": "integer",
@@ -144,8 +144,8 @@
         },
         "semicolon": {
           "type": "string",
-          "enum": ["preserve", "always", "never"],
-          "default": "preserve",
+          "enum": ["PRESERVE", "ALWAYS", "NEVER"],
+          "default": "PRESERVE",
           "description": "Whether to preserve, always keep, or remove trailing semicolons."
         },
         "case": {
@@ -155,7 +155,7 @@
           "properties": {
             "keywords": {
               "$ref": "#/definitions/caseOption",
-              "description": "Casing rule for SQL keywords (upper, lower, preserve)."
+              "description": "Casing rule for SQL keywords (UPPER, LOWER, PRESERVE)."
             },
             "functions": {
               "$ref": "#/definitions/caseOption",
@@ -182,11 +182,11 @@
             },
             "selectColumns": {
               "$ref": "#/definitions/wrapMode",
-              "description": "Line wrapping mode for SELECT column lists (always, never, auto)."
+              "description": "Line wrapping mode for SELECT column lists (ALWAYS, NEVER, AUTO)."
             },
             "selectWidthMode": {
               "$ref": "#/definitions/widthMode",
-              "description": "Choose editor viewport adaptive width or fixed width when selectColumns is auto."
+              "description": "Choose editor viewport adaptive width or fixed width when selectColumns is AUTO."
             },
             "selectMaxLineLength": {
               "type": "integer",
@@ -196,11 +196,11 @@
             },
             "insertColumns": {
               "$ref": "#/definitions/wrapMode",
-              "description": "Line wrapping mode for INSERT column and VALUES lists (always, never, auto)."
+              "description": "Line wrapping mode for INSERT column and VALUES lists (ALWAYS, NEVER, AUTO)."
             },
             "insertWidthMode": {
               "$ref": "#/definitions/widthMode",
-              "description": "Choose editor viewport adaptive width or fixed width when insertColumns is auto."
+              "description": "Choose editor viewport adaptive width or fixed width when insertColumns is AUTO."
             },
             "insertMaxLineLength": {
               "type": "integer",
@@ -210,8 +210,8 @@
             },
             "commaPosition": {
               "type": "string",
-              "enum": ["after", "before"],
-              "description": "Place commas at the end of a line (after) or at the start of the next line (before)."
+              "enum": ["AFTER", "BEFORE"],
+              "description": "Place commas at the end of a line (AFTER) or at the start of the next line (BEFORE)."
             },
             "joinBreak": {
               "type": "boolean",
@@ -223,7 +223,7 @@
             },
             "logicalOperator": {
               "type": "string",
-              "enum": ["before", "after"],
+              "enum": ["BEFORE", "AFTER"],
               "description": "Place AND/OR logical operators before or after line breaks."
             },
             "subqueryNewline": {
@@ -236,13 +236,13 @@
             },
             "functionCallWrap": {
               "$ref": "#/definitions/wrapMode",
-              "description": "Controls line wrapping inside function calls (auto wraps when exceeding functionCallMaxLength)."
+              "description": "Controls line wrapping inside function calls (AUTO wraps when exceeding functionCallMaxLength)."
             },
             "functionCallMaxLength": {
               "type": "integer",
               "minimum": 10,
               "maximum": 500,
-              "description": "Maximum length of a function call kept on a single line when functionCallWrap is auto (10-500)."
+              "description": "Maximum length of a function call kept on a single line when functionCallWrap is AUTO (10-500)."
             }
           }
         },
@@ -253,8 +253,8 @@
           "properties": {
             "keywords": {
               "type": "string",
-              "enum": ["none", "left", "right"],
-              "description": "River-align major SQL keywords (none, left, or right)."
+              "enum": ["NONE", "LEFT", "RIGHT"],
+              "description": "River-align major SQL keywords (NONE, LEFT, or RIGHT)."
             },
             "aliases": {
               "type": "boolean",
@@ -266,12 +266,12 @@
             },
             "parenOpen": {
               "type": "string",
-              "enum": ["after_opening", "newline_indent", "line_start_indent"],
+              "enum": ["AFTER_OPENING", "NEWLINE_INDENT", "LINE_START_INDENT"],
               "description": "How content after an opening parenthesis '(' is indented."
             },
             "parenClose": {
               "type": "string",
-              "enum": ["line_start", "with_opening"],
+              "enum": ["LINE_START", "WITH_OPENING"],
               "description": "How a closing parenthesis ')' aligns with its opening line or '('."
             }
           }
@@ -295,18 +295,18 @@
         },
         "dynamicTagAlignment": {
           "type": "string",
-          "enum": ["leftmost", "with_sql"],
-          "default": "with_sql",
+          "enum": ["LEFTMOST", "WITH_SQL"],
+          "default": "WITH_SQL",
           "description": "How MyBatis dynamic tags (<if>, <where>, ...) align relative to SQL."
         },
         "branchTagBodyIndent": {
           "$ref": "#/definitions/tagBodyIndent",
-          "default": "indent",
+          "default": "INDENT",
           "description": "Indentation of SQL inside <if>, <when>, <otherwise>, and <foreach> tags."
         },
         "containerTagBodyIndent": {
           "$ref": "#/definitions/tagBodyIndent",
-          "default": "indent",
+          "default": "INDENT",
           "description": "Indentation of content inside <where>, <set>, <trim>, <choose>, and <selectKey> tags."
         },
         "formatAnnotationSql": {
@@ -316,8 +316,8 @@
         },
         "annotationSqlStyle": {
           "type": "string",
-          "enum": ["preserve", "text_block", "string_array", "string_concat"],
-          "default": "preserve",
+          "enum": ["PRESERVE", "TEXT_BLOCK", "STRING_ARRAY", "STRING_CONCAT"],
+          "default": "PRESERVE",
           "description": "Code style used when formatting SQL inside Java annotations."
         }
       }

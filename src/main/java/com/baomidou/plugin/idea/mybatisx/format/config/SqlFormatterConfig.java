@@ -269,14 +269,14 @@ public class SqlFormatterConfig {
     public String toYaml() {
         ResolvedFormatConfig resolved = resolve();
         StringBuilder sb = new StringBuilder();
-        sb.append("dialect: ").append(yamlScalar(resolved.getDialect())).append('\n');
+        sb.append("dialect: ").append(yamlScalar(resolved.getDialect().toUpperCase(Locale.ROOT))).append('\n');
         if (!resolved.getCustomDialects().isEmpty()) {
             sb.append("customDialects:\n");
             for (Map.Entry<String, CustomDialectConfig> entry : resolved.getCustomDialects().entrySet()) {
                 CustomDialectConfig cd = entry.getValue();
                 sb.append("  ").append(yamlScalar(entry.getKey())).append(":\n");
                 if (cd.getExtendsDialect() != null && !cd.getExtendsDialect().isBlank()) {
-                    sb.append("    extends: ").append(yamlScalar(cd.getExtendsDialect())).append('\n');
+                    sb.append("    extends: ").append(yamlScalar(cd.getExtendsDialect().toUpperCase(Locale.ROOT))).append('\n');
                 }
                 if (cd.getExtraKeywords() != null && !cd.getExtraKeywords().isEmpty()) {
                     sb.append("    extraKeywords:\n");
@@ -311,47 +311,47 @@ public class SqlFormatterConfig {
             }
         }
         sb.append("style:\n");
-        sb.append("  preset: ").append(resolved.getPreset().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("  preset: ").append(resolved.getPreset().name()).append('\n');
         sb.append("  indentSize: ").append(resolved.getIndentSize()).append('\n');
         sb.append("  useTabs: ").append(resolved.isUseTabs()).append('\n');
         sb.append("  maxLineLength: ").append(resolved.getMaxLineLength()).append('\n');
         sb.append("  preserveBlankLines: ").append(resolved.isPreserveBlankLines()).append('\n');
         sb.append("  case:\n");
-        sb.append("    keywords: ").append(resolved.getKeywordCase().name().toLowerCase(Locale.ROOT)).append('\n');
-        sb.append("    functions: ").append(resolved.getFunctionCase().name().toLowerCase(Locale.ROOT)).append('\n');
-        sb.append("    dataTypes: ").append(resolved.getDataTypeCase().name().toLowerCase(Locale.ROOT)).append('\n');
-        sb.append("    identifiers: ").append(resolved.getIdentifierCase().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    keywords: ").append(resolved.getKeywordCase().name()).append('\n');
+        sb.append("    functions: ").append(resolved.getFunctionCase().name()).append('\n');
+        sb.append("    dataTypes: ").append(resolved.getDataTypeCase().name()).append('\n');
+        sb.append("    identifiers: ").append(resolved.getIdentifierCase().name()).append('\n');
         sb.append("  newlines:\n");
         sb.append("    majorClauses: ").append(resolved.isMajorClauses()).append('\n');
-        sb.append("    selectColumns: ").append(resolved.getSelectColumns().name().toLowerCase(Locale.ROOT)).append('\n');
-        sb.append("    selectWidthMode: ").append(resolved.getSelectWidthMode().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    selectColumns: ").append(resolved.getSelectColumns().name()).append('\n');
+        sb.append("    selectWidthMode: ").append(resolved.getSelectWidthMode().name()).append('\n');
         sb.append("    selectMaxLineLength: ").append(resolved.getSelectMaxLineLength()).append('\n');
-        sb.append("    insertColumns: ").append(resolved.getInsertColumns().name().toLowerCase(Locale.ROOT)).append('\n');
-        sb.append("    insertWidthMode: ").append(resolved.getInsertWidthMode().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    insertColumns: ").append(resolved.getInsertColumns().name()).append('\n');
+        sb.append("    insertWidthMode: ").append(resolved.getInsertWidthMode().name()).append('\n');
         sb.append("    insertMaxLineLength: ").append(resolved.getInsertMaxLineLength()).append('\n');
-        sb.append("    commaPosition: ").append(resolved.getCommaPosition().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    commaPosition: ").append(resolved.getCommaPosition().name()).append('\n');
         sb.append("    joinBreak: ").append(resolved.isJoinBreak()).append('\n');
         sb.append("    joinOnNewLine: ").append(resolved.isJoinOnNewLine()).append('\n');
-        sb.append("    logicalOperator: ").append(resolved.getLogicalOperator().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    logicalOperator: ").append(resolved.getLogicalOperator().name()).append('\n');
         sb.append("    subqueryNewline: ").append(resolved.isSubqueryNewline()).append('\n');
-        sb.append("    windowOverWrap: ").append(resolved.getWindowOverWrap().name().toLowerCase(Locale.ROOT)).append('\n');
-        sb.append("    functionCallWrap: ").append(resolved.getFunctionCallWrap().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    windowOverWrap: ").append(resolved.getWindowOverWrap().name()).append('\n');
+        sb.append("    functionCallWrap: ").append(resolved.getFunctionCallWrap().name()).append('\n');
         sb.append("    functionCallMaxLength: ").append(resolved.getFunctionCallMaxLength()).append('\n');
         sb.append("  alignment:\n");
-        sb.append("    keywords: ").append(resolved.getKeywordAlignment().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    keywords: ").append(resolved.getKeywordAlignment().name()).append('\n');
         sb.append("    aliases: ").append(resolved.isAlignAliases()).append('\n');
         sb.append("    operators: ").append(resolved.isAlignOperators()).append('\n');
-        sb.append("    parenOpen: ").append(resolved.getParenOpenAlignment().name().toLowerCase(Locale.ROOT)).append('\n');
-        sb.append("    parenClose: ").append(resolved.getParenCloseAlignment().name().toLowerCase(Locale.ROOT)).append('\n');
-        sb.append("  semicolon: ").append(resolved.getSemicolon().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("    parenOpen: ").append(resolved.getParenOpenAlignment().name()).append('\n');
+        sb.append("    parenClose: ").append(resolved.getParenCloseAlignment().name()).append('\n');
+        sb.append("  semicolon: ").append(resolved.getSemicolon().name()).append('\n');
         sb.append("mybatis:\n");
         sb.append("  preservePlaceholders: ").append(resolved.isPreservePlaceholders()).append('\n');
         sb.append("  formatDynamicTags: ").append(resolved.isFormatDynamicTags()).append('\n');
-        sb.append("  dynamicTagAlignment: ").append(resolved.getDynamicTagAlignment().name().toLowerCase(Locale.ROOT)).append('\n');
-        sb.append("  branchTagBodyIndent: ").append(resolved.getBranchTagBodyIndent().name().toLowerCase(Locale.ROOT)).append('\n');
-        sb.append("  containerTagBodyIndent: ").append(resolved.getContainerTagBodyIndent().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("  dynamicTagAlignment: ").append(resolved.getDynamicTagAlignment().name()).append('\n');
+        sb.append("  branchTagBodyIndent: ").append(resolved.getBranchTagBodyIndent().name()).append('\n');
+        sb.append("  containerTagBodyIndent: ").append(resolved.getContainerTagBodyIndent().name()).append('\n');
         sb.append("  formatAnnotationSql: ").append(resolved.isFormatAnnotationSql()).append('\n');
-        sb.append("  annotationSqlStyle: ").append(resolved.getAnnotationSqlStyle().name().toLowerCase(Locale.ROOT)).append('\n');
+        sb.append("  annotationSqlStyle: ").append(resolved.getAnnotationSqlStyle().name()).append('\n');
         return sb.toString();
     }
 

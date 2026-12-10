@@ -1,4 +1,10 @@
 <idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <completion.contributor id="baomidou.SqlFormatJsonCompletionContributor"
+                                language="JSON"
+                                order="first"
+                                implementationClass="com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatCompletionContributor"/>
+    </extensions>
     <extensions defaultExtensionNs="JavaScript.JsonSchema">
         <ProviderFactory
             implementation="com.baomidou.plugin.idea.mybatisx.generate.typemapping.TypeMappingJsonSchemaProviderFactory"/>

@@ -1,5 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.format.config;
 
+import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.setting.PluginLanguage;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.jetbrains.jsonSchema.extension.JsonSchemaFileProvider;
@@ -37,9 +39,14 @@ public class SqlFormatJsonSchemaProviderFactory implements JsonSchemaProviderFac
 
             @Override
             public @Nullable VirtualFile getSchemaFile() {
+                boolean isZh = MybatisXBundle.resolveEffectiveLanguage(MybatisXBundle.getConfiguredLanguage())
+                    == PluginLanguage.CHINESE;
+                String resourcePath = isZh
+                    ? "/schemas/sqlformat.schema.zh_CN.json"
+                    : "/schemas/sqlformat.schema.json";
                 return JsonSchemaProviderFactory.getResourceFile(
                     SqlFormatJsonSchemaProviderFactory.class,
-                    "/schemas/sqlformat.schema.json"
+                    resourcePath
                 );
             }
 

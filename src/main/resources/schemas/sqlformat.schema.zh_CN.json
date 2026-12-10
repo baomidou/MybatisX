@@ -1,0 +1,326 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "MyBatisX SQL 格式化配置文件",
+  "description": ".sqlformat / .sqlformat.yml / .sqlformat.yaml / .sqlformat.json 配置约束",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "dialectName": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "ANSI",
+            "MYSQL",
+            "POSTGRESQL",
+            "SQLSERVER",
+            "ORACLE",
+            "SQLITE",
+            "BIGQUERY",
+            "SNOWFLAKE",
+            "MARIADB",
+            "TIDB",
+            "POSTGRES",
+            "PG",
+            "PGSQL",
+            "MSSQL",
+            "TSQL",
+            "SQL_SERVER",
+            "PLSQL",
+            "BQ"
+          ]
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "caseOption": {
+      "type": "string",
+      "enum": ["UPPER", "LOWER", "PRESERVE"]
+    },
+    "wrapMode": {
+      "type": "string",
+      "enum": ["ALWAYS", "NEVER", "AUTO"]
+    },
+    "widthMode": {
+      "type": "string",
+      "enum": ["ADAPTIVE", "FIXED"]
+    },
+    "tagBodyIndent": {
+      "type": "string",
+      "enum": ["INDENT", "ALIGN"]
+    }
+  },
+  "properties": {
+    "dialect": {
+      "$ref": "#/definitions/dialectName",
+      "default": "ANSI",
+      "description": "用于词法识别与格式化的 SQL 方言（支持内置方言、别名或 customDialects 中定义的自定义方言）。"
+    },
+    "customDialects": {
+      "type": "object",
+      "description": "自定义 SQL 方言配置，可基于内置方言扩展关键字、函数和引号规则。",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "extends": {
+            "$ref": "#/definitions/dialectName",
+            "description": "继承的基础方言名称（默认为 ANSI）。"
+          },
+          "extendsDialect": {
+            "$ref": "#/definitions/dialectName",
+            "description": "'extends' 的别名，指定继承的基础方言。"
+          },
+          "extraKeywords": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "该方言额外识别的 SQL 关键字列表。"
+          },
+          "extraFunctions": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "该方言额外识别的 SQL 函数名列表。"
+          },
+          "extraDataTypes": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "该方言额外识别的 SQL 数据类型列表。"
+          },
+          "identifierQuote": {
+            "type": "string",
+            "description": "标识符引号字符或成对符号（如 \"、`、[]）。"
+          },
+          "stringQuote": {
+            "type": "string",
+            "description": "字符串字面量引号字符（如 ' 或 \"）。"
+          },
+          "supportsDollarQuotedStrings": {
+            "type": "boolean",
+            "description": "是否支持 PostgreSQL 风格的 $$...$$ 美元符号字符串。"
+          },
+          "supportsHashLineComment": {
+            "type": "boolean",
+            "description": "是否支持 # 开头的单行注释（如 MySQL）。"
+          }
+        }
+      }
+    },
+    "style": {
+      "type": "object",
+      "description": "SQL 格式化排版风格配置。",
+      "additionalProperties": false,
+      "properties": {
+        "preset": {
+          "type": "string",
+          "enum": ["STANDARD", "COMPACT", "ALIGNED"],
+          "default": "STANDARD",
+          "description": "基础风格预设（STANDARD 标准、COMPACT 紧凑、ALIGNED 对齐）。"
+        },
+        "indentSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16,
+          "default": 2,
+          "description": "每级缩进的空格数（1-16）。"
+        },
+        "useTabs": {
+          "type": "boolean",
+          "default": false,
+          "description": "使用制表符 (Tab) 代替空格进行缩进。"
+        },
+        "maxLineLength": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 500,
+          "default": 120,
+          "description": "单行目标最大长度，超出后触发换行（20-500）。"
+        },
+        "preserveBlankLines": {
+          "type": "boolean",
+          "default": false,
+          "description": "保留 SQL 语句内部的空行（连续空行最多保留 1 行）。"
+        },
+        "semicolon": {
+          "type": "string",
+          "enum": ["PRESERVE", "ALWAYS", "NEVER"],
+          "default": "PRESERVE",
+          "description": "控制语句末尾分号的保留（PRESERVE）、强制保留（ALWAYS）或移除（NEVER）。"
+        },
+        "case": {
+          "type": "object",
+          "description": "关键字、函数、数据类型与标识符的大小写转换规则。",
+          "additionalProperties": false,
+          "properties": {
+            "keywords": {
+              "$ref": "#/definitions/caseOption",
+              "description": "SQL 关键字大小写规则（UPPER、LOWER、PRESERVE）。"
+            },
+            "functions": {
+              "$ref": "#/definitions/caseOption",
+              "description": "SQL 函数名（如 COUNT、COALESCE）的大小写转换规则。"
+            },
+            "dataTypes": {
+              "$ref": "#/definitions/caseOption",
+              "description": "SQL 数据类型（如 VARCHAR、BIGINT）的大小写转换规则。"
+            },
+            "identifiers": {
+              "$ref": "#/definitions/caseOption",
+              "description": "表名与列名等标识符的大小写转换规则。"
+            }
+          }
+        },
+        "newlines": {
+          "type": "object",
+          "description": "换行与折行规则。",
+          "additionalProperties": false,
+          "properties": {
+            "majorClauses": {
+              "type": "boolean",
+              "description": "是否在主要 SQL 子句（SELECT、FROM、WHERE 等）前自动换行。"
+            },
+            "selectColumns": {
+              "$ref": "#/definitions/wrapMode",
+              "description": "SELECT 查询列的换行模式（ALWAYS 总是、NEVER 从不、AUTO 自动）。"
+            },
+            "selectWidthMode": {
+              "$ref": "#/definitions/widthMode",
+              "description": "SELECT 列设为 AUTO 时，按编辑器宽度自适应（ADAPTIVE）或固定宽度（FIXED）。"
+            },
+            "selectMaxLineLength": {
+              "type": "integer",
+              "minimum": 20,
+              "maximum": 500,
+              "description": "SELECT 语句的固定换行宽度（20-500），无活动编辑器时也用作回退宽度。"
+            },
+            "insertColumns": {
+              "$ref": "#/definitions/wrapMode",
+              "description": "INSERT 字段与 VALUES 列表的换行模式（ALWAYS、NEVER、AUTO）。"
+            },
+            "insertWidthMode": {
+              "$ref": "#/definitions/widthMode",
+              "description": "INSERT 列设为 AUTO 时，按编辑器宽度自适应（ADAPTIVE）或固定宽度（FIXED）。"
+            },
+            "insertMaxLineLength": {
+              "type": "integer",
+              "minimum": 20,
+              "maximum": 500,
+              "description": "INSERT 语句的固定换行宽度（20-500），无活动编辑器时也用作回退宽度。"
+            },
+            "commaPosition": {
+              "type": "string",
+              "enum": ["AFTER", "BEFORE"],
+              "description": "逗号放在行尾（AFTER）还是下一行行首（BEFORE）。"
+            },
+            "joinBreak": {
+              "type": "boolean",
+              "description": "是否在 JOIN 子句前自动换行。"
+            },
+            "joinOnNewLine": {
+              "type": "boolean",
+              "description": "是否在 JOIN 的 ON 条件前单独换行。"
+            },
+            "logicalOperator": {
+              "type": "string",
+              "enum": ["BEFORE", "AFTER"],
+              "description": "AND/OR 逻辑运算符放在下一行行首（BEFORE）还是当前行行尾（AFTER）。"
+            },
+            "subqueryNewline": {
+              "type": "boolean",
+              "description": "括号内的子查询是否换行缩进。"
+            },
+            "windowOverWrap": {
+              "$ref": "#/definitions/wrapMode",
+              "description": "控制窗口函数 OVER (...) 子句内的换行方式。"
+            },
+            "functionCallWrap": {
+              "$ref": "#/definitions/wrapMode",
+              "description": "控制函数调用（如 CONCAT(...)）内的换行方式，AUTO 仅在超出长度阈值时换行。"
+            },
+            "functionCallMaxLength": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 500,
+              "description": "函数调用换行为 AUTO 时，保持单行的最大长度（10-500）。"
+            }
+          }
+        },
+        "alignment": {
+          "type": "object",
+          "description": "纵向对齐与括号缩进规则。",
+          "additionalProperties": false,
+          "properties": {
+            "keywords": {
+              "type": "string",
+              "enum": ["NONE", "LEFT", "RIGHT"],
+              "description": "主要 SQL 关键字的纵向对齐方式（NONE 不对齐、LEFT 左对齐、RIGHT 右对齐）。"
+            },
+            "aliases": {
+              "type": "boolean",
+              "description": "是否纵向对齐 SELECT 列中的 AS 别名。"
+            },
+            "operators": {
+              "type": "boolean",
+              "description": "是否纵向对齐条件中的比较运算符（=、<>、>= 等）。"
+            },
+            "parenOpen": {
+              "type": "string",
+              "enum": ["AFTER_OPENING", "NEWLINE_INDENT", "LINE_START_INDENT"],
+              "description": "开括号 '(' 后内容（含子查询）的换行与缩进方式。"
+            },
+            "parenClose": {
+              "type": "string",
+              "enum": ["LINE_START", "WITH_OPENING"],
+              "description": "闭括号 ')' 与开括号所在行首（LINE_START）还是与 '(' 纵向对齐（WITH_OPENING）。"
+            }
+          }
+        }
+      }
+    },
+    "mybatis": {
+      "type": "object",
+      "description": "MyBatis XML 动态标签与 Java 注解 SQL 格式化配置。",
+      "additionalProperties": false,
+      "properties": {
+        "preservePlaceholders": {
+          "type": "boolean",
+          "default": true,
+          "description": "原样保留 #{...} 和 ${...} 占位符，不规范化其内部空格。"
+        },
+        "formatDynamicTags": {
+          "type": "boolean",
+          "default": true,
+          "description": "是否格式化 MyBatis 动态 XML 标签（<if>、<where>、<foreach> 等）内的 SQL。"
+        },
+        "dynamicTagAlignment": {
+          "type": "string",
+          "enum": ["LEFTMOST", "WITH_SQL"],
+          "default": "WITH_SQL",
+          "description": "MyBatis 动态标签靠最左侧（LEFTMOST）或与所在 SQL 块对齐（WITH_SQL）。"
+        },
+        "branchTagBodyIndent": {
+          "$ref": "#/definitions/tagBodyIndent",
+          "default": "INDENT",
+          "description": "<if>、<when>、<otherwise>、<foreach> 标签内部 SQL 的缩进方式。"
+        },
+        "containerTagBodyIndent": {
+          "$ref": "#/definitions/tagBodyIndent",
+          "default": "INDENT",
+          "description": "<where>、<set>、<trim>、<choose>、<selectKey> 标签内部内容的缩进方式。"
+        },
+        "formatAnnotationSql": {
+          "type": "boolean",
+          "default": true,
+          "description": "是否格式化 @Select/@Insert/@Update/@Delete 注解中的 SQL。"
+        },
+        "annotationSqlStyle": {
+          "type": "string",
+          "enum": ["PRESERVE", "TEXT_BLOCK", "STRING_ARRAY", "STRING_CONCAT"],
+          "default": "PRESERVE",
+          "description": "格式化 Java 注解 SQL 时使用的代码输出形式。"
+        }
+      }
+    }
+  }
+}

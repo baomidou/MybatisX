@@ -239,7 +239,7 @@ public class ConfigLoaderTest {
         assertEquals(SelectColumnsMode.NEVER, resolved.getFunctionCallWrap());
         assertEquals(55, resolved.getFunctionCallMaxLength());
         String exported = res.getConfig().toYaml();
-        assertTrue(exported.contains("functionCallWrap: never"));
+        assertTrue(exported.contains("functionCallWrap: NEVER"));
         assertTrue(exported.contains("functionCallMaxLength: 55"));
 
         String invalidYaml = """

@@ -1,5 +1,9 @@
 package com.baomidou.plugin.idea.mybatisx.format;
 
+import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
+import com.baomidou.plugin.idea.mybatisx.setting.PluginLanguage;
+import com.intellij.codeInsight.lookup.LookupElement;
+import com.intellij.codeInsight.lookup.LookupElementPresentation;
 import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.psi.PsiFile;
@@ -8,9 +12,9 @@ import com.intellij.testFramework.fixtures.BasePlatformTestCase;
 import java.util.List;
 
 /**
- * Verifies that {@code .sqlformat} is associated with YAML and that JSON Schema
- * auto-completion works for {@code .sqlformat}, {@code .sqlformat.yml}, {@code .sqlformat.yaml},
- * and {@code .sqlformat.json}.
+ * Verifies that {@code .sqlformat} is associated with YAML and that localized auto-completion
+ * with uppercase enum/dialect values and meanings works for {@code .sqlformat}, {@code .sqlformat.yml},
+ * {@code .sqlformat.yaml}, and {@code .sqlformat.json}.
  */
 public class SqlFormatCompletionTest extends BasePlatformTestCase {
 
@@ -25,50 +29,81 @@ public class SqlFormatCompletionTest extends BasePlatformTestCase {
     }
 
     public void testSqlFormatAssociatedWithYaml() {
-        PsiFile file = myFixture.configureByText(".sqlformat", "dialect: mysql\n");
+        PsiFile file = myFixture.configureByText(".sqlformat", "dialect: MYSQL\n");
         assertEquals("YAML", file.getFileType().getName());
     }
 
-    public void testRootKeyCompletion() {
-        myFixture.configureByText(".sqlformat", "<caret>");
-        myFixture.completeBasic();
-        List<String> variants = myFixture.getLookupElementStrings();
-        assertNotNull(variants);
-        assertTrue(variants.containsAll(List.of("dialect", "customDialects", "style", "mybatis")));
+    public void testRootKeyCompletionWithLocalizedMeaning() {
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        PluginLanguage previous = settings.getLanguageOption();
+        try {
+            settings.setLanguageOption(PluginLanguage.CHINESE);
+            myFixture.configureByText(".sqlformat", "<caret>");
+            LookupElement[] elements = myFixture.completeBasic();
+            assertNotNull(elements);
+            List<String> variants = myFixture.getLookupElementStrings();
+            assertNotNull(variants);
+            assertTrue(variants.containsAll(List.of("dialect", "customDialects", "style", "mybatis")));
+
+            LookupElement dialectItem = findLookup(elements, "dialect");
+            assertNotNull(dialectItem);
+            String zhTypeText = renderTypeText(dialectItem);
+            assertNotNull(zhTypeText);
+            assertTrue("Expected Chinese meaning for dialect, got: " + zhTypeText, zhTypeText.contains("方言"));
+
+            settings.setLanguageOption(PluginLanguage.ENGLISH);
+            myFixture.configureByText(".sqlformat", "<caret>");
+            LookupElement[] enElements = myFixture.completeBasic();
+            LookupElement enDialect = findLookup(enElements, "dialect");
+            assertNotNull(enDialect);
+            String enTypeText = renderTypeText(enDialect);
+            assertNotNull(enTypeText);
+            assertTrue("Expected English meaning for dialect, got: " + enTypeText, enTypeText.contains("dialect"));
+        } finally {
+            settings.setLanguageOption(previous);
+        }
     }
 
-    public void testNestedKeyAndEnumValueCompletion() {
-        myFixture.configureByText(".sqlformat",
-            "dialect: <caret>\n");
-        myFixture.completeBasic();
-        List<String> dialects = myFixture.getLookupElementStrings();
-        assertNotNull(dialects);
-        assertTrue(dialects.containsAll(List.of("ansi", "mysql", "postgresql", "oracle")));
+    public void testUppercaseEnumAndDialectCompletionWithMeaning() {
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        PluginLanguage previous = settings.getLanguageOption();
+        try {
+            settings.setLanguageOption(PluginLanguage.CHINESE);
 
-        myFixture.configureByText(".sqlformat",
-            "style:\n" +
-                "  <caret>");
-        myFixture.completeBasic();
-        List<String> styleKeys = myFixture.getLookupElementStrings();
-        assertNotNull(styleKeys);
-        assertTrue(styleKeys.containsAll(List.of("preset", "indentSize", "useTabs", "case", "newlines", "alignment")));
+            myFixture.configureByText(".sqlformat", "dialect: <caret>\n");
+            LookupElement[] dialectElements = myFixture.completeBasic();
+            List<String> dialects = myFixture.getLookupElementStrings();
+            assertNotNull(dialects);
+            assertTrue(dialects.containsAll(List.of("ANSI", "MYSQL", "POSTGRESQL", "ORACLE")));
+            assertFalse("Lowercase mysql should not be suggested", dialects.contains("mysql"));
 
-        myFixture.configureByText(".sqlformat",
-            "style:\n" +
-                "  preset: <caret>");
-        myFixture.completeBasic();
-        List<String> presets = myFixture.getLookupElementStrings();
-        assertNotNull(presets);
-        assertTrue(presets.containsAll(List.of("standard", "compact", "aligned")));
+            myFixture.configureByText(".sqlformat",
+                "style:\n" +
+                    "  preset: <caret>");
+            myFixture.completeBasic();
+            List<String> presets = myFixture.getLookupElementStrings();
+            assertNotNull(presets);
+            assertTrue(presets.containsAll(List.of("STANDARD", "COMPACT", "ALIGNED")));
+            assertFalse("Lowercase standard should not be suggested", presets.contains("standard"));
 
-        myFixture.configureByText(".sqlformat",
-            "style:\n" +
-                "  newlines:\n" +
-                "    selectColumns: <caret>");
-        myFixture.completeBasic();
-        List<String> selectColumns = myFixture.getLookupElementStrings();
-        assertNotNull(selectColumns);
-        assertTrue(selectColumns.containsAll(List.of("always", "never", "auto")));
+            myFixture.configureByText(".sqlformat",
+                "style:\n" +
+                    "  newlines:\n" +
+                    "    selectColumns: <caret>");
+            LookupElement[] selectElements = myFixture.completeBasic();
+            List<String> selectColumns = myFixture.getLookupElementStrings();
+            assertNotNull(selectColumns);
+            assertTrue(selectColumns.containsAll(List.of("ALWAYS", "NEVER", "AUTO")));
+            assertFalse("Lowercase auto should not be suggested", selectColumns.contains("auto"));
+
+            LookupElement autoElem = findLookup(selectElements, "AUTO");
+            assertNotNull(autoElem);
+            String autoMeaning = renderTypeText(autoElem);
+            assertNotNull(autoMeaning);
+            assertTrue("Expected Chinese meaning for AUTO, got: " + autoMeaning, autoMeaning.contains("自动换行"));
+        } finally {
+            settings.setLanguageOption(previous);
+        }
     }
 
     public void testSqlFormatYmlAndJsonCompletion() {
@@ -88,5 +123,23 @@ public class SqlFormatCompletionTest extends BasePlatformTestCase {
         List<String> jsonRootKeys = myFixture.getLookupElementStrings();
         assertNotNull(jsonRootKeys);
         assertTrue(jsonRootKeys.containsAll(List.of("dialect", "style", "mybatis")));
+    }
+
+    private static LookupElement findLookup(LookupElement[] elements, String lookupString) {
+        if (elements == null) {
+            return null;
+        }
+        for (LookupElement element : elements) {
+            if (lookupString.equals(element.getLookupString())) {
+                return element;
+            }
+        }
+        return null;
+    }
+
+    private static String renderTypeText(LookupElement element) {
+        LookupElementPresentation presentation = new LookupElementPresentation();
+        element.renderElement(presentation);
+        return presentation.getTypeText();
     }
 }

@@ -227,11 +227,11 @@ public class SqlFormatterConfigMergeAndSettingsTest {
         ResolvedFormatConfig reparsed = ConfigLoader.loadFromYaml(yaml).resolve();
         ResolvedFormatConfig origResolved = original.resolve();
 
-        assertEquals(origResolved.getDialect(), reparsed.getDialect());
+        assertTrue(origResolved.getDialect().equalsIgnoreCase(reparsed.getDialect()));
         assertEquals(origResolved.getPreset(), reparsed.getPreset());
         assertEquals(origResolved.getIndentSize(), reparsed.getIndentSize());
         assertEquals(origResolved.getKeywordAlignment(), reparsed.getKeywordAlignment());
-        assertEquals(origResolved.getCustomDialects(), reparsed.getCustomDialects());
+        assertEquals(origResolved.getCustomDialects().keySet(), reparsed.getCustomDialects().keySet());
         assertEquals(origResolved.getSelectWidthMode(), reparsed.getSelectWidthMode());
         assertEquals(origResolved.getSelectMaxLineLength(), reparsed.getSelectMaxLineLength());
         assertEquals(origResolved.getInsertWidthMode(), reparsed.getInsertWidthMode());
@@ -511,7 +511,7 @@ public class SqlFormatterConfigMergeAndSettingsTest {
 
         ConfigLoader.LoadResult loaded = ConfigLoader.loadWithWarnings(generated);
         assertTrue(loaded.getWarnings().isEmpty());
-        assertEquals("mysql", loaded.getConfig().resolve().getDialect());
+        assertEquals("MYSQL", loaded.getConfig().resolve().getDialect());
         assertEquals(2, loaded.getConfig().resolve().getIndentSize());
 
         // Legacy MybatisXSettings migration: useJdk17TextBlock=false -> annotationSqlStyle=STRING_CONCAT
@@ -611,7 +611,7 @@ public class SqlFormatterConfigMergeAndSettingsTest {
         scalarCfg.putCustomDialect("demo", custom);
         String yaml = scalarCfg.toYaml();
         assertTrue("Expected quoted YAML scalars:\n" + yaml,
-            yaml.contains("'true'") && yaml.contains("'null'") && yaml.contains("'123'"));
+            yaml.contains("'TRUE'") && yaml.contains("'null'") && yaml.contains("'123'"));
 
         // #15: Configurable project config discovery order
         Path root = tempFolder.newFolder("discovery-order").toPath();

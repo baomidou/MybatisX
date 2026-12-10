@@ -1,5 +1,9 @@
 <idea-plugin>
     <extensions defaultExtensionNs="com.intellij">
         <fileType name="YAML" fileNames=".sqlformat"/>
+        <completion.contributor id="baomidou.SqlFormatYamlCompletionContributor"
+                                language="yaml"
+                                order="first"
+                                implementationClass="com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatCompletionContributor"/>
     </extensions>
 </idea-plugin>
