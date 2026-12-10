@@ -1304,16 +1304,10 @@ public class SqlFormatterConfig {
         }
 
         /**
-         * Resolves the effective max line length for SELECT projection lists when {@code selectColumns} is {@code AUTO},
-         * given an optional runtime editor viewport width in columns.
+         * Resolves the effective max line length for SELECT projection lists when {@code selectColumns} is {@code AUTO}.
+         * Unified to use {@code style.maxLineLength} for deterministic team-wide formatting.
          */
         public int resolveEffectiveSelectWidth(Integer adaptiveWidthColumns) {
-            if (selectWidthMode == InsertWidthMode.FIXED) {
-                return selectMaxLineLength;
-            }
-            if (adaptiveWidthColumns != null && adaptiveWidthColumns >= 20) {
-                return adaptiveWidthColumns;
-            }
             return maxLineLength;
         }
 
@@ -1330,16 +1324,10 @@ public class SqlFormatterConfig {
         }
 
         /**
-         * Resolves the effective max line length for INSERT statements/tuples given an optional
-         * runtime editor viewport width in columns.
+         * Resolves the effective max line length for INSERT statements/tuples.
+         * Unified to use {@code style.maxLineLength} for deterministic team-wide formatting.
          */
         public int resolveEffectiveInsertWidth(Integer adaptiveWidthColumns) {
-            if (insertWidthMode == InsertWidthMode.FIXED) {
-                return insertMaxLineLength;
-            }
-            if (adaptiveWidthColumns != null && adaptiveWidthColumns >= 20) {
-                return adaptiveWidthColumns;
-            }
             return maxLineLength;
         }
 

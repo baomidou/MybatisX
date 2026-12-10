@@ -176,37 +176,42 @@ public class SqlFormatterEngineTest {
         String insertSql = "insert into t_blog(id, title, content, money, age, create_time) "
             + "values (#{id,jdbcType=NUMERIC}, coalesce(#{title,jdbcType=VARCHAR}, 'untitled'), #{content,jdbcType=VARCHAR}, #{money,jdbcType=DECIMAL}, #{age,jdbcType=NUMERIC}, #{createTime,jdbcType=TIMESTAMP})";
 
-        // Default mode is ADAPTIVE; disable functionCallWrap here to isolate INSERT/VALUES width wrapping
-        SqlFormatterConfig adaptiveCfg = SqlFormatterConfig.defaults();
-        adaptiveCfg.getStyle().getNewlines().setFunctionCallWrap(SelectColumnsMode.NEVER);
-        SqlFormatterFacade adaptiveFacade = new SqlFormatterFacade(adaptiveCfg);
+        // Narrow maxLineLength (60 cols): wraps both INSERT column list and VALUES list, ignoring adaptive viewport width (220)
+        SqlFormatterConfig narrowCfg = SqlFormatterConfig.defaults();
+        narrowCfg.getStyle().setMaxLineLength(60);
+        narrowCfg.getStyle().getNewlines().setFunctionCallWrap(SelectColumnsMode.NEVER);
+        SqlFormatterFacade narrowFacade = new SqlFormatterFacade(narrowCfg);
         assertEquals(InsertWidthMode.ADAPTIVE, SqlFormatterFacade.createDefault().getConfig().getInsertWidthMode());
 
-        // Narrow adaptive viewport width (60 cols): wraps both INSERT column list and VALUES list, never splitting inside COALESCE(...)
-        String narrow = adaptiveFacade.formatSql(insertSql, null, 60).getFormattedText();
+        String narrow = narrowFacade.formatSql(insertSql, null, 220).getFormattedText();
         assertTrue(narrow.contains("INSERT INTO t_blog("));
         assertTrue(narrow.contains("\n    "));
         assertTrue(narrow.contains("COALESCE(#{title,jdbcType=VARCHAR}, 'untitled'),"));
         for (String line : narrow.split("\n")) {
             assertTrue("Line exceeded 60 chars: " + line, line.length() <= 60);
         }
-        assertEquals(narrow, adaptiveFacade.formatSql(narrow, null, 60).getFormattedText());
+        assertEquals(narrow, narrowFacade.formatSql(narrow, null, 220).getFormattedText());
 
-        // Wide adaptive viewport width (220 cols): keeps INSERT and VALUES on compact single lines
-        String wide = adaptiveFacade.formatSql(insertSql, null, 220).getFormattedText();
+        // Wide maxLineLength (220 cols): keeps INSERT and VALUES on compact single lines even with narrow viewport (60)
+        SqlFormatterConfig wideCfg = SqlFormatterConfig.defaults();
+        wideCfg.getStyle().setMaxLineLength(220);
+        wideCfg.getStyle().getNewlines().setFunctionCallWrap(SelectColumnsMode.NEVER);
+        SqlFormatterFacade wideFacade = new SqlFormatterFacade(wideCfg);
+        String wide = wideFacade.formatSql(insertSql, null, 60).getFormattedText();
         assertEquals(2, wide.split("\n").length);
 
-        // FIXED mode ignores runtime adaptive width and uses insertMaxLineLength
+        // maxLineLength (75 cols) also governs INSERT/VALUES regardless of insertMaxLineLength
         SqlFormatterConfig fixedCfg = SqlFormatterConfig.defaults();
+        fixedCfg.getStyle().setMaxLineLength(75);
         fixedCfg.getStyle().getNewlines()
             .setInsertWidthMode(InsertWidthMode.FIXED)
-            .setInsertMaxLineLength(75)
+            .setInsertMaxLineLength(200)
             .setFunctionCallWrap(SelectColumnsMode.NEVER);
         SqlFormatterFacade fixedFacade = new SqlFormatterFacade(fixedCfg);
         String fixedOut = fixedFacade.formatSql(insertSql, null, 220).getFormattedText();
-        assertTrue("FIXED(75) should ignore adaptive=220 and wrap VALUES", fixedOut.split("\n").length > 2);
+        assertTrue("maxLineLength(75) should ignore adaptive=220 and wrap VALUES", fixedOut.split("\n").length > 2);
         for (String line : fixedOut.split("\n")) {
-            assertTrue("Fixed line exceeded 75 chars: " + line, line.length() <= 75);
+            assertTrue("Line exceeded 75 chars: " + line, line.length() <= 75);
         }
         assertEquals(fixedOut, fixedFacade.formatSql(fixedOut, null, 220).getFormattedText());
 
@@ -227,10 +232,9 @@ public class SqlFormatterEngineTest {
             .setKeywords(KeywordAlignment.RIGHT)
             .setParenOpen(ParenOpenAlignment.NEWLINE_INDENT);
         alignedCfg.getStyle().getCaseConfig().setKeywords(CaseOption.LOWER);
+        alignedCfg.getStyle().setMaxLineLength(20);
         alignedCfg.getStyle().getNewlines()
             .setCommaPosition(CommaPosition.BEFORE)
-            .setInsertWidthMode(InsertWidthMode.FIXED)
-            .setInsertMaxLineLength(20)
             .setFunctionCallWrap(SelectColumnsMode.NEVER);
         SqlFormatterFacade alignedFacade = new SqlFormatterFacade(alignedCfg);
         String alignedOut = alignedFacade.formatSql(insertSql).getFormattedText();
@@ -278,10 +282,9 @@ public class SqlFormatterEngineTest {
             .setKeywords(KeywordAlignment.NONE)
             .setParenOpen(ParenOpenAlignment.AFTER_OPENING)
             .setParenClose(ParenCloseAlignment.WITH_OPENING);
+        stdCfg.getStyle().setMaxLineLength(20);
         stdCfg.getStyle().getNewlines()
             .setCommaPosition(CommaPosition.BEFORE)
-            .setInsertWidthMode(InsertWidthMode.FIXED)
-            .setInsertMaxLineLength(20)
             .setFunctionCallWrap(SelectColumnsMode.NEVER);
         SqlFormatterFacade stdFacade = new SqlFormatterFacade(stdCfg);
         String stdOut = stdFacade.formatSql(insertSql).getFormattedText();
@@ -304,10 +307,9 @@ public class SqlFormatterEngineTest {
         SqlFormatterConfig batchCfg = SqlFormatterConfig.defaults();
         batchCfg.getStyle().getAlignment().setKeywords(KeywordAlignment.RIGHT);
         batchCfg.getStyle().getCaseConfig().setKeywords(CaseOption.LOWER);
+        batchCfg.getStyle().setMaxLineLength(28);
         batchCfg.getStyle().getNewlines()
-            .setCommaPosition(CommaPosition.BEFORE)
-            .setInsertWidthMode(InsertWidthMode.FIXED)
-            .setInsertMaxLineLength(28);
+            .setCommaPosition(CommaPosition.BEFORE);
         SqlFormatterFacade batchFacade = new SqlFormatterFacade(batchCfg);
         String batchSql = "insert into t_user(id, name) values (1, 'alice'), (2, 'bob')";
         String batchOut = batchFacade.formatSql(batchSql).getFormattedText();
@@ -872,15 +874,19 @@ public class SqlFormatterEngineTest {
 
         // 6. Non-FORCE_NEWLINE INSERT/VALUES wrapping obeys both AFTER_OPENING and NEWLINE_INDENT
         String insSql = "insert into t_item(item_id, item_code, item_name, item_desc) values (#{id}, #{code}, #{name}, #{desc})";
-        SqlFormatterFacade insAfterFacade = new SqlFormatterFacade(afterCfg.copy());
-        String insAfter = insAfterFacade.formatSql(insSql, null, 50).getFormattedText();
+        SqlFormatterConfig insAfterCfg = afterCfg.copy();
+        insAfterCfg.getStyle().setMaxLineLength(50);
+        SqlFormatterFacade insAfterFacade = new SqlFormatterFacade(insAfterCfg);
+        String insAfter = insAfterFacade.formatSql(insSql, null, 160).getFormattedText();
         int insAfterOpen = columnAt(insAfter, insAfter.indexOf("t_item(") + "t_item".length());
         assertEquals(insAfterOpen + 1, columnAt(insAfter, insAfter.indexOf("item_desc")));
         assertEquals(insAfterOpen, columnAt(insAfter, insAfter.indexOf(')', insAfter.indexOf("item_desc"))));
         assertIdempotent(insAfterFacade, insSql);
 
-        SqlFormatterFacade insNlFacade = new SqlFormatterFacade(newlineCfg.copy());
-        String insNl = insNlFacade.formatSql(insSql, null, 50).getFormattedText();
+        SqlFormatterConfig insNlCfg = newlineCfg.copy();
+        insNlCfg.getStyle().setMaxLineLength(50);
+        SqlFormatterFacade insNlFacade = new SqlFormatterFacade(insNlCfg);
+        String insNl = insNlFacade.formatSql(insSql, null, 160).getFormattedText();
         int insNlOpen = columnAt(insNl, insNl.indexOf("t_item(") + "t_item".length());
         assertEquals(insNlOpen + 4, columnAt(insNl, insNl.indexOf("item_id")));
         assertEquals(insNlOpen + 4, columnAt(insNl, insNl.indexOf("item_name")));
@@ -991,41 +997,31 @@ public class SqlFormatterEngineTest {
     public void testSelectAdaptiveAndFixedWidthWrapping() {
         String sql = "select u.id, u.user_name, u.email, u.status, u.created_at from t_user u";
 
-        // ADAPTIVE: uses runtime adaptive width when available
-        SqlFormatterConfig adaptiveCfg = SqlFormatterConfig.defaults().setDialect("mysql");
-        adaptiveCfg.getStyle().setMaxLineLength(100);
-        adaptiveCfg.getStyle().getNewlines()
-            .setSelectColumns(SelectColumnsMode.AUTO)
-            .setSelectWidthMode(InsertWidthMode.ADAPTIVE)
-            .setSelectMaxLineLength(40);
-        SqlFormatterFacade adaptiveFacade = new SqlFormatterFacade(adaptiveCfg);
+        // Wide maxLineLength (120): stays on one line even when editor viewport is narrow (40)
+        SqlFormatterConfig wideCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        wideCfg.getStyle().setMaxLineLength(120);
+        wideCfg.getStyle().getNewlines().setSelectColumns(SelectColumnsMode.AUTO);
+        SqlFormatterFacade wideFacade = new SqlFormatterFacade(wideCfg);
 
-        String wideOut = adaptiveFacade.formatSql(sql, null, 120).getFormattedText();
-        assertTrue("Expected SELECT list to stay on one line under wide adaptive width (120):\n" + wideOut,
+        String wideOut = wideFacade.formatSql(sql, null, 40).getFormattedText();
+        assertTrue("Expected SELECT list to stay on one line under maxLineLength=120:\n" + wideOut,
             wideOut.startsWith("SELECT u.id, u.user_name, u.email, u.status, u.created_at\nFROM"));
 
-        String narrowOut = adaptiveFacade.formatSql(sql, null, 40).getFormattedText();
+        // Narrow maxLineLength (40): wraps greedily even when editor viewport is wide (160) or selectMaxLineLength is 200
+        SqlFormatterConfig narrowCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        narrowCfg.getStyle().setMaxLineLength(40);
+        narrowCfg.getStyle().getNewlines()
+            .setSelectColumns(SelectColumnsMode.AUTO)
+            .setSelectWidthMode(InsertWidthMode.FIXED)
+            .setSelectMaxLineLength(200);
+        SqlFormatterFacade narrowFacade = new SqlFormatterFacade(narrowCfg);
+
+        String narrowOut = narrowFacade.formatSql(sql, null, 160).getFormattedText();
         assertEquals(
             "SELECT u.id, u.user_name, u.email,\n    u.status, u.created_at\nFROM t_user u",
             narrowOut
         );
-        assertEquals(narrowOut, adaptiveFacade.formatSql(narrowOut, null, 40).getFormattedText());
-
-        // FIXED: ignores runtime adaptive width and uses selectMaxLineLength
-        SqlFormatterConfig fixedCfg = SqlFormatterConfig.defaults().setDialect("mysql");
-        fixedCfg.getStyle().setMaxLineLength(100);
-        fixedCfg.getStyle().getNewlines()
-            .setSelectColumns(SelectColumnsMode.AUTO)
-            .setSelectWidthMode(InsertWidthMode.FIXED)
-            .setSelectMaxLineLength(40);
-        SqlFormatterFacade fixedFacade = new SqlFormatterFacade(fixedCfg);
-
-        String fixedWideOut = fixedFacade.formatSql(sql, null, 160).getFormattedText();
-        assertEquals(
-            "SELECT u.id, u.user_name, u.email,\n    u.status, u.created_at\nFROM t_user u",
-            fixedWideOut
-        );
-        assertEquals(fixedWideOut, fixedFacade.formatSql(fixedWideOut, null, 160).getFormattedText());
+        assertEquals(narrowOut, narrowFacade.formatSql(narrowOut, null, 160).getFormattedText());
     }
 
     @Test
@@ -1063,11 +1059,10 @@ public class SqlFormatterEngineTest {
 
         // 3. AUTO with alignAliases + BEFORE comma: multi-column lines pack greedily without misaligning AS
         SqlFormatterConfig autoAliasCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        autoAliasCfg.getStyle().setMaxLineLength(45);
         autoAliasCfg.getStyle().getAlignment().setAliases(true);
         autoAliasCfg.getStyle().getNewlines()
             .setSelectColumns(SelectColumnsMode.AUTO)
-            .setSelectWidthMode(InsertWidthMode.FIXED)
-            .setSelectMaxLineLength(45)
             .setCommaPosition(CommaPosition.BEFORE);
         SqlFormatterFacade autoAliasFacade = new SqlFormatterFacade(autoAliasCfg);
         String aliasSql = "select a.id as id, a.train_no as trainNo, a.box_id as boxId from t_box a";

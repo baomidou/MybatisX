@@ -250,22 +250,25 @@ public class MybatisFormatterIntegrationTest {
 
         SqlFormatterFacade facade = SqlFormatterFacade.createDefault();
 
-        // With 100-col adaptive editor width: VALUES and <foreach> tuples wrap within 100 chars
-        FormatResult narrow = facade.formatMapperXml(xml, "mysql", 100);
+        // With maxLineLength=100 (even when editor viewport is 220 cols): VALUES and <foreach> tuples wrap within 100 chars
+        FormatResult narrow = facade.formatMapperXml(xml, "mysql", 220);
         assertFalse(narrow.isDegraded());
         for (String line : narrow.getFormattedText().split("\n")) {
             if (line.contains("#{")) {
                 assertTrue("Line exceeded 100 chars: " + line, line.length() <= 100);
             }
         }
-        assertEquals(narrow.getFormattedText(), facade.formatMapperXml(narrow.getFormattedText(), "mysql", 100).getFormattedText());
+        assertEquals(narrow.getFormattedText(), facade.formatMapperXml(narrow.getFormattedText(), "mysql", 220).getFormattedText());
 
-        // With 220-col wide editor width: tuples remain compact single lines
-        FormatResult wide = facade.formatMapperXml(xml, "mysql", 220);
+        // With maxLineLength=220: tuples remain compact single lines
+        SqlFormatterConfig wideCfg = SqlFormatterConfig.defaults();
+        wideCfg.getStyle().setMaxLineLength(220);
+        SqlFormatterFacade wideFacade = new SqlFormatterFacade(wideCfg);
+        FormatResult wide = wideFacade.formatMapperXml(xml, "mysql", 100);
         assertTrue(wide.getFormattedText().contains(
             "(#{item.id,jdbcType=NUMERIC}, #{item.title,jdbcType=VARCHAR}, #{item.content,jdbcType=VARCHAR}, #{item.money,jdbcType=DECIMAL}, #{item.age,jdbcType=NUMERIC}, #{item.createTime,jdbcType=TIMESTAMP})"
         ));
-        assertEquals(wide.getFormattedText(), facade.formatMapperXml(wide.getFormattedText(), "mysql", 220).getFormattedText());
+        assertEquals(wide.getFormattedText(), wideFacade.formatMapperXml(wide.getFormattedText(), "mysql", 100).getFormattedText());
     }
 
     @Test

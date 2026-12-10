@@ -9,7 +9,6 @@ import com.baomidou.plugin.idea.mybatisx.format.config.CommaPosition;
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.DynamicTagBodyIndent;
-import com.baomidou.plugin.idea.mybatisx.format.config.InsertWidthMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.KeywordAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.ParenCloseAlignment;
 import com.baomidou.plugin.idea.mybatisx.format.config.ParenOpenAlignment;
@@ -302,18 +301,6 @@ public class SqlFormatterSettingsPanel {
         previewDebounceTimer.setRepeats(false);
         previewScroll = new JBScrollPane(previewArea);
         previewScroll.setPreferredSize(new Dimension(-1, 300));
-        previewScroll.addComponentListener(new ComponentAdapter() {
-            @Override
-            public void componentResized(ComponentEvent e) {
-                if (!updatingUi
-                    && ((insertColumnsCombo.getSelectedItem() == SelectColumnsMode.AUTO
-                        && advancedValues.get(AdvancedSettingId.INSERT_WIDTH_MODE) == InsertWidthMode.ADAPTIVE)
-                    || (selectColumnsCombo.getSelectedItem() == SelectColumnsMode.AUTO
-                        && advancedValues.get(AdvancedSettingId.SELECT_WIDTH_MODE) == InsertWidthMode.ADAPTIVE))) {
-                    updatePreview();
-                }
-            }
-        });
         JPanel previewHeader = new JPanel(new BorderLayout(8, 0));
         previewHeader.add(livePreviewLabel, BorderLayout.WEST);
         JPanel previewModePanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
@@ -709,45 +696,10 @@ public class SqlFormatterSettingsPanel {
         if (!enableSqlFormatCheckBox.isSelected()) {
             return false;
         }
-        if (id == AdvancedSettingId.SELECT_WIDTH_MODE || id == AdvancedSettingId.SELECT_MAX_LINE_LENGTH) {
-            if (selectColumnsCombo.getSelectedItem() != SelectColumnsMode.AUTO) {
-                return false;
-            }
-        }
-        if (id == AdvancedSettingId.SELECT_MAX_LINE_LENGTH) {
-            return advancedValues.get(AdvancedSettingId.SELECT_WIDTH_MODE) == InsertWidthMode.FIXED;
-        }
-        if (id == AdvancedSettingId.INSERT_WIDTH_MODE || id == AdvancedSettingId.INSERT_MAX_LINE_LENGTH) {
-            if (insertColumnsCombo.getSelectedItem() != SelectColumnsMode.AUTO) {
-                return false;
-            }
-        }
-        if (id == AdvancedSettingId.INSERT_MAX_LINE_LENGTH) {
-            return advancedValues.get(AdvancedSettingId.INSERT_WIDTH_MODE) == InsertWidthMode.FIXED;
-        }
         return true;
     }
 
     private @Nullable String getAdvancedDisabledReason(AdvancedSettingId id) {
-        if (!enableSqlFormatCheckBox.isSelected()) {
-            return null;
-        }
-        if ((id == AdvancedSettingId.SELECT_WIDTH_MODE || id == AdvancedSettingId.SELECT_MAX_LINE_LENGTH)
-            && selectColumnsCombo.getSelectedItem() != SelectColumnsMode.AUTO) {
-            return MybatisXBundle.message("sqlFormatter.advanced.disabled.selectColumnsNotAuto");
-        }
-        if (id == AdvancedSettingId.SELECT_MAX_LINE_LENGTH
-            && advancedValues.get(AdvancedSettingId.SELECT_WIDTH_MODE) != InsertWidthMode.FIXED) {
-            return MybatisXBundle.message("sqlFormatter.advanced.disabled.selectWidthNotFixed");
-        }
-        if ((id == AdvancedSettingId.INSERT_WIDTH_MODE || id == AdvancedSettingId.INSERT_MAX_LINE_LENGTH)
-            && insertColumnsCombo.getSelectedItem() != SelectColumnsMode.AUTO) {
-            return MybatisXBundle.message("sqlFormatter.advanced.disabled.insertColumnsNotAuto");
-        }
-        if (id == AdvancedSettingId.INSERT_MAX_LINE_LENGTH
-            && advancedValues.get(AdvancedSettingId.INSERT_WIDTH_MODE) != InsertWidthMode.FIXED) {
-            return MybatisXBundle.message("sqlFormatter.advanced.disabled.insertWidthNotFixed");
-        }
         return null;
     }
 
@@ -1144,11 +1096,7 @@ public class SqlFormatterSettingsPanel {
         SqlFormatterConfig.NewlinesConfig nl = style.getNewlines();
         nl.setMajorClauses(getBoolAdv(AdvancedSettingId.MAJOR_CLAUSES));
         nl.setSelectColumns((SelectColumnsMode) selectColumnsCombo.getSelectedItem());
-        nl.setSelectWidthMode(getEnumAdv(AdvancedSettingId.SELECT_WIDTH_MODE, InsertWidthMode.class));
-        nl.setSelectMaxLineLength(getIntAdv(AdvancedSettingId.SELECT_MAX_LINE_LENGTH));
         nl.setInsertColumns((SelectColumnsMode) insertColumnsCombo.getSelectedItem());
-        nl.setInsertWidthMode(getEnumAdv(AdvancedSettingId.INSERT_WIDTH_MODE, InsertWidthMode.class));
-        nl.setInsertMaxLineLength(getIntAdv(AdvancedSettingId.INSERT_MAX_LINE_LENGTH));
         nl.setCommaPosition(getEnumAdv(AdvancedSettingId.COMMA_POSITION, CommaPosition.class));
         nl.setJoinBreak(joinBreakCheckBox.isSelected());
         nl.setJoinOnNewLine(getBoolAdv(AdvancedSettingId.JOIN_ON_NEW_LINE));
@@ -1233,14 +1181,6 @@ public class SqlFormatterSettingsPanel {
             AdvancedValueType.ENUM, true, 0, 0, CaseOption.class, "sqlFormatter.enum.case."),
         MAJOR_CLAUSES("style.newlines.majorClauses", "sqlFormatter.checkbox.majorClauses", "sqlFormatter.advanced.desc.majorClauses",
             AdvancedValueType.BOOLEAN, true, 0, 0, null, null),
-        SELECT_WIDTH_MODE("style.newlines.selectWidthMode", "sqlFormatter.label.selectWidthMode", "sqlFormatter.advanced.desc.selectWidthMode",
-            AdvancedValueType.ENUM, true, 0, 0, InsertWidthMode.class, "sqlFormatter.enum.insertWidthMode."),
-        SELECT_MAX_LINE_LENGTH("style.newlines.selectMaxLineLength", "sqlFormatter.label.selectMaxLineLength", "sqlFormatter.advanced.desc.selectMaxLineLength",
-            AdvancedValueType.INT, true, 20, 500, null, null),
-        INSERT_WIDTH_MODE("style.newlines.insertWidthMode", "sqlFormatter.label.insertWidthMode", "sqlFormatter.advanced.desc.insertWidthMode",
-            AdvancedValueType.ENUM, true, 0, 0, InsertWidthMode.class, "sqlFormatter.enum.insertWidthMode."),
-        INSERT_MAX_LINE_LENGTH("style.newlines.insertMaxLineLength", "sqlFormatter.label.insertMaxLineLength", "sqlFormatter.advanced.desc.insertMaxLineLength",
-            AdvancedValueType.INT, true, 20, 500, null, null),
         COMMA_POSITION("style.newlines.commaPosition", "sqlFormatter.label.commaPosition", "sqlFormatter.advanced.desc.commaPosition",
             AdvancedValueType.ENUM, true, 0, 0, CommaPosition.class, "sqlFormatter.enum.commaPosition."),
         JOIN_ON_NEW_LINE("style.newlines.joinOnNewLine", "sqlFormatter.checkbox.joinOnNewLine", "sqlFormatter.advanced.desc.joinOnNewLine",
@@ -1333,10 +1273,6 @@ public class SqlFormatterSettingsPanel {
                 case DATA_TYPE_CASE -> cfg.getDataTypeCase();
                 case IDENTIFIER_CASE -> cfg.getIdentifierCase();
                 case MAJOR_CLAUSES -> cfg.isMajorClauses();
-                case SELECT_WIDTH_MODE -> cfg.getSelectWidthMode();
-                case SELECT_MAX_LINE_LENGTH -> cfg.getSelectMaxLineLength();
-                case INSERT_WIDTH_MODE -> cfg.getInsertWidthMode();
-                case INSERT_MAX_LINE_LENGTH -> cfg.getInsertMaxLineLength();
                 case COMMA_POSITION -> cfg.getCommaPosition();
                 case JOIN_ON_NEW_LINE -> cfg.isJoinOnNewLine();
                 case WINDOW_OVER_WRAP -> cfg.getWindowOverWrap();
@@ -1455,8 +1391,6 @@ public class SqlFormatterSettingsPanel {
             fireTableCellUpdated(rowIndex, COL_VALUE);
             if (id == AdvancedSettingId.USE_TABS) {
                 updateIndentSizeLabel();
-            } else if (id == AdvancedSettingId.INSERT_WIDTH_MODE || id == AdvancedSettingId.SELECT_WIDTH_MODE) {
-                fireTableDataChanged();
             }
             if (!updatingUi) {
                 updatePreview();

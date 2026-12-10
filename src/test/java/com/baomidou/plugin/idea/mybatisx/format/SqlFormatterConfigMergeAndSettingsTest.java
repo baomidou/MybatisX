@@ -261,7 +261,7 @@ public class SqlFormatterConfigMergeAndSettingsTest {
         ResolvedFormatConfig restored = state.toSqlFormatterConfig().resolve();
         assertEquals(InsertWidthMode.FIXED, restored.getSelectWidthMode());
         assertEquals(76, restored.getSelectMaxLineLength());
-        assertEquals(76, restored.resolveEffectiveSelectWidth(160));
+        assertEquals(100, restored.resolveEffectiveSelectWidth(160));
 
         SqlFormatterConfig yamlCfg = ConfigLoader.loadFromYaml("""
             style:
@@ -303,7 +303,7 @@ public class SqlFormatterConfigMergeAndSettingsTest {
         ResolvedFormatConfig restored = state.toSqlFormatterConfig().resolve();
         assertEquals(InsertWidthMode.FIXED, restored.getInsertWidthMode());
         assertEquals(88, restored.getInsertMaxLineLength());
-        assertEquals(88, restored.resolveEffectiveInsertWidth(160));
+        assertEquals(100, restored.resolveEffectiveInsertWidth(160));
 
         SqlFormatterConfig yamlCfg = ConfigLoader.loadFromYaml("""
             style:
@@ -527,24 +527,24 @@ public class SqlFormatterConfigMergeAndSettingsTest {
 
     @Test
     public void testAdaptiveInsertWidthFallbackNullPresetMergeAndLegacyNullState() throws Exception {
-        // #7: ADAPTIVE mode without active editor width falls back to maxLineLength (ignoring insertMaxLineLength)
+        // #7: Unified maxLineLength: both SELECT and INSERT ignore adaptive editor width and per-clause width overrides
         SqlFormatterConfig adaptiveCfg = SqlFormatterConfig.defaults();
         adaptiveCfg.getStyle().setMaxLineLength(96);
         adaptiveCfg.getStyle().getNewlines().setInsertWidthMode(InsertWidthMode.ADAPTIVE);
         adaptiveCfg.getStyle().getNewlines().setInsertMaxLineLength(64);
         ResolvedFormatConfig adaptiveResolved = adaptiveCfg.resolve();
         assertEquals(96, adaptiveResolved.resolveEffectiveInsertWidth(null));
-        assertEquals(72, adaptiveResolved.resolveEffectiveInsertWidth(72));
+        assertEquals(96, adaptiveResolved.resolveEffectiveInsertWidth(72));
 
         adaptiveCfg.getStyle().getNewlines().setInsertWidthMode(InsertWidthMode.FIXED);
-        assertEquals(64, adaptiveCfg.resolve().resolveEffectiveInsertWidth(72));
+        assertEquals(96, adaptiveCfg.resolve().resolveEffectiveInsertWidth(72));
 
         adaptiveCfg.getStyle().getNewlines().setSelectWidthMode(InsertWidthMode.ADAPTIVE);
         adaptiveCfg.getStyle().getNewlines().setSelectMaxLineLength(64);
         assertEquals(96, adaptiveCfg.resolve().resolveEffectiveSelectWidth(null));
-        assertEquals(72, adaptiveCfg.resolve().resolveEffectiveSelectWidth(72));
+        assertEquals(96, adaptiveCfg.resolve().resolveEffectiveSelectWidth(72));
         adaptiveCfg.getStyle().getNewlines().setSelectWidthMode(InsertWidthMode.FIXED);
-        assertEquals(64, adaptiveCfg.resolve().resolveEffectiveSelectWidth(72));
+        assertEquals(96, adaptiveCfg.resolve().resolveEffectiveSelectWidth(72));
 
         // #8: style.preset: null in .sqlformat must not override global ALIGNED preset
         SqlFormatterConfig globalAligned = SqlFormatterConfig.defaults();

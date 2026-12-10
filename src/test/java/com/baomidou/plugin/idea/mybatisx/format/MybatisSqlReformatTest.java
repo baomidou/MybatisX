@@ -194,6 +194,7 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         MybatisXSettings settings = MybatisXSettings.getInstance();
         String previousMode = settings.getSqlFormatter().getInsertWidthMode();
         Integer previousFixedWidth = settings.getSqlFormatter().getInsertMaxLineLength();
+        Integer previousMaxLineLength = settings.getSqlFormatter().getMaxLineLength();
         try {
             settings.getSqlFormatter().setInsertWidthMode("ADAPTIVE");
             settings.getSqlFormatter().setInsertMaxLineLength(null);
@@ -226,19 +227,19 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
             reformat();
             assertEquals("Adaptive reformat must be idempotent", adaptiveOut, myFixture.getEditor().getDocument().getText());
 
-            settings.getSqlFormatter().setInsertWidthMode("FIXED");
-            settings.getSqlFormatter().setInsertMaxLineLength(70);
+            settings.getSqlFormatter().setMaxLineLength(70);
             reformat();
             String fixedOut = myFixture.getEditor().getDocument().getText();
-            assertTrue("FIXED(70) should wrap INSERT columns or VALUES", !fixedOut.equals(adaptiveOut));
+            assertTrue("maxLineLength(70) should wrap INSERT columns or VALUES", !fixedOut.equals(adaptiveOut));
             for (String line : fixedOut.split("\n")) {
                 if (line.contains("#{") || line.contains("t_blog(")) {
-                    assertTrue("Fixed(70) line exceeded: " + line, line.length() <= 70);
+                    assertTrue("maxLineLength(70) line exceeded: " + line, line.length() <= 70);
                 }
             }
             reformat();
             assertEquals("Fixed reformat must be idempotent", fixedOut, myFixture.getEditor().getDocument().getText());
         } finally {
+            settings.getSqlFormatter().setMaxLineLength(previousMaxLineLength);
             settings.getSqlFormatter().setInsertWidthMode(previousMode);
             settings.getSqlFormatter().setInsertMaxLineLength(previousFixedWidth);
         }
@@ -272,6 +273,7 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         MybatisXSettings settings = MybatisXSettings.getInstance();
         Boolean prevFormatAnn = settings.getSqlFormatter().getFormatAnnotationSql();
         String prevStyle = settings.getSqlFormatter().getAnnotationSqlStyle();
+        Integer previousMaxLineLength = settings.getSqlFormatter().getMaxLineLength();
         try {
             // 1. formatAnnotationSql = false skips annotation SQL reformatting
             settings.getSqlFormatter().setFormatAnnotationSql(Boolean.FALSE);
@@ -306,6 +308,7 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         Boolean prevFormatAnn = settings.getSqlFormatter().getFormatAnnotationSql();
         String prevStyle = settings.getSqlFormatter().getAnnotationSqlStyle();
         Integer prevIndent = settings.getSqlFormatter().getIndentSize();
+        Integer previousMaxLineLength = settings.getSqlFormatter().getMaxLineLength();
         try {
             // #10: Symmetry helper returns false during implicit Generate / Paste commands
             WriteCommandAction.runWriteCommandAction(getProject(), "Generate", null, () ->
@@ -527,6 +530,7 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         com.intellij.lang.injection.MultiHostInjector.MULTIHOST_INJECTOR_EP_NAME
             .getPoint(getProject())
             .registerExtension(injector, disposable);
+        Integer previousMaxLineLength = settings.getSqlFormatter().getMaxLineLength();
         try {
             myFixture.configureByText("InjectedCaretMapper.xml", mapper);
             int sqlCaretOffset = mapper.indexOf("a.train_no");
