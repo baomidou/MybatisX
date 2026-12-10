@@ -1,0 +1,5 @@
+<idea-plugin>
+    <extensions defaultExtensionNs="com.intellij">
+        <fileType name="YAML" fileNames=".sqlformat"/>
+    </extensions>
+</idea-plugin>

@@ -43,6 +43,7 @@
     <depends optional="true" config-file="withKotlin.xml">org.jetbrains.kotlin</depends>
     <depends optional="true" config-file="injection-mybatisx.xml">org.intellij.intelliLang</depends>
     <depends optional="true" config-file="json-schema.xml">com.intellij.modules.json</depends>
+    <depends optional="true" config-file="yaml.xml">org.jetbrains.plugins.yaml</depends>
 
     <resource-bundle>messages.MybatisXBundle</resource-bundle>
 

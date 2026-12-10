@@ -2,5 +2,7 @@
     <extensions defaultExtensionNs="JavaScript.JsonSchema">
         <ProviderFactory
             implementation="com.baomidou.plugin.idea.mybatisx.generate.typemapping.TypeMappingJsonSchemaProviderFactory"/>
+        <ProviderFactory
+            implementation="com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatJsonSchemaProviderFactory"/>
     </extensions>
 </idea-plugin>

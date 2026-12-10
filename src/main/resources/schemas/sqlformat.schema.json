@@ -1,0 +1,326 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "MyBatisX SQL Formatter Configuration",
+  "description": "Configuration schema for .sqlformat / .sqlformat.yml / .sqlformat.yaml / .sqlformat.json",
+  "type": "object",
+  "additionalProperties": false,
+  "definitions": {
+    "dialectName": {
+      "anyOf": [
+        {
+          "type": "string",
+          "enum": [
+            "ansi",
+            "mysql",
+            "postgresql",
+            "sqlserver",
+            "oracle",
+            "sqlite",
+            "bigquery",
+            "snowflake",
+            "mariadb",
+            "tidb",
+            "postgres",
+            "pg",
+            "pgsql",
+            "mssql",
+            "tsql",
+            "sql_server",
+            "plsql",
+            "bq"
+          ]
+        },
+        {
+          "type": "string"
+        }
+      ]
+    },
+    "caseOption": {
+      "type": "string",
+      "enum": ["upper", "lower", "preserve"]
+    },
+    "wrapMode": {
+      "type": "string",
+      "enum": ["always", "never", "auto"]
+    },
+    "widthMode": {
+      "type": "string",
+      "enum": ["adaptive", "fixed"]
+    },
+    "tagBodyIndent": {
+      "type": "string",
+      "enum": ["indent", "align"]
+    }
+  },
+  "properties": {
+    "dialect": {
+      "$ref": "#/definitions/dialectName",
+      "default": "ansi",
+      "description": "SQL dialect used for lexing and formatting (built-in dialect, alias, or custom dialect name)."
+    },
+    "customDialects": {
+      "type": "object",
+      "description": "Custom SQL dialects extending built-in dialects or defining new syntax rules.",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "extends": {
+            "$ref": "#/definitions/dialectName",
+            "description": "Base dialect to extend from (default: ansi)."
+          },
+          "extendsDialect": {
+            "$ref": "#/definitions/dialectName",
+            "description": "Alias for 'extends'. Base dialect to extend from."
+          },
+          "extraKeywords": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Additional SQL keywords recognized by this dialect."
+          },
+          "extraFunctions": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Additional SQL function names recognized by this dialect."
+          },
+          "extraDataTypes": {
+            "type": "array",
+            "items": { "type": "string" },
+            "description": "Additional SQL data type names recognized by this dialect."
+          },
+          "identifierQuote": {
+            "type": "string",
+            "description": "Primary identifier quote character or pair (e.g. \", `, [])."
+          },
+          "stringQuote": {
+            "type": "string",
+            "description": "String literal quote character (e.g. ' or \")."
+          },
+          "supportsDollarQuotedStrings": {
+            "type": "boolean",
+            "description": "Whether PostgreSQL-style $$...$$ dollar-quoted strings are supported."
+          },
+          "supportsHashLineComment": {
+            "type": "boolean",
+            "description": "Whether # starts a single-line comment (e.g. MySQL)."
+          }
+        }
+      }
+    },
+    "style": {
+      "type": "object",
+      "description": "SQL formatting style settings.",
+      "additionalProperties": false,
+      "properties": {
+        "preset": {
+          "type": "string",
+          "enum": ["standard", "compact", "aligned"],
+          "default": "standard",
+          "description": "Base style preset (standard, compact, or aligned)."
+        },
+        "indentSize": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 16,
+          "default": 2,
+          "description": "Number of spaces per indentation level (1-16)."
+        },
+        "useTabs": {
+          "type": "boolean",
+          "default": false,
+          "description": "Use tab characters instead of spaces for indentation."
+        },
+        "maxLineLength": {
+          "type": "integer",
+          "minimum": 20,
+          "maximum": 500,
+          "default": 120,
+          "description": "Target maximum line length before wrapping (20-500)."
+        },
+        "preserveBlankLines": {
+          "type": "boolean",
+          "default": false,
+          "description": "Keep at most one blank line inside a SQL statement."
+        },
+        "semicolon": {
+          "type": "string",
+          "enum": ["preserve", "always", "never"],
+          "default": "preserve",
+          "description": "Whether to preserve, always keep, or remove trailing semicolons."
+        },
+        "case": {
+          "type": "object",
+          "description": "Identifier and keyword casing rules.",
+          "additionalProperties": false,
+          "properties": {
+            "keywords": {
+              "$ref": "#/definitions/caseOption",
+              "description": "Casing rule for SQL keywords (upper, lower, preserve)."
+            },
+            "functions": {
+              "$ref": "#/definitions/caseOption",
+              "description": "Casing rule for SQL function names (e.g. COUNT, COALESCE)."
+            },
+            "dataTypes": {
+              "$ref": "#/definitions/caseOption",
+              "description": "Casing rule for SQL data types (e.g. VARCHAR, BIGINT)."
+            },
+            "identifiers": {
+              "$ref": "#/definitions/caseOption",
+              "description": "Casing rule for table and column identifiers."
+            }
+          }
+        },
+        "newlines": {
+          "type": "object",
+          "description": "Line break and wrapping rules.",
+          "additionalProperties": false,
+          "properties": {
+            "majorClauses": {
+              "type": "boolean",
+              "description": "Insert a line break before major SQL clauses (SELECT, FROM, WHERE, etc.)."
+            },
+            "selectColumns": {
+              "$ref": "#/definitions/wrapMode",
+              "description": "Line wrapping mode for SELECT column lists (always, never, auto)."
+            },
+            "selectWidthMode": {
+              "$ref": "#/definitions/widthMode",
+              "description": "Choose editor viewport adaptive width or fixed width when selectColumns is auto."
+            },
+            "selectMaxLineLength": {
+              "type": "integer",
+              "minimum": 20,
+              "maximum": 500,
+              "description": "Fixed line width for SELECT statements (20-500), also used as fallback width."
+            },
+            "insertColumns": {
+              "$ref": "#/definitions/wrapMode",
+              "description": "Line wrapping mode for INSERT column and VALUES lists (always, never, auto)."
+            },
+            "insertWidthMode": {
+              "$ref": "#/definitions/widthMode",
+              "description": "Choose editor viewport adaptive width or fixed width when insertColumns is auto."
+            },
+            "insertMaxLineLength": {
+              "type": "integer",
+              "minimum": 20,
+              "maximum": 500,
+              "description": "Fixed line width for INSERT statements (20-500), also used as fallback width."
+            },
+            "commaPosition": {
+              "type": "string",
+              "enum": ["after", "before"],
+              "description": "Place commas at the end of a line (after) or at the start of the next line (before)."
+            },
+            "joinBreak": {
+              "type": "boolean",
+              "description": "Insert a line break before JOIN clauses."
+            },
+            "joinOnNewLine": {
+              "type": "boolean",
+              "description": "Break onto a new line before the ON condition of a JOIN."
+            },
+            "logicalOperator": {
+              "type": "string",
+              "enum": ["before", "after"],
+              "description": "Place AND/OR logical operators before or after line breaks."
+            },
+            "subqueryNewline": {
+              "type": "boolean",
+              "description": "Insert a line break inside parenthesized subqueries."
+            },
+            "windowOverWrap": {
+              "$ref": "#/definitions/wrapMode",
+              "description": "Controls line wrapping inside window function OVER (...) clauses."
+            },
+            "functionCallWrap": {
+              "$ref": "#/definitions/wrapMode",
+              "description": "Controls line wrapping inside function calls (auto wraps when exceeding functionCallMaxLength)."
+            },
+            "functionCallMaxLength": {
+              "type": "integer",
+              "minimum": 10,
+              "maximum": 500,
+              "description": "Maximum length of a function call kept on a single line when functionCallWrap is auto (10-500)."
+            }
+          }
+        },
+        "alignment": {
+          "type": "object",
+          "description": "Vertical alignment and parenthesis indentation rules.",
+          "additionalProperties": false,
+          "properties": {
+            "keywords": {
+              "type": "string",
+              "enum": ["none", "left", "right"],
+              "description": "River-align major SQL keywords (none, left, or right)."
+            },
+            "aliases": {
+              "type": "boolean",
+              "description": "Vertically align AS column aliases in SELECT lists."
+            },
+            "operators": {
+              "type": "boolean",
+              "description": "Vertically align comparison operators (=, <>, >=, etc.) in conditions."
+            },
+            "parenOpen": {
+              "type": "string",
+              "enum": ["after_opening", "newline_indent", "line_start_indent"],
+              "description": "How content after an opening parenthesis '(' is indented."
+            },
+            "parenClose": {
+              "type": "string",
+              "enum": ["line_start", "with_opening"],
+              "description": "How a closing parenthesis ')' aligns with its opening line or '('."
+            }
+          }
+        }
+      }
+    },
+    "mybatis": {
+      "type": "object",
+      "description": "MyBatis XML dynamic SQL and Java annotation formatting settings.",
+      "additionalProperties": false,
+      "properties": {
+        "preservePlaceholders": {
+          "type": "boolean",
+          "default": true,
+          "description": "Keep #{...} and ${...} placeholders verbatim without normalizing internal spacing."
+        },
+        "formatDynamicTags": {
+          "type": "boolean",
+          "default": true,
+          "description": "Format SQL inside MyBatis dynamic XML tags (<if>, <where>, <foreach>, etc.)."
+        },
+        "dynamicTagAlignment": {
+          "type": "string",
+          "enum": ["leftmost", "with_sql"],
+          "default": "with_sql",
+          "description": "How MyBatis dynamic tags (<if>, <where>, ...) align relative to SQL."
+        },
+        "branchTagBodyIndent": {
+          "$ref": "#/definitions/tagBodyIndent",
+          "default": "indent",
+          "description": "Indentation of SQL inside <if>, <when>, <otherwise>, and <foreach> tags."
+        },
+        "containerTagBodyIndent": {
+          "$ref": "#/definitions/tagBodyIndent",
+          "default": "indent",
+          "description": "Indentation of content inside <where>, <set>, <trim>, <choose>, and <selectKey> tags."
+        },
+        "formatAnnotationSql": {
+          "type": "boolean",
+          "default": true,
+          "description": "Format SQL inside MyBatis Java annotations (@Select, @Insert, @Update, @Delete)."
+        },
+        "annotationSqlStyle": {
+          "type": "string",
+          "enum": ["preserve", "text_block", "string_array", "string_concat"],
+          "default": "preserve",
+          "description": "Code style used when formatting SQL inside Java annotations."
+        }
+      }
+    }
+  }
+}
