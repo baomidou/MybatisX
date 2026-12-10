@@ -35,6 +35,7 @@ import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.ValidationInfo;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.DocumentAdapter;
@@ -1256,6 +1257,92 @@ public class SqlFormatterSettingsPanel {
             return MybatisXBundle.message(descKey);
         }
 
+        String enumOptionsSummary() {
+            if (type != AdvancedValueType.ENUM || enumClass == null) {
+                return "";
+            }
+            Enum<?>[] constants = enumClass.getEnumConstants();
+            if (constants == null || constants.length == 0) {
+                return "";
+            }
+            StringBuilder sb = new StringBuilder();
+            for (int i = 0; i < constants.length; i++) {
+                if (i > 0) {
+                    sb.append(" / ");
+                }
+                sb.append(constants[i].name().toUpperCase(Locale.ROOT));
+            }
+            return sb.toString();
+        }
+
+        String descriptionWithOptions() {
+            String base = description();
+            if (type == AdvancedValueType.ENUM) {
+                String options = enumOptionsSummary();
+                if (!options.isEmpty()) {
+                    return base + MybatisXBundle.message("sqlFormatter.advanced.optionsSuffix", options);
+                }
+            }
+            return base;
+        }
+
+        String descriptionTooltipHtml() {
+            StringBuilder sb = new StringBuilder("<html>");
+            sb.append(StringUtil.escapeXmlEntities(description()));
+            appendConstraintsHtml(sb);
+            sb.append("</html>");
+            return sb.toString();
+        }
+
+        String valueTooltipHtml(@Nullable Object value) {
+            String rawValue = switch (type) {
+                case ENUM -> value instanceof Enum<?> e ? e.name().toUpperCase(Locale.ROOT) : "";
+                case BOOLEAN -> String.valueOf(Boolean.TRUE.equals(value));
+                case INT, STRING -> value == null ? "" : String.valueOf(value);
+            };
+            StringBuilder sb = new StringBuilder("<html>");
+            sb.append("<b>")
+                .append(StringUtil.escapeXmlEntities(
+                    MybatisXBundle.message("sqlFormatter.advanced.tooltip.currentValue", rawValue)))
+                .append("</b>");
+            appendConstraintsHtml(sb);
+            sb.append("</html>");
+            return sb.toString();
+        }
+
+        private void appendConstraintsHtml(StringBuilder sb) {
+            switch (type) {
+                case ENUM -> {
+                    Enum<?>[] constants = enumClass == null ? null : enumClass.getEnumConstants();
+                    if (constants != null && constants.length > 0) {
+                        sb.append("<br><br><b>")
+                            .append(StringUtil.escapeXmlEntities(
+                                MybatisXBundle.message("sqlFormatter.advanced.tooltip.optionsTitle")))
+                            .append("</b>");
+                        for (Enum<?> constant : constants) {
+                            String code = constant.name().toUpperCase(Locale.ROOT);
+                            String label = formatEnum(constant);
+                            sb.append("<br>&nbsp;&nbsp;<code>")
+                                .append(StringUtil.escapeXmlEntities(code))
+                                .append("</code>");
+                            if (!label.isEmpty() && !label.equalsIgnoreCase(code)) {
+                                sb.append(" — ").append(StringUtil.escapeXmlEntities(label));
+                            }
+                        }
+                    }
+                }
+                case BOOLEAN -> sb.append("<br><br>")
+                    .append(StringUtil.escapeXmlEntities(
+                        MybatisXBundle.message("sqlFormatter.advanced.tooltip.boolean")));
+                case INT -> sb.append("<br><br>")
+                    .append(StringUtil.escapeXmlEntities(
+                        MybatisXBundle.message("sqlFormatter.advanced.tooltip.range", min, max)));
+                case STRING -> {
+                    // No additional enum or range constraints
+                }
+            }
+        }
+
         String formatEnum(Object value) {
             if (value instanceof Enum<?> e && enumI18nPrefix != null) {
                 return MybatisXBundle.message(enumI18nPrefix + e.name());
@@ -1318,7 +1405,7 @@ public class SqlFormatterSettingsPanel {
             for (AdvancedSettingId id : AdvancedSettingId.values()) {
                 if (query.isEmpty()
                     || id.displayName().toLowerCase(Locale.ROOT).contains(query)
-                    || id.description().toLowerCase(Locale.ROOT).contains(query)
+                    || id.descriptionWithOptions().toLowerCase(Locale.ROOT).contains(query)
                     || id.yamlKey.toLowerCase(Locale.ROOT).contains(query)) {
                     visibleRows.add(id);
                 }
@@ -1366,7 +1453,7 @@ public class SqlFormatterSettingsPanel {
                 case COL_NAME -> id.displayName();
                 case COL_KEY -> id.yamlKey;
                 case COL_VALUE -> advancedValues.get(id);
-                case COL_DESCRIPTION -> id.description();
+                case COL_DESCRIPTION -> id.descriptionWithOptions();
                 default -> "";
             };
         }
@@ -1453,7 +1540,7 @@ public class SqlFormatterSettingsPanel {
                 : null;
             applyRowDisabledStyle(comp, table, isSelected, id);
             if (comp instanceof JComponent jc && id != null && getAdvancedDisabledReason(id) == null) {
-                jc.setToolTipText(id.description());
+                jc.setToolTipText(id.descriptionTooltipHtml());
             }
             return comp;
         }
@@ -1475,6 +1562,9 @@ public class SqlFormatterSettingsPanel {
                 checkBox.setBackground(isSelected ? table.getSelectionBackground() : table.getBackground());
                 applyRowDisabledStyle(checkBox, table, isSelected, id);
                 checkBox.setEnabled(rowEnabled);
+                if (getAdvancedDisabledReason(id) == null) {
+                    checkBox.setToolTipText(id.valueTooltipHtml(value));
+                }
                 return checkBox;
             }
             String display = id != null && id.type == AdvancedValueType.ENUM
@@ -1482,6 +1572,9 @@ public class SqlFormatterSettingsPanel {
                 : (value == null ? "" : String.valueOf(value));
             Component comp = textRenderer.getTableCellRendererComponent(table, display, isSelected, hasFocus, row, column);
             applyRowDisabledStyle(comp, table, isSelected, id);
+            if (comp instanceof JComponent jc && id != null && getAdvancedDisabledReason(id) == null) {
+                jc.setToolTipText(id.valueTooltipHtml(value));
+            }
             return comp;
         }
     }
