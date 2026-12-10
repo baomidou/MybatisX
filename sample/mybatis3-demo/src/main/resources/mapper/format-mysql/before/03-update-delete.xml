@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.baomidou.mybatis3.format.mysql.UpdateDeleteMapper">
+
+    <update id="updateUserProfile">
+update t_user set nick_name = coalesce(#{nickName}, nick_name), email = #{email,jdbcType=VARCHAR}, age = #{age,jdbcType=INTEGER}, status = #{status}, update_time = now() where id = #{id} and version = #{version} and is_deleted = 0
+    </update>
+
+    <update id="updateBlogWithLimit">
+update t_blog set status = 'ARCHIVED', update_time = now() where status = 'PUBLISHED' and create_time &lt; #{deadline} order by id asc limit 500
+    </update>
+
+    <update id="updateOrderJoinUserDiscount">
+update t_order o inner join t_user u on o.user_id = u.id set o.discount_amount = round(o.total_amount * 0.1, 2), o.pay_amount = o.total_amount - round(o.total_amount * 0.1, 2), o.update_time = now() where u.vip_level >= 3 and o.order_status = 'PENDING' and o.is_deleted = 0
+    </update>
+
+    <update id="batchUpdateSortOrderCaseWhen">
+update t_blog set sort_no = case id <foreach collection="items" item="item">when #{item.id} then #{item.sortNo}</foreach> else sort_no end, update_time = now() where id in <foreach collection="items" item="item" open="(" close=")" separator=",">#{item.id}</foreach>
+    </update>
+
+    <delete id="deleteUserByIdAndStatus">
+delete from t_user where id = #{id,jdbcType=BIGINT} and status in (0, 2) and is_deleted = 1
+    </delete>
+
+    <delete id="deleteExpiredLogsWithLimit">
+delete from t_operation_log where create_time &lt; date_sub(now(), interval #{retentionDays} day) order by id asc limit 1000
+    </delete>
+
+    <delete id="deleteOrderAndItemsMultiTable">
+delete o, oi from t_order o inner join t_order_item oi on oi.order_id = o.id where o.order_status = 'CANCELLED' and o.create_time &lt; #{beforeTime}
+    </delete>
+
+</mapper>

@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.baomidou.mybatis3.format.mysql.InsertUpsertBatchMapper">
+
+    <insert id="insertSingleUser">
+insert into t_user (id, user_name, nick_name, age, email, status, create_time) values (#{id}, #{userName}, coalesce(#{nickName}, 'guest'), #{age}, #{email}, 1, now())
+    </insert>
+
+    <insert id="insertLongColumnsOrder" useGeneratedKeys="true" keyProperty="id">
+        <selectKey keyProperty="id" order="AFTER" resultType="java.lang.Long">select last_insert_id()</selectKey>
+insert into `t_order` (order_no, user_id, merchant_id, product_title, total_amount, discount_amount, pay_amount, pay_channel, order_status, receiver_name, receiver_phone, receiver_address, remark, create_time, update_time) values (#{orderNo}, #{userId}, #{merchantId}, #{productTitle}, #{totalAmount}, #{discountAmount}, #{payAmount}, #{payChannel}, #{orderStatus}, #{receiverName}, #{receiverPhone}, #{receiverAddress}, #{remark}, now(), now())
+    </insert>
+
+    <insert id="insertMultiRowsLiteral">
+insert into t_blog (title, content, age, money, create_time) values ('title-1', 'content-1', 18, 100.50, now()), ('title-2', 'content-2', 20, 200.00, now()), ('title-3', 'content-3', 25, 350.75, now())
+    </insert>
+
+    <insert id="insertIgnoreUsers">
+insert ignore into t_user (user_name, nick_name, email, status, create_time) values (#{userName}, #{nickName}, #{email}, #{status}, now())
+    </insert>
+
+    <insert id="replaceIntoBlog">
+replace into t_blog (id, title, content, age, money, create_time) values (#{id}, #{title}, #{content}, #{age}, #{money}, now())
+    </insert>
+
+    <insert id="insertIntoFromSelect">
+insert into t_blog_archive (blog_id, title, content, age, money, archived_time) select b.id, b.title, b.content, b.age, b.money, now() from t_blog b where b.create_time &lt; date_sub(now(), interval 90 day) and b.is_deleted = 0
+    </insert>
+
+    <insert id="upsertOrderItemOnDuplicateKey">
+insert into t_order_item (order_id, sku_code, sku_name, quantity, unit_price, total_price, update_time) values (#{orderId}, #{skuCode}, #{skuName}, #{quantity}, #{unitPrice}, #{totalPrice}, now()) on duplicate key update sku_name = values(sku_name), quantity = quantity + values(quantity), unit_price = values(unit_price), total_price = total_price + values(total_price), update_time = now()
+    </insert>
+
+    <insert id="batchInsertOrderItemsForeach">
+insert into t_order_item (order_id, sku_code, sku_name, quantity, unit_price, total_price, create_time) values <foreach collection="items" item="item" separator=",">(#{item.orderId}, #{item.skuCode}, #{item.skuName}, #{item.quantity}, #{item.unitPrice}, #{item.totalPrice}, now())</foreach>
+    </insert>
+
+    <insert id="batchUpsertUsersForeach">
+insert into t_user (user_name, nick_name, email, status, update_time) values <foreach collection="users" item="u" separator=",">(#{u.userName}, #{u.nickName}, #{u.email}, #{u.status}, now())</foreach> on duplicate key update nick_name = values(nick_name), email = values(email), status = values(status), update_time = now()
+    </insert>
+
+</mapper>

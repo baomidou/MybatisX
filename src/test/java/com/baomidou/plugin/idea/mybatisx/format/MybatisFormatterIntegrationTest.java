@@ -778,6 +778,66 @@ public class MybatisFormatterIntegrationTest {
         assertEquals(bothSelectKeyCol, bothSelect1Col);
     }
 
+    @Test
+    public void testSampleMysqlFormatShowcaseBeforeAfterAndIdempotency() throws Exception {
+        Path baseDir = Paths.get("sample/mybatis3-demo/src/main/resources/mapper/format-mysql");
+        Path configPath = baseDir.resolve(".sqlformat");
+        Path beforeDir = baseDir.resolve("before");
+        Path afterDir = baseDir.resolve("after");
+        assertTrue("Missing .sqlformat in " + baseDir, Files.isRegularFile(configPath));
+        assertTrue("Missing before/ directory in " + baseDir, Files.isDirectory(beforeDir));
+        assertTrue("Missing after/ directory in " + baseDir, Files.isDirectory(afterDir));
+
+        SqlFormatterFacade facade = SqlFormatterFacade.fromConfigFile(configPath);
+        assertEquals("mysql", facade.getConfig().getDialect());
+        assertEquals(StylePreset.STANDARD, facade.getConfig().getPreset());
+
+        java.util.List<String> expectedFiles = java.util.List.of(
+            "01-select-query-joins.xml",
+            "02-insert-upsert-batch.xml",
+            "03-update-delete.xml",
+            "04-dynamic-tags-cdata.xml",
+            "05-mysql-functions-cte-window.xml",
+            "06-subquery-union-edge-cases.xml"
+        );
+        try (var beforeStream = Files.list(beforeDir); var afterStream = Files.list(afterDir)) {
+            java.util.List<String> actualBefore = beforeStream
+                .filter(Files::isRegularFile)
+                .map(p -> p.getFileName().toString())
+                .sorted()
+                .toList();
+            java.util.List<String> actualAfter = afterStream
+                .filter(Files::isRegularFile)
+                .map(p -> p.getFileName().toString())
+                .sorted()
+                .toList();
+            assertEquals(expectedFiles, actualBefore);
+            assertEquals(expectedFiles, actualAfter);
+        }
+
+        for (String fileName : expectedFiles) {
+            String beforeXml = Files.readString(beforeDir.resolve(fileName), StandardCharsets.UTF_8);
+            String expectedAfterXml = Files.readString(afterDir.resolve(fileName), StandardCharsets.UTF_8);
+
+            FormatResult formatted = facade.formatMapperXml(beforeXml);
+            assertFalse("Unexpected degradation for " + fileName, formatted.isDegraded());
+            assertFalse("Unexpected skip for " + fileName, formatted.isSkipped());
+            assertTrue("Unexpected warnings for " + fileName + ": " + formatted.getWarnings(), formatted.getWarnings().isEmpty());
+            assertEquals(
+                "Formatted output mismatch for " + fileName,
+                expectedAfterXml.replace("\r\n", "\n"),
+                formatted.getFormattedText().replace("\r\n", "\n")
+            );
+
+            FormatResult secondPass = facade.formatMapperXml(expectedAfterXml);
+            assertEquals(
+                "Idempotency failed for " + fileName,
+                expectedAfterXml.replace("\r\n", "\n"),
+                secondPass.getFormattedText().replace("\r\n", "\n")
+            );
+        }
+    }
+
     private static int columnAt(String text, int index) {
         assertTrue("Expected substring index >= 0", index >= 0);
         int lastNewline = text.lastIndexOf('\n', index);

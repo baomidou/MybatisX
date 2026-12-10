@@ -1,0 +1,134 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.baomidou.mybatis3.format.mysql.SelectQueryJoinsMapper">
+
+    <resultMap id="OrderDetailResultMap" type="java.util.HashMap">
+        <id column="order_id" property="orderId"/>
+        <result column="order_no" property="orderNo"/>
+        <result column="total_amount" property="totalAmount"/>
+        <result column="create_time" property="createTime"/>
+        <association property="user" javaType="java.util.HashMap">
+            <id column="user_id" property="id"/>
+            <result column="user_name" property="userName"/>
+        </association>
+        <collection property="items" ofType="java.util.HashMap">
+            <id column="item_id" property="id"/>
+            <result column="sku_code" property="skuCode"/>
+            <result column="quantity" property="quantity"/>
+        </collection>
+    </resultMap>
+
+    <sql id="User_Base_Columns">
+        id, user_name, nick_name, mobile, email, status, dept_id, create_time, update_time
+    </sql>
+
+    <sql id="Order_Filter_Columns">
+        ${alias}.id, ${alias}.order_no, ${alias}.user_id, ${alias}.total_amount,
+            ${alias}.order_status
+    </sql>
+
+    <select id="selectUserCompact" resultType="java.util.HashMap">
+        SELECT <include refid="User_Base_Columns"/>
+        FROM `t_user`
+        WHERE id = #{id,jdbcType=BIGINT}
+            AND is_deleted = 0
+    </select>
+
+    <select id="selectDistinctActiveUsers" resultType="java.util.HashMap">
+        SELECT DISTINCT u.id,
+            u.user_name AS userName,
+            u.nick_name AS nickName,
+            u.email,
+            d.dept_name AS deptName,
+            u.create_time
+        FROM t_user u
+        INNER JOIN t_dept d ON u.dept_id = d.id
+            AND d.is_deleted = 0
+        WHERE u.status = #{status}
+            AND u.age >= 18
+        ORDER BY u.create_time DESC,
+            u.id ASC
+        LIMIT #{offset}, #{pageSize}
+    </select>
+
+    <select id="selectOrderWithMultiJoins" resultMap="OrderDetailResultMap">
+        SELECT o.id AS order_id,
+            o.order_no,
+            o.total_amount,
+            o.create_time,
+            u.id AS user_id,
+            u.user_name,
+            oi.id AS item_id,
+            oi.sku_code,
+            oi.quantity
+        FROM t_order o
+        LEFT JOIN t_user u ON o.user_id = u.id
+        LEFT JOIN t_order_item oi ON oi.order_id = o.id
+        RIGHT JOIN t_dept d ON u.dept_id = d.id
+        CROSS JOIN t_blog b
+        WHERE o.order_status IN ('PAID', 'SHIPPED')
+            AND o.total_amount BETWEEN #{minAmount} AND #{maxAmount}
+            AND u.user_name LIKE CONCAT('%', #{keyword}, '%')
+        ORDER BY o.create_time DESC
+        LIMIT #{limit}
+        OFFSET #{offset}
+    </select>
+
+    <select id="selectWithIncludePropertyAndIndexHint" resultType="java.util.HashMap">
+        SELECT SQL_CALC_FOUND_ROWS <include refid="Order_Filter_Columns"><property name="alias" value="o"/></include>,
+            u.nick_name
+        FROM t_order o FORCE INDEX (idx_user_status)
+        STRAIGHT_JOIN t_user u USE INDEX (PRIMARY) ON o.user_id = u.id IGNORE INDEX (idx_nick_name)
+        WHERE o.user_id = #{userId}
+            AND o.create_time >= #{startTime}
+        ORDER BY o.id DESC
+        LIMIT 20
+    </select>
+
+    <select id="selectOrderStatsGroupByHaving" resultType="java.util.HashMap">
+        SELECT u.dept_id,
+            d.dept_name,
+            COUNT(DISTINCT o.id) AS order_cnt,
+            SUM(o.total_amount) AS sum_amount,
+            AVG(o.total_amount) AS avg_amount,
+            MAX(o.total_amount) AS max_amount,
+            MIN(o.total_amount) AS min_amount
+        FROM t_order o
+        INNER JOIN t_user u ON o.user_id = u.id
+        LEFT JOIN t_dept d ON u.dept_id = d.id
+        WHERE o.is_deleted = 0
+            AND o.order_status != 'CANCELLED'
+        GROUP BY u.dept_id,
+            d.dept_name
+        HAVING COUNT(DISTINCT o.id) >= #{minCount}
+            AND SUM(o.total_amount) > #{minTotal}
+        ORDER BY sum_amount DESC,
+            order_cnt DESC
+    </select>
+
+    <select id="selectPendingOrdersForUpdateSkipLocked" resultType="java.util.HashMap">
+        SELECT id,
+            order_no,
+            user_id,
+            total_amount,
+            version
+        FROM t_order
+        WHERE order_status = 'PENDING'
+            AND expire_time &lt;= NOW()
+        ORDER BY id ASC
+        LIMIT #{batchSize}
+        FOR UPDATE SKIP LOCKED
+    </select>
+
+    <select id="selectUserWalletForUpdateNowait" resultType="java.util.HashMap">
+        SELECT id,
+            user_name,
+            balance,
+            version
+        FROM t_user
+        WHERE id = #{userId}
+            AND status = 1
+        FOR UPDATE NOWAIT
+    </select>
+
+</mapper>

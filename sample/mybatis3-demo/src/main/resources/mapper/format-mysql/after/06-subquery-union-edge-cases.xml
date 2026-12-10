@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.baomidou.mybatis3.format.mysql.SubqueryUnionEdgeCasesMapper">
+
+    <select id="selectUsersUnionAndUnionAll" resultType="java.util.HashMap">
+        (
+            SELECT id,
+                user_name,
+                'VIP' AS source_type,
+                create_time
+            FROM t_user
+            WHERE vip_level >= 3
+                AND status = 1
+        )
+        UNION ALL (
+            SELECT id,
+                user_name,
+                'ACTIVE_NORMAL' AS source_type,
+                create_time
+            FROM t_user
+            WHERE vip_level &lt; 3
+                AND status = 1
+        )
+        UNION (
+            SELECT id,
+                user_name,
+                'LEGACY' AS source_type,
+                create_time
+            FROM t_user_archive
+            WHERE status = 1
+        )
+        ORDER BY create_time DESC
+        LIMIT 50
+    </select>
+
+    <select id="selectNestedSubqueriesExistsAndScalar" resultType="java.util.HashMap">
+        SELECT u.id,
+            u.user_name,
+            (
+                SELECT COUNT(*)
+                FROM t_order o
+                WHERE o.user_id = u.id
+                    AND o.order_status = 'PAID'
+            ) AS paid_order_cnt
+        FROM t_user u
+        INNER JOIN (
+            SELECT user_id,
+                SUM(total_amount) AS total_spent
+            FROM t_order
+            WHERE is_deleted = 0
+            GROUP BY user_id
+            HAVING SUM(total_amount) > 1000
+        ) top_u ON top_u.user_id = u.id
+        WHERE u.dept_id IN (
+            SELECT d.id
+            FROM t_dept d
+            WHERE d.active = 1
+                AND d.org_id IN (
+                    SELECT o.id
+                    FROM t_org o
+                    WHERE o.status = 1
+                        OR o.level > 2
+                )
+        )
+            AND EXISTS (
+                SELECT 1
+                FROM t_order o2
+                WHERE o2.user_id = u.id
+                    AND o2.create_time >= #{sinceTime}
+            )
+            AND NOT EXISTS (
+                SELECT 1
+                FROM t_user_blacklist b
+                WHERE b.user_id = u.id
+            )
+    </select>
+
+    <select id="selectSubqueryWithDynamicForeachAndIf" resultType="java.util.HashMap">
+        SELECT t.user_id,
+            t.order_cnt
+        FROM (
+            SELECT o.user_id,
+                COUNT(*) AS order_cnt
+            FROM t_order o
+            WHERE o.is_deleted = 0
+            <if test="statusList != null and statusList.size() > 0">
+                AND o.order_status IN
+                <foreach collection="statusList" item="st" open="(" close=")" separator=",">
+                    #{st}
+                </foreach>
+            </if>
+            <if test="minAmount != null">
+                AND o.total_amount >= #{minAmount}
+            </if>
+            GROUP BY o.user_id
+        ) t
+        WHERE t.order_cnt >= #{minCnt}
+        ORDER BY t.order_cnt DESC
+    </select>
+
+    <select id="selectWithCommentsQuotesAndReservedWords" resultType="java.util.HashMap">
+        <!-- XML comment before SQL -->
+        SELECT `order`.`id`,
+            `order`.`group`,
+            `order`.`desc`,
+            'it\'s ok' AS single_quote_text,
+            "hello mysql" AS double_quote_text # MySQL hash comment
+        FROM `t_order` `order` -- standard SQL line comment
+            /* block comment
+           across lines */
+        WHERE `order`.`status` = 1
+            AND `order`.`user_id` = #{userId};
+    </select>
+
+    <select id="selectEmptyBody"></select>
+
+</mapper>

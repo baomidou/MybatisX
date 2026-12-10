@@ -1,0 +1,6 @@
+# MyBatisX SQL Formatter configuration for MySQL formatting showcase
+# Matches MyBatisX default STANDARD preset with MySQL dialect selected.
+dialect: mysql
+
+style:
+  preset: standard

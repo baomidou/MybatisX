@@ -1,0 +1,28 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.baomidou.mybatis3.format.mysql.SubqueryUnionEdgeCasesMapper">
+
+    <select id="selectUsersUnionAndUnionAll" resultType="java.util.HashMap">
+(select id, user_name, 'VIP' as source_type, create_time from t_user where vip_level >= 3 and status = 1) union all (select id, user_name, 'ACTIVE_NORMAL' as source_type, create_time from t_user where vip_level &lt; 3 and status = 1) union (select id, user_name, 'LEGACY' as source_type, create_time from t_user_archive where status = 1) order by create_time desc limit 50
+    </select>
+
+    <select id="selectNestedSubqueriesExistsAndScalar" resultType="java.util.HashMap">
+select u.id, u.user_name, (select count(*) from t_order o where o.user_id = u.id and o.order_status = 'PAID') as paid_order_cnt from t_user u inner join (select user_id, sum(total_amount) as total_spent from t_order where is_deleted = 0 group by user_id having sum(total_amount) > 1000) top_u on top_u.user_id = u.id where u.dept_id in (select d.id from t_dept d where d.active = 1 and d.org_id in (select o.id from t_org o where o.status = 1 or o.level > 2)) and exists (select 1 from t_order o2 where o2.user_id = u.id and o2.create_time >= #{sinceTime}) and not exists (select 1 from t_user_blacklist b where b.user_id = u.id)
+    </select>
+
+    <select id="selectSubqueryWithDynamicForeachAndIf" resultType="java.util.HashMap">
+select t.user_id, t.order_cnt from (select o.user_id, count(*) as order_cnt from t_order o where o.is_deleted = 0 <if test="statusList != null and statusList.size() > 0">and o.order_status in <foreach collection="statusList" item="st" open="(" close=")" separator=",">#{st}</foreach></if> <if test="minAmount != null">and o.total_amount >= #{minAmount}</if> group by o.user_id) t where t.order_cnt >= #{minCnt} order by t.order_cnt desc
+    </select>
+
+    <select id="selectWithCommentsQuotesAndReservedWords" resultType="java.util.HashMap">
+        <!-- XML comment before SQL -->
+        select `order`.`id`, `order`.`group`, `order`.`desc`, 'it\'s ok' as single_quote_text, "hello mysql" as double_quote_text # MySQL hash comment
+        from `t_order` `order` -- standard SQL line comment
+        /* block comment
+           across lines */
+        where `order`.`status` = 1 and `order`.`user_id` = #{userId};
+    </select>
+
+    <select id="selectEmptyBody"></select>
+
+</mapper>

@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.baomidou.mybatis3.format.mysql.UpdateDeleteMapper">
+
+    <update id="updateUserProfile">
+        UPDATE t_user
+        SET nick_name = COALESCE(#{nickName}, nick_name),
+            email = #{email,jdbcType=VARCHAR},
+            age = #{age,jdbcType=INTEGER},
+            status = #{status},
+            update_time = NOW()
+        WHERE id = #{id}
+            AND version = #{version}
+            AND is_deleted = 0
+    </update>
+
+    <update id="updateBlogWithLimit">
+        UPDATE t_blog
+        SET status = 'ARCHIVED',
+            update_time = NOW()
+        WHERE status = 'PUBLISHED'
+            AND create_time &lt; #{deadline}
+        ORDER BY id ASC
+        LIMIT 500
+    </update>
+
+    <update id="updateOrderJoinUserDiscount">
+        UPDATE t_order o
+        INNER JOIN t_user u ON o.user_id = u.id
+        SET o.discount_amount = ROUND(o.total_amount * 0.1, 2),
+            o.pay_amount = o.total_amount - ROUND(o.total_amount * 0.1, 2),
+            o.update_time = NOW()
+        WHERE u.vip_level >= 3
+            AND o.order_status = 'PENDING'
+            AND o.is_deleted = 0
+    </update>
+
+    <update id="batchUpdateSortOrderCaseWhen">
+        UPDATE t_blog
+        SET sort_no = CASE id
+        <foreach collection="items" item="item">
+            WHEN #{item.id} THEN #{item.sortNo}
+        </foreach>
+            ELSE sort_no END,
+            update_time = NOW()
+        WHERE id IN
+        <foreach collection="items" item="item" open="(" close=")" separator=",">
+                #{item.id}
+        </foreach>
+    </update>
+
+    <delete id="deleteUserByIdAndStatus">
+        DELETE FROM t_user
+        WHERE id = #{id,jdbcType=BIGINT}
+            AND status IN (0, 2)
+            AND is_deleted = 1
+    </delete>
+
+    <delete id="deleteExpiredLogsWithLimit">
+        DELETE FROM t_operation_log
+        WHERE create_time &lt; DATE_SUB(
+            NOW(), INTERVAL #{retentionDays} day
+        )
+        ORDER BY id ASC
+        LIMIT 1000
+    </delete>
+
+    <delete id="deleteOrderAndItemsMultiTable">
+        DELETE o, oi
+        FROM t_order o
+        INNER JOIN t_order_item oi ON oi.order_id = o.id
+        WHERE o.order_status = 'CANCELLED'
+            AND o.create_time &lt; #{beforeTime}
+    </delete>
+
+</mapper>

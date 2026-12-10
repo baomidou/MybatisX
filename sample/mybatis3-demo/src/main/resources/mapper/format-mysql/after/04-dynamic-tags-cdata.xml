@@ -1,0 +1,168 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.baomidou.mybatis3.format.mysql.DynamicTagsCdataMapper">
+
+    <sql id="Dynamic_Order_Where">
+        <where>
+            o.is_deleted = 0
+            <if test="orderNo != null and orderNo != ''">
+                AND o.order_no = #{orderNo,jdbcType=VARCHAR}
+            </if>
+            <if test="userId != null">
+                AND o.user_id = #{userId,jdbcType=BIGINT}
+            </if>
+            <if test="statusList != null and statusList.size() > 0">
+                AND o.order_status IN
+                <foreach collection="statusList" item="st" open="(" close=")" separator=",">
+                    #{st}
+                </foreach>
+            </if>
+            <if test="keyword != null and keyword != ''">
+                <bind name="likePattern" value="'%' + keyword + '%'"/>
+                AND (o.product_title LIKE #{likePattern} OR o.remark LIKE #{likePattern})
+            </if>
+            <choose>
+                <when test="sortType == 'amount'">
+                    AND o.total_amount >= 100
+                </when>
+                <when test="sortType == 'vip'">
+                    AND o.pay_channel = 'VIP_BALANCE'
+                </when>
+                <otherwise>
+                    AND o.order_status != 'DRAFT'
+                </otherwise>
+            </choose>
+        </where>
+    </sql>
+
+    <select id="selectOrdersByDynamicWhere" resultType="java.util.HashMap">
+        SELECT o.id,
+            o.order_no,
+            o.user_id,
+            o.total_amount,
+            o.order_status,
+            o.create_time
+        FROM t_order o <include refid="Dynamic_Order_Where"/>
+        ORDER BY o.create_time DESC
+        LIMIT #{limit}
+    </select>
+
+    <update id="updateUserDynamicSet">
+        UPDATE t_user
+        <set>
+            <if test="nickName != null">
+                nick_name = #{nickName,jdbcType=VARCHAR},
+            </if>
+            <if test="email != null">
+                email = #{email,jdbcType=VARCHAR},
+            </if>
+            <if test="age != null">
+                age = #{age,jdbcType=INTEGER},
+            </if>
+            <if test="status != null">
+                status = #{status},
+            </if>
+            update_time = NOW()
+        </set>
+        WHERE id = #{id}
+    </update>
+
+    <insert id="insertUserDynamicTrim">
+        INSERT INTO t_user
+        <trim prefix="(" suffix=")" suffixOverrides=",">
+            <if test="userName != null">
+                user_name,
+            </if>
+            <if test="nickName != null">
+                nick_name,
+            </if>
+            <if test="email != null">
+                email,
+            </if>
+            <if test="age != null">
+                age,
+            </if>
+            create_time
+        </trim>
+        VALUES
+        <trim prefix="(" suffix=")" suffixOverrides=",">
+            <if test="userName != null">
+                #{userName},
+            </if>
+            <if test="nickName != null">
+                #{nickName},
+            </if>
+            <if test="email != null">
+                #{email},
+            </if>
+            <if test="age != null">
+                #{age},
+            </if>
+            NOW()
+        </trim>
+    </insert>
+
+    <select id="selectUsersDynamicTrimWhere" resultType="java.util.HashMap">
+        SELECT id,
+            user_name,
+            nick_name,
+            age,
+            status
+        FROM t_user
+        <trim prefix="WHERE" prefixOverrides="AND |OR ">
+            <if test="userName != null">
+                AND user_name = #{userName}
+            </if>
+            <if test="minAge != null">
+                OR age >= #{minAge}
+            </if>
+        </trim>
+        ORDER BY id DESC
+    </select>
+
+    <select id="selectBlogsWithCdataRange" resultType="java.util.HashMap">
+        SELECT id,
+            title,
+            age,
+            money,
+            create_time
+        FROM t_blog
+        WHERE 1 = 1
+        <![CDATA[
+            AND age >= #{minAge}
+            AND age <= #{maxAge}
+            AND money <> 0
+            AND create_time > #{startTime}
+            AND create_time < #{endTime}
+        ]]>
+        <if test="titleRegex != null">
+            AND title REGEXP #{titleRegex}
+        </if>
+        ORDER BY id DESC
+    </select>
+
+    <select id="selectWithMybatisPlusWrapperSegment" resultType="java.util.HashMap">
+        SELECT u.id,
+            u.user_name,
+            u.nick_name,
+            u.dept_id,
+            u.create_time
+        FROM t_user u
+        LEFT JOIN t_dept d ON u.dept_id = d.id ${ew.customSqlSegment}
+    </select>
+
+    <select id="selectUsersForeachOrConditions" resultType="java.util.HashMap">
+        SELECT id,
+            user_name,
+            tags
+        FROM t_user
+        WHERE status = 1
+        <if test="tagList != null and tagList.size() > 0">
+            AND
+            <foreach collection="tagList" item="tag" open="(" close=")" separator=" OR ">
+                FIND_IN_SET(#{tag}, tags) > 0
+            </foreach>
+        </if>
+    </select>
+
+</mapper>

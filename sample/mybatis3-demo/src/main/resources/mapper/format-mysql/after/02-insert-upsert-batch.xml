@@ -1,0 +1,93 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.baomidou.mybatis3.format.mysql.InsertUpsertBatchMapper">
+
+    <insert id="insertSingleUser">
+        INSERT INTO t_user(id, user_name, nick_name, age, email, status, create_time)
+        VALUES (#{id}, #{userName}, COALESCE(#{nickName}, 'guest'), #{age}, #{email}, 1, NOW())
+    </insert>
+
+    <insert id="insertLongColumnsOrder" useGeneratedKeys="true" keyProperty="id">
+        <selectKey keyProperty="id" order="AFTER" resultType="java.lang.Long">
+            SELECT LAST_INSERT_ID()
+        </selectKey>
+        INSERT INTO `t_order`(
+            order_no, user_id, merchant_id, product_title, total_amount, discount_amount,
+            pay_amount, pay_channel, order_status, receiver_name, receiver_phone, receiver_address,
+            remark, create_time, update_time
+        )
+        VALUES (
+            #{orderNo}, #{userId}, #{merchantId}, #{productTitle}, #{totalAmount},
+            #{discountAmount}, #{payAmount}, #{payChannel}, #{orderStatus}, #{receiverName},
+            #{receiverPhone}, #{receiverAddress}, #{remark}, NOW(), NOW()
+        )
+    </insert>
+
+    <insert id="insertMultiRowsLiteral">
+        INSERT INTO t_blog(title, content, age, money, create_time)
+        VALUES ('title-1', 'content-1', 18, 100.50, NOW()),
+            ('title-2', 'content-2', 20, 200.00, NOW()), ('title-3', 'content-3', 25, 350.75, NOW())
+    </insert>
+
+    <insert id="insertIgnoreUsers">
+        INSERT IGNORE
+        INTO t_user(user_name, nick_name, email, status, create_time)
+        VALUES (#{userName}, #{nickName}, #{email}, #{status}, NOW())
+    </insert>
+
+    <insert id="replaceIntoBlog">
+        REPLACE INTO t_blog(id, title, content, age, money, create_time)
+        VALUES (#{id}, #{title}, #{content}, #{age}, #{money}, NOW())
+    </insert>
+
+    <insert id="insertIntoFromSelect">
+        INSERT INTO t_blog_archive(blog_id, title, content, age, money, archived_time)
+        SELECT b.id,
+            b.title,
+            b.content,
+            b.age,
+            b.money,
+            NOW()
+        FROM t_blog b
+        WHERE b.create_time &lt; DATE_SUB(NOW(), INTERVAL 90 day)
+            AND b.is_deleted = 0
+    </insert>
+
+    <insert id="upsertOrderItemOnDuplicateKey">
+        INSERT INTO t_order_item(
+            order_id, sku_code, sku_name, quantity, unit_price, total_price, update_time
+        )
+        VALUES (#{orderId}, #{skuCode}, #{skuName}, #{quantity}, #{unitPrice}, #{totalPrice}, NOW())
+        ON DUPLICATE KEY UPDATE sku_name =
+        VALUES (sku_name), quantity = quantity +
+        VALUES (quantity), unit_price =
+        VALUES (unit_price), total_price = total_price +
+        VALUES (total_price), update_time = NOW()
+    </insert>
+
+    <insert id="batchInsertOrderItemsForeach">
+        INSERT INTO t_order_item(
+            order_id, sku_code, sku_name, quantity, unit_price, total_price, create_time
+        )
+        VALUES
+        <foreach collection="items" item="item" separator=",">
+            (
+                #{item.orderId}, #{item.skuCode}, #{item.skuName}, #{item.quantity},
+                #{item.unitPrice}, #{item.totalPrice}, NOW()
+            )
+        </foreach>
+    </insert>
+
+    <insert id="batchUpsertUsersForeach">
+        INSERT INTO t_user(user_name, nick_name, email, status, update_time)
+        VALUES
+        <foreach collection="users" item="u" separator=",">
+            (#{u.userName}, #{u.nickName}, #{u.email}, #{u.status}, NOW())
+        </foreach>
+        ON DUPLICATE KEY UPDATE nick_name =
+        VALUES (nick_name), email =
+        VALUES (email), status =
+        VALUES (status), update_time = NOW()
+    </insert>
+
+</mapper>
