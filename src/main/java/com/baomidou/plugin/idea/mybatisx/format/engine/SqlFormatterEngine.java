@@ -1245,11 +1245,12 @@ public final class SqlFormatterEngine {
         return base;
     }
 
-    private static boolean hasEarlierBreakOnLine(List<RenderedToken> bodyTokens,
+    private static int findLastBreakTokenIndex(List<RenderedToken> bodyTokens,
                                                  int initialDepth,
                                                  boolean allowInnerParenComma) {
         int depth = initialDepth;
         boolean pendingBetween = false;
+        int lastBreakTokenIdx = -1;
         for (int i = 0; i < bodyTokens.size(); i++) {
             RenderedToken t = bodyTokens.get(i);
             if (t.type == SqlTokenType.LPAREN) {
@@ -1259,24 +1260,23 @@ public final class SqlFormatterEngine {
             } else if (i > 0) {
                 if (depth == 0) {
                     if (t.type == SqlTokenType.COMMA) {
-                        return true;
-                    }
-                    if (t.type == SqlTokenType.KEYWORD) {
+                        lastBreakTokenIdx = i + 1;
+                    } else if (t.type == SqlTokenType.KEYWORD) {
                         String up = t.text.toUpperCase(Locale.ROOT);
                         if ("BETWEEN".equals(up) || "NOT BETWEEN".equals(up)) {
                             pendingBetween = true;
                         } else if ("AND".equals(up) && pendingBetween) {
                             pendingBetween = false;
                         } else if ("AND".equals(up) || "OR".equals(up) || "XOR".equals(up)) {
-                            return true;
+                            lastBreakTokenIdx = i;
                         }
                     }
                 } else if (allowInnerParenComma && depth == 1 && t.type == SqlTokenType.COMMA) {
-                    return true;
+                    lastBreakTokenIdx = i + 1;
                 }
             }
         }
-        return false;
+        return lastBreakTokenIdx;
     }
 
     private static boolean willAnyChildParenOpenByWidth(List<SqlToken> tokens,
@@ -1426,13 +1426,16 @@ public final class SqlFormatterEngine {
 
         int prefixForCheck = fullLinePrefix;
         int openLineStartForCheck = lineStartCol;
-        if (hasEarlierBreakOnLine(currentLine.bodyTokens, currentLine.initialParenDepth, false)) {
+        int lastBreakIdx = findLastBreakTokenIndex(currentLine.bodyTokens, currentLine.initialParenDepth, false);
+        if (lastBreakIdx >= 0) {
             int wrappedRel = scope.kind == ScopeKind.PAREN_BLOCK ? 0 : 1 + scope.currentForeachExtraIndent();
             int wrappedStart = scope.estimatedBaseVisualCol
                 + wrappedRel * indentWidth
                 + (config.getCommaPosition() == CommaPosition.BEFORE ? 2 : 0);
-            if (wrappedStart < fullLinePrefix) {
-                prefixForCheck = wrappedStart;
+            int tailLen = joinBodyTokens(currentLine.bodyTokens.subList(lastBreakIdx, currentLine.bodyTokens.size())).length();
+            int wrappedPrefix = wrappedStart + tailLen + (tailLen > 0 && !attachLeft ? 1 : 0);
+            if (wrappedPrefix < fullLinePrefix) {
+                prefixForCheck = wrappedPrefix;
                 openLineStartForCheck = wrappedStart;
             }
         }

@@ -534,7 +534,7 @@ public class SqlFormatterConfig {
                 case STANDARD -> new Baseline(
                     4, false, 100,
                     CaseOption.UPPER, CaseOption.UPPER, CaseOption.UPPER, CaseOption.PRESERVE,
-                    true, SelectColumnsMode.ALWAYS, InsertWidthMode.ADAPTIVE, 100, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 100, CommaPosition.AFTER,
+                    true, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 100, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 100, CommaPosition.AFTER,
                     true, false, OperatorPosition.BEFORE, true, SelectColumnsMode.NEVER,
                     SelectColumnsMode.AUTO, 40,
                     KeywordAlignment.NONE, false, false, ParenOpenAlignment.LINE_START_INDENT, ParenCloseAlignment.LINE_START, SemicolonMode.PRESERVE
