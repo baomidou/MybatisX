@@ -7,6 +7,7 @@ import com.baomidou.plugin.idea.mybatisx.generate.dto.DomainInfo;
 import com.baomidou.plugin.idea.mybatisx.generate.dto.GenerateConfig;
 import com.baomidou.plugin.idea.mybatisx.generate.dto.TableUIInfo;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.ui.HelpTutorialButton;
 import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
 import com.intellij.database.psi.DbTable;
 import com.intellij.ide.util.TreeJavaClassChooserDialog;
@@ -88,9 +89,15 @@ public class TablePreviewUI {
     private PsiElement[] tableElements;
     private List<DbTable> dbTables;
     private String moduleName;
+    private final HelpTutorialButton pathsHelpButton =
+        new HelpTutorialButton("tutorial.tablePreview.paths.title", "tutorial.tablePreview.paths.body");
+    private final HelpTutorialButton classNameStrategyHelpButton =
+        new HelpTutorialButton("tutorial.tablePreview.classNameStrategy.title", "tutorial.tablePreview.classNameStrategy.body");
 
 
     public TablePreviewUI() {
+        HelpTutorialButton.attachNextTo(basePackageLabel, pathsHelpButton);
+        HelpTutorialButton.attachNextTo(keepTableName, classNameStrategyHelpButton);
         applyTexts();
         TableView<TableUIInfo> tableView = new TableView<>(model);
         GridConstraints gridConstraints = new GridConstraints();
@@ -123,6 +130,8 @@ public class TablePreviewUI {
         camelRadioButton.setText(MybatisXBundle.message("generator.tablePreview.strategy.camel"));
         sameAsTablenameRadioButton.setActionCommand("same as tablename");
         sameAsTablenameRadioButton.setText(MybatisXBundle.message("generator.tablePreview.strategy.sameAsTable"));
+        pathsHelpButton.applyTexts();
+        classNameStrategyHelpButton.applyTexts();
     }
 
     public DomainInfo buildDomainInfo() {

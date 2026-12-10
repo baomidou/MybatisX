@@ -1,6 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.generate.typemapping;
 
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.ui.HelpTutorialButton;
 import com.google.gson.Gson;
 import com.google.gson.GsonBuilder;
 import com.google.gson.JsonArray;
@@ -80,6 +81,8 @@ public class TypeMappingSettingsPanel {
     private final JButton newButton = new JButton();
     private final JButton deleteButton = new JButton();
     private final JButton openInEditorButton = new JButton();
+    private final HelpTutorialButton overviewHelpButton =
+        new HelpTutorialButton("tutorial.typeMapping.overview.title", "tutorial.typeMapping.overview.body");
 
     private final JPanel rulesPanel = new JPanel(new BorderLayout());
     private final TitledBorder rulesBorder = BorderFactory.createTitledBorder("");
@@ -115,6 +118,7 @@ public class TypeMappingSettingsPanel {
         buttonRow.add(newButton);
         buttonRow.add(deleteButton);
         buttonRow.add(openInEditorButton);
+        buttonRow.add(overviewHelpButton);
 
         topPanel.add(comboRow, BorderLayout.CENTER);
         topPanel.add(buttonRow, BorderLayout.EAST);
@@ -208,6 +212,7 @@ public class TypeMappingSettingsPanel {
         deleteButton.setText(MybatisXBundle.message("typeMapping.button.delete"));
         openInEditorButton.setText(MybatisXBundle.message("typeMapping.button.openInEditor"));
         rulesBorder.setTitle(MybatisXBundle.message("typeMapping.label.rules"));
+        overviewHelpButton.applyTexts();
         refreshTableHeaders();
         rulesTable.repaint();
         rulesPanel.repaint();

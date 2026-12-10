@@ -12,6 +12,7 @@ import com.baomidou.plugin.idea.mybatisx.generate.typemapping.TypeMappingOption;
 import com.baomidou.plugin.idea.mybatisx.generate.typemapping.TypeMappingSelection;
 import com.baomidou.plugin.idea.mybatisx.generate.util.DomainPlaceHolder;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.ui.HelpTutorialButton;
 import com.baomidou.plugin.idea.mybatisx.util.CollectionUtils;
 import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
 import com.intellij.icons.AllIcons;
@@ -104,12 +105,22 @@ public class CodeGenerateUI {
     private Map<String, ConfigSetting> currentTemplateSettingMap;
     private final JBLabel domainTemplateNoticeLabel = new JBLabel();
     private final Map<TemplateAnnotationType, JRadioButton> annotationButtons = new EnumMap<>(TemplateAnnotationType.class);
+    private final HelpTutorialButton annotationHelpButton =
+        new HelpTutorialButton("tutorial.generator.annotation.title", "tutorial.generator.annotation.body");
+    private final HelpTutorialButton optionsHelpButton =
+        new HelpTutorialButton("tutorial.generator.options.title", "tutorial.generator.options.body");
+    private final HelpTutorialButton templateHelpButton =
+        new HelpTutorialButton("tutorial.generator.template.title", "tutorial.generator.template.body");
 
     public CodeGenerateUI() {
         annotationButtons.put(TemplateAnnotationType.NONE, noneRadioButton);
         annotationButtons.put(TemplateAnnotationType.MYBATIS_PLUS3, mybatisPlus3RadioButton);
         annotationButtons.put(TemplateAnnotationType.MYBATIS_PLUS2, mybatisPlus2RadioButton);
         annotationButtons.put(TemplateAnnotationType.JPA, JPARadioButton);
+
+        HelpTutorialButton.attachNextTo(annotationLabel, annotationHelpButton);
+        HelpTutorialButton.attachNextTo(optionsLabel, optionsHelpButton);
+        HelpTutorialButton.attachNextTo(templateLabel, templateHelpButton);
 
         domainTemplateNoticeLabel.setIcon(AllIcons.General.Information);
         domainTemplateNoticeLabel.setForeground(UIUtil.getContextHelpForeground());
@@ -139,6 +150,9 @@ public class CodeGenerateUI {
         typeMappingLabel.setText(MybatisXBundle.message("generator.codeGenerate.typeMapping"));
         templateLabel.setText(MybatisXBundle.message("generator.codeGenerate.template"));
         domainTemplateNoticeLabel.setText(MybatisXBundle.message("generator.codeGenerate.notice.customDomainTemplate"));
+        annotationHelpButton.applyTexts();
+        optionsHelpButton.applyTexts();
+        templateHelpButton.applyTexts();
     }
 
     public void fillData(Project project,

@@ -1,6 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.generate.typemapping;
 
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.ui.HelpTutorialButton;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.ValidationInfo;
@@ -114,7 +115,9 @@ final class RuleEditDialog extends DialogWrapper {
         addRow(mainForm, gbc, 0, MybatisXBundle.message("typeMapping.ruleDialog.dbType"), dbTypeField);
         addRow(mainForm, gbc, 1, MybatisXBundle.message("typeMapping.ruleDialog.javaType"), javaTypeCombo);
         addRow(mainForm, gbc, 2, MybatisXBundle.message("typeMapping.ruleDialog.jdbcType"), jdbcTypeCombo);
-        addRow(mainForm, gbc, 3, MybatisXBundle.message("typeMapping.ruleDialog.legacyJavaType"), legacyJavaTypeCombo);
+        addRowWithHelp(mainForm, gbc, 3, MybatisXBundle.message("typeMapping.ruleDialog.legacyJavaType"),
+            legacyJavaTypeCombo,
+            new HelpTutorialButton("tutorial.typeMapping.legacyJava.title", "tutorial.typeMapping.legacyJava.body"));
 
         enabledCheck.setText(MybatisXBundle.message("typeMapping.ruleDialog.enabled"));
         gbc.gridx = 0;
@@ -146,7 +149,8 @@ final class RuleEditDialog extends DialogWrapper {
         cgbc.gridy = 4;
         cgbc.gridwidth = 2;
         cgbc.weightx = 1;
-        condPanel.add(rangeHint, cgbc);
+        condPanel.add(HelpTutorialButton.wrap(rangeHint,
+            new HelpTutorialButton("tutorial.typeMapping.conditions.title", "tutorial.typeMapping.conditions.body")), cgbc);
         cgbc.gridwidth = 1;
 
         root.add(mainForm, BorderLayout.NORTH);
@@ -307,6 +311,21 @@ final class RuleEditDialog extends DialogWrapper {
         gbc.gridy = y;
         gbc.weightx = 0;
         panel.add(new JLabel(label), gbc);
+        gbc.gridx = 1;
+        gbc.weightx = 1;
+        panel.add(field, gbc);
+    }
+
+    private static void addRowWithHelp(JPanel panel,
+                                       GridBagConstraints gbc,
+                                       int y,
+                                       String label,
+                                       JComponent field,
+                                       HelpTutorialButton helpButton) {
+        gbc.gridx = 0;
+        gbc.gridy = y;
+        gbc.weightx = 0;
+        panel.add(HelpTutorialButton.wrap(new JLabel(label), helpButton), gbc);
         gbc.gridx = 1;
         gbc.weightx = 1;
         panel.add(field, gbc);

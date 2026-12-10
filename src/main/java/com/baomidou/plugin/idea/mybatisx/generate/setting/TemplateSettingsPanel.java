@@ -5,6 +5,7 @@ import com.baomidou.plugin.idea.mybatisx.generate.dto.TemplateSettingDTO;
 import com.baomidou.plugin.idea.mybatisx.generate.ui.CodeGenerateUI;
 import com.baomidou.plugin.idea.mybatisx.generate.util.XmlUtils;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.ui.HelpTutorialButton;
 import com.intellij.icons.AllIcons;
 import com.intellij.ide.DataManager;
 import com.intellij.ide.extensionResources.ExtensionsRootType;
@@ -101,6 +102,16 @@ public class TemplateSettingsPanel {
     private final JTextArea domainNoticeArea = createDomainNoticeArea();
     private boolean domainNoticeVisible;
 
+    private final HelpTutorialButton overviewHelpButton =
+        new HelpTutorialButton("tutorial.template.overview.title", "tutorial.template.overview.body");
+    private final HelpTutorialButton fileNameHelpButton =
+        new HelpTutorialButton("tutorial.template.fileName.title", "tutorial.template.fileName.body");
+    private final HelpTutorialButton basePathHelpButton =
+        new HelpTutorialButton("tutorial.template.basePath.title", "tutorial.template.basePath.body");
+    private final List<HelpTutorialButton> helpButtons = List.of(
+        overviewHelpButton, fileNameHelpButton, basePathHelpButton
+    );
+
     private File templatesDir;
     private Map<String, ConfigSetting> baselineMap = new LinkedHashMap<>();
     private Map<String, ConfigSetting> workingMap = new LinkedHashMap<>();
@@ -126,6 +137,7 @@ public class TemplateSettingsPanel {
         toolbar.add(newButton);
         toolbar.add(copyButton);
         toolbar.add(deleteButton);
+        toolbar.add(overviewHelpButton);
 
         templateTree.setRootVisible(false);
         templateTree.getSelectionModel().setSelectionMode(TreeSelectionModel.SINGLE_TREE_SELECTION);
@@ -160,11 +172,11 @@ public class TemplateSettingsPanel {
 
         addFormRow(form, gbc, 0, configNameLabel, configNameField);
         addFormRow(form, gbc, 1, configFileLabel, configFileField);
-        addFormRow(form, gbc, 2, fileNameLabel, fileNameField);
+        addFormRow(form, gbc, 2, HelpTutorialButton.wrap(fileNameLabel, fileNameHelpButton), fileNameField);
         addFormRow(form, gbc, 3, suffixLabel, suffixField);
         addFormRow(form, gbc, 4, packageNameLabel, packageNameField);
         addFormRow(form, gbc, 5, encodingLabel, encodingField);
-        addFormRow(form, gbc, 6, basePathLabel, basePathField);
+        addFormRow(form, gbc, 6, HelpTutorialButton.wrap(basePathLabel, basePathHelpButton), basePathField);
 
         JPanel buttonRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 0));
         openInEditorButton.setEnabled(false);
@@ -227,7 +239,7 @@ public class TemplateSettingsPanel {
         return area;
     }
 
-    private void addFormRow(JPanel form, GridBagConstraints gbc, int y, JLabel label, JComponent field) {
+    private void addFormRow(JPanel form, GridBagConstraints gbc, int y, JComponent label, JComponent field) {
         gbc.gridx = 0;
         gbc.gridy = y;
         gbc.weightx = 0;
@@ -252,6 +264,9 @@ public class TemplateSettingsPanel {
         encodingLabel.setText(MybatisXBundle.message("template.field.encoding"));
         basePathLabel.setText(MybatisXBundle.message("template.field.basePath"));
         domainNoticeArea.setText(MybatisXBundle.message("template.notice.customDomain"));
+        for (HelpTutorialButton helpButton : helpButtons) {
+            helpButton.applyTexts();
+        }
     }
 
     public void reset() {

@@ -21,6 +21,7 @@ import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig.Resolv
 import com.baomidou.plugin.idea.mybatisx.format.config.StylePreset;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.ui.HelpTutorialButton;
 import java.util.Locale;
 import com.intellij.ide.DataManager;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
@@ -207,6 +208,39 @@ public class SqlFormatterSettingsPanel {
     private final CustomDialectTableModel customDialectTableModel = new CustomDialectTableModel();
     private final JBTable customDialectTable = new JBTable(customDialectTableModel);
 
+    private final HelpTutorialButton overviewHelpButton =
+        new HelpTutorialButton("tutorial.sqlFormatter.overview.title", "tutorial.sqlFormatter.overview.body");
+    private final HelpTutorialButton dialectHelpButton =
+        new HelpTutorialButton("tutorial.sqlFormatter.dialect.title", "tutorial.sqlFormatter.dialect.body");
+    private final HelpTutorialButton presetHelpButton =
+        new HelpTutorialButton("tutorial.sqlFormatter.preset.title", "tutorial.sqlFormatter.preset.body");
+    private final HelpTutorialButton selectColumnsHelpButton =
+        new HelpTutorialButton("tutorial.sqlFormatter.columnsWrap.title", "tutorial.sqlFormatter.columnsWrap.body");
+    private final HelpTutorialButton insertColumnsHelpButton =
+        new HelpTutorialButton("tutorial.sqlFormatter.columnsWrap.title", "tutorial.sqlFormatter.columnsWrap.body");
+    private final HelpTutorialButton logicalOperatorHelpButton =
+        new HelpTutorialButton("tutorial.sqlFormatter.logicalOperator.title", "tutorial.sqlFormatter.logicalOperator.body");
+    private final HelpTutorialButton dynamicTagsHelpButton =
+        new HelpTutorialButton("tutorial.sqlFormatter.dynamicTags.title", "tutorial.sqlFormatter.dynamicTags.body");
+    private final HelpTutorialButton caretStatementHelpButton =
+        new HelpTutorialButton("tutorial.sqlFormatter.caretStatement.title", "tutorial.sqlFormatter.caretStatement.body");
+    private final HelpTutorialButton advancedHelpButton =
+        new HelpTutorialButton("tutorial.sqlFormatter.advanced.title", "tutorial.sqlFormatter.advanced.body");
+    private final HelpTutorialButton customDialectsHelpButton =
+        new HelpTutorialButton("tutorial.sqlFormatter.customDialects.title", "tutorial.sqlFormatter.customDialects.body");
+    private final List<HelpTutorialButton> helpButtons = List.of(
+        overviewHelpButton,
+        dialectHelpButton,
+        presetHelpButton,
+        selectColumnsHelpButton,
+        insertColumnsHelpButton,
+        logicalOperatorHelpButton,
+        dynamicTagsHelpButton,
+        caretStatementHelpButton,
+        advancedHelpButton,
+        customDialectsHelpButton
+    );
+
     private final JBLabel livePreviewLabel = new JBLabel();
     private final JBLabel previewModeLabel = new JBLabel();
     private final ComboBox<PreviewMode> previewModeCombo = new ComboBox<>(PreviewMode.values());
@@ -234,7 +268,7 @@ public class SqlFormatterSettingsPanel {
         resetPresetButton.addActionListener(e -> applyPresetBaseline((StylePreset) presetCombo.getSelectedItem()));
         bannerActions.add(exportSqlFormatButton);
 
-        topBanner.add(enableSqlFormatCheckBox, BorderLayout.NORTH);
+        topBanner.add(HelpTutorialButton.wrap(enableSqlFormatCheckBox, overviewHelpButton), BorderLayout.NORTH);
         topBanner.add(hintLabel, BorderLayout.CENTER);
         topBanner.add(bannerActions, BorderLayout.EAST);
 
@@ -357,6 +391,10 @@ public class SqlFormatterSettingsPanel {
         livePreviewLabel.setText(MybatisXBundle.message("sqlFormatter.label.livePreview"));
         previewModeLabel.setText(MybatisXBundle.message("sqlFormatter.label.previewMode"));
 
+        for (HelpTutorialButton helpButton : helpButtons) {
+            helpButton.applyTexts();
+        }
+
         presetCombo.repaint();
         keywordCaseCombo.repaint();
         selectColumnsCombo.repaint();
@@ -391,22 +429,28 @@ public class SqlFormatterSettingsPanel {
         presetRow.add(presetCombo, BorderLayout.CENTER);
         presetRow.add(resetPresetButton, BorderLayout.EAST);
 
+        dialectLabel.setLabelFor(dialectCombo);
+        presetLabel.setLabelFor(presetCombo);
+        selectColumnsLabel.setLabelFor(selectColumnsCombo);
+        insertColumnsLabel.setLabelFor(insertColumnsCombo);
+        logicalOperatorLabel.setLabelFor(logicalOperatorCombo);
+
         JPanel panel = FormBuilder.createFormBuilder()
             .addComponent(basicGeneralSeparator)
-            .addLabeledComponent(dialectLabel, dialectCombo)
-            .addLabeledComponent(presetLabel, presetRow)
+            .addLabeledComponent(HelpTutorialButton.wrap(dialectLabel, dialectHelpButton), dialectCombo)
+            .addLabeledComponent(HelpTutorialButton.wrap(presetLabel, presetHelpButton), presetRow)
             .addLabeledComponent(indentSizeLabel, indentSizeSpinner)
             .addLabeledComponent(keywordCaseLabel, keywordCaseCombo)
             .addComponent(basicCrudSeparator)
-            .addLabeledComponent(selectColumnsLabel, selectColumnsCombo)
-            .addLabeledComponent(insertColumnsLabel, insertColumnsCombo)
+            .addLabeledComponent(HelpTutorialButton.wrap(selectColumnsLabel, selectColumnsHelpButton), selectColumnsCombo)
+            .addLabeledComponent(HelpTutorialButton.wrap(insertColumnsLabel, insertColumnsHelpButton), insertColumnsCombo)
             .addComponent(joinBreakCheckBox)
-            .addLabeledComponent(logicalOperatorLabel, logicalOperatorCombo)
+            .addLabeledComponent(HelpTutorialButton.wrap(logicalOperatorLabel, logicalOperatorHelpButton), logicalOperatorCombo)
             .addComponent(subqueryNewlineCheckBox)
             .addComponent(basicMybatisSeparator)
-            .addComponent(formatDynamicTagsCheckBox)
+            .addComponent(HelpTutorialButton.wrap(formatDynamicTagsCheckBox, dynamicTagsHelpButton))
             .addComponent(formatAnnotationSqlCheckBox)
-            .addComponent(reformatStatementAtCaretOnlyCheckBox)
+            .addComponent(HelpTutorialButton.wrap(reformatStatementAtCaretOnlyCheckBox, caretStatementHelpButton))
             .addComponentFillVertically(new JPanel(), 0)
             .getPanel();
         panel.setBorder(JBUI.Borders.emptyTop(4));
@@ -428,7 +472,7 @@ public class SqlFormatterSettingsPanel {
         toolbar.add(rightActions, BorderLayout.EAST);
 
         JPanel header = new JPanel(new BorderLayout(0, 6));
-        header.add(advancedHintLabel, BorderLayout.NORTH);
+        header.add(HelpTutorialButton.wrap(advancedHintLabel, advancedHelpButton), BorderLayout.NORTH);
         header.add(toolbar, BorderLayout.CENTER);
 
         JBScrollPane tableScroll = new JBScrollPane(advancedSettingsTable);
@@ -558,7 +602,7 @@ public class SqlFormatterSettingsPanel {
             .createPanel();
 
         JPanel content = new JPanel(new BorderLayout(0, 6));
-        content.add(customDialectsDescLabel, BorderLayout.NORTH);
+        content.add(HelpTutorialButton.wrap(customDialectsDescLabel, customDialectsHelpButton), BorderLayout.NORTH);
         content.add(decoratorPanel, BorderLayout.CENTER);
         content.setPreferredSize(new Dimension(620, 280));
 
@@ -594,7 +638,7 @@ public class SqlFormatterSettingsPanel {
     }
 
     private static void setComponentTreeEnabled(Component root, boolean enabled) {
-        if (root == null) {
+        if (root == null || root instanceof HelpTutorialButton) {
             return;
         }
         root.setEnabled(enabled);

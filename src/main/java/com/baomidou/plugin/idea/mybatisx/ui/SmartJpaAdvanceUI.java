@@ -82,11 +82,14 @@ public class SmartJpaAdvanceUI {
     private List<String> resultFields;
     private PsiClass entityClass;
     private ResultExecutor resultExecutor = new CommonResultExecutor();
+    private final HelpTutorialButton overviewHelpButton =
+        new HelpTutorialButton("tutorial.smartJpa.overview.title", "tutorial.smartJpa.overview.body");
 
     /**
      * Instantiates a new Smart jpa advance ui.
      */
     public SmartJpaAdvanceUI() {
+        HelpTutorialButton.attachNextTo(scriptTypeLabel, overviewHelpButton);
         applyTexts();
         checkAllConditionField.addChangeListener(e -> {
             // 将条件区的选择状态变更
@@ -172,6 +175,7 @@ public class SmartJpaAdvanceUI {
         if (conditionPanel.getBorder() instanceof TitledBorder titledBorder) {
             titledBorder.setTitle(MybatisXBundle.message("smartJpa.border.ifTestFields"));
         }
+        overviewHelpButton.applyTexts();
     }
 
     @NotNull

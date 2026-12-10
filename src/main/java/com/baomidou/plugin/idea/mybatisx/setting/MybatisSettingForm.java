@@ -1,10 +1,12 @@
 package com.baomidou.plugin.idea.mybatisx.setting;
 
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.ui.HelpTutorialButton;
 import com.intellij.ui.SimpleListCellRenderer;
 
 import javax.swing.*;
 import javax.swing.border.TitledBorder;
+import java.util.List;
 
 /**
  * The type Mybatis setting form.
@@ -62,12 +64,32 @@ public class MybatisSettingForm {
     public JLabel languageLabel;
     public JComboBox<PluginLanguage> languageComboBox;
 
+    private final HelpTutorialButton patternsHelpButton =
+        new HelpTutorialButton("tutorial.mybatis.patterns.title", "tutorial.mybatis.patterns.body");
+    private final HelpTutorialButton mapperIconHelpButton =
+        new HelpTutorialButton("tutorial.mybatis.mapperIcon.title", "tutorial.mybatis.mapperIcon.body");
+    private final HelpTutorialButton forceFindFieldHelpButton =
+        new HelpTutorialButton("tutorial.mybatis.forceFindField.title", "tutorial.mybatis.forceFindField.body");
+    private final HelpTutorialButton jpaOptionalHelpButton =
+        new HelpTutorialButton("tutorial.mybatis.jpaOptional.title", "tutorial.mybatis.jpaOptional.body");
+    private final List<HelpTutorialButton> helpButtons = List.of(
+        patternsHelpButton, mapperIconHelpButton, forceFindFieldHelpButton, jpaOptionalHelpButton
+    );
+
     private PluginLanguage displayLanguage = PluginLanguage.FOLLOW_IDE;
     private boolean updatingUi;
 
     public MybatisSettingForm() {
+        attachHelpButtons();
         initLanguageComboBox();
         applyTexts(MybatisXBundle.getConfiguredLanguage());
+    }
+
+    private void attachHelpButtons() {
+        HelpTutorialButton.attachNextTo(patternsHintLabel, patternsHelpButton);
+        HelpTutorialButton.attachNextTo(mapperIconLabel, mapperIconHelpButton);
+        HelpTutorialButton.attachNextTo(forceFindFieldLabel, forceFindFieldHelpButton);
+        HelpTutorialButton.attachNextTo(jpaOptionalLabel, jpaOptionalHelpButton);
     }
 
     private void initLanguageComboBox() {
@@ -124,6 +146,9 @@ public class MybatisSettingForm {
         jpaOptionalOnRadioButton.setText(MybatisXBundle.message(displayLanguage, "settings.mybatisx.jpaOptionalMode.on"));
         jpaOptionalOffRadioButton.setText(MybatisXBundle.message(displayLanguage, "settings.mybatisx.jpaOptionalMode.off"));
         languageLabel.setText(MybatisXBundle.message(displayLanguage, "language.label"));
+        for (HelpTutorialButton helpButton : helpButtons) {
+            helpButton.applyTexts(displayLanguage);
+        }
         languageComboBox.repaint();
         mainPanel.revalidate();
         mainPanel.repaint();
