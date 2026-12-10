@@ -1073,4 +1073,27 @@ public class SqlFormatterEngineTest {
         );
         assertIdempotent(autoAliasFacade, aliasOut);
     }
+
+    @Test
+    public void testOnDuplicateKeyUpdateValuesFunctionFormatting() {
+        SqlFormatterConfig cfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        cfg.getStyle().getNewlines().setInsertColumns(SelectColumnsMode.AUTO);
+        SqlFormatterFacade facade = new SqlFormatterFacade(cfg);
+
+        String sql = "insert into t_user (user_name, nick_name, email, status, update_time) "
+            + "values (#{u.userName}, #{u.nickName}, #{u.email}, #{u.status}, now()) "
+            + "on duplicate key update nick_name = values(nick_name), email = values(email), "
+            + "status = ifnull(values(status), 1), update_time = now()";
+
+        String expected = "INSERT INTO t_user(user_name, nick_name, email, status, update_time)\n"
+            + "VALUES (#{u.userName}, #{u.nickName}, #{u.email}, #{u.status}, NOW())\n"
+            + "ON DUPLICATE KEY UPDATE nick_name = VALUES(nick_name),\n"
+            + "    email = VALUES(email),\n"
+            + "    status = IFNULL(VALUES(status), 1),\n"
+            + "    update_time = NOW()";
+
+        String out = facade.formatSql(sql).getFormattedText();
+        assertEquals(expected, out);
+        assertIdempotent(facade, out);
+    }
 }

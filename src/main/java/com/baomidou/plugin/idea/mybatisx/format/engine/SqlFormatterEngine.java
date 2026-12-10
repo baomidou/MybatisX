@@ -663,7 +663,7 @@ public final class SqlFormatterEngine {
                 boolean isParenBlock = !isSubquery
                     && shouldOpenParenBlock(tokens, i, currentLine, scope, parenDepth, config, insertMaxLen, parenScanInfo);
                 boolean openNewScope = isSubquery || isParenBlock;
-                boolean attachLeft = shouldAttachLparen(prev);
+                boolean attachLeft = shouldAttachLparen(prev, tokens, i, scope);
                 markFirstSqlLineIfEmpty(scope, currentLine);
                 int openTokenIdx = currentLine.bodyTokens.size();
                 int openOrdinal = countLparens(currentLine.bodyTokens);
@@ -781,7 +781,9 @@ public final class SqlFormatterEngine {
                 }
 
                 // Major clauses (SELECT, FROM, WHERE, GROUP BY, ORDER BY, SET, VALUES, UNION, ...)
-                if (atScopeTopLevel && scope.kind != ScopeKind.PAREN_BLOCK && scope.caseDepth == 0 && MAJOR_CLAUSES.contains(upper)) {
+                if (atScopeTopLevel && scope.kind != ScopeKind.PAREN_BLOCK && scope.caseDepth == 0
+                    && MAJOR_CLAUSES.contains(upper)
+                    && !("VALUES".equals(upper) && isValuesFunctionCall(tokens, i, scope))) {
                     ClauseKind newClause = classifyClause(upper);
                     scope.currentClause = newClause;
                     scope.afterJoinOn = false;
@@ -1142,7 +1144,7 @@ public final class SqlFormatterEngine {
             if (type == SqlTokenType.LPAREN) {
                 if (!stack.isEmpty()) {
                     ParenScanFrame parent = stack.peek();
-                    boolean attachBefore = shouldAttachLparen(parent.prevTok);
+                    boolean attachBefore = shouldAttachLparen(parent.prevTok, tokens, i, null);
                     if (!attachBefore && !parent.prevAttachAfter) {
                         parent.spanLen++;
                     }
@@ -1420,7 +1422,7 @@ public final class SqlFormatterEngine {
         int indentWidth = Math.max(1, config.indentDisplayWidth());
         SqlToken prev = lparenIndex > 0 ? tokens.get(lparenIndex - 1) : null;
         int bodyBefore = joinBodyTokens(currentLine.bodyTokens).length();
-        boolean attachLeft = shouldAttachLparen(prev);
+        boolean attachLeft = shouldAttachLparen(prev, tokens, lparenIndex, scope);
         int lineStartCol = estimateLineStartCol(currentLine, scope, indentWidth);
         int fullLinePrefix = lineStartCol + bodyBefore + (bodyBefore > 0 && !attachLeft ? 1 : 0);
 
@@ -1475,7 +1477,7 @@ public final class SqlFormatterEngine {
             return false;
         }
         SqlToken prev = tokens.get(lparenIndex - 1);
-        if (!shouldAttachLparen(prev) || isWindowOverParen(tokens, lparenIndex)) {
+        if (!shouldAttachLparen(prev, tokens, lparenIndex, scope) || isWindowOverParen(tokens, lparenIndex)) {
             return false;
         }
         if (scope != null && scope.currentClause == ClauseKind.WITH && parenDepth == scope.parenDepthAtEntry) {
@@ -1511,6 +1513,73 @@ public final class SqlFormatterEngine {
         return false;
     }
 
+    private static final Set<String> VALUES_FN_PREDECESSOR_KEYWORDS = Set.of(
+        "CASE", "WHEN", "THEN", "ELSE", "AND", "OR", "XOR", "NOT", "IN", "ON", "SET", "AS", "RETURN"
+    );
+
+    /**
+     * Distinguishes MySQL's {@code VALUES(col)} function call (e.g. inside {@code ON DUPLICATE KEY UPDATE})
+     * from the {@code INSERT ... VALUES (...)} clause keyword.
+     */
+    private static boolean isValuesFunctionCall(List<SqlToken> tokens, int valuesIdx, ScopeState scope) {
+        if (valuesIdx < 0 || valuesIdx >= tokens.size()) {
+            return false;
+        }
+        SqlToken tok = tokens.get(valuesIdx);
+        if (tok.getType() != SqlTokenType.KEYWORD || !"VALUES".equals(tok.upperText())) {
+            return false;
+        }
+        SqlToken next = nextNonTriviaToken(tokens, valuesIdx);
+        if (next == null || next.getType() != SqlTokenType.LPAREN) {
+            return false;
+        }
+        SqlToken prevSql = prevNonTagToken(tokens, valuesIdx);
+        if (prevSql == null) {
+            return false;
+        }
+        SqlTokenType prevType = prevSql.getType();
+        if (prevType == SqlTokenType.OPERATOR || prevType == SqlTokenType.COMMA) {
+            return true;
+        }
+        if (prevType == SqlTokenType.KEYWORD && VALUES_FN_PREDECESSOR_KEYWORDS.contains(prevSql.upperText())) {
+            return true;
+        }
+        if (prevType == SqlTokenType.LPAREN) {
+            if (scope != null && scope.currentClause == ClauseKind.SET) {
+                return true;
+            }
+            SqlToken beforeParen = prevNonTagToken(tokens, valuesIdx - 1);
+            return shouldAttachLparen(beforeParen);
+        }
+        return false;
+    }
+
+    private static SqlToken nextNonTriviaToken(List<SqlToken> tokens, int idx) {
+        for (int j = idx + 1; j < tokens.size(); j++) {
+            SqlToken t = tokens.get(j);
+            SqlTokenType type = t.getType();
+            if (type != SqlTokenType.LINE_COMMENT
+                && type != SqlTokenType.BLOCK_COMMENT
+                && type != SqlTokenType.MYBATIS_TAG_OPEN
+                && type != SqlTokenType.MYBATIS_TAG_CLOSE
+                && type != SqlTokenType.MYBATIS_BLOCK_TAG) {
+                return t;
+            }
+        }
+        return null;
+    }
+
+    private static boolean shouldAttachLparen(SqlToken prev, List<SqlToken> tokens, int lparenIndex, ScopeState scope) {
+        if (shouldAttachLparen(prev)) {
+            return true;
+        }
+        return lparenIndex > 0
+            && tokens != null
+            && prev != null
+            && "VALUES".equals(prev.upperText())
+            && isValuesFunctionCall(tokens, lparenIndex - 1, scope);
+    }
+
     private static boolean shouldAttachLparen(SqlToken prev) {
         if (prev == null) {
             return false;
@@ -1536,6 +1605,7 @@ public final class SqlFormatterEngine {
     }
 
     private static boolean isSubqueryStart(List<SqlToken> tokens, int lparenIndex) {
+        SqlToken beforeParen = lparenIndex > 0 ? prevNonTagToken(tokens, lparenIndex) : null;
         for (int j = lparenIndex + 1; j < tokens.size(); j++) {
             SqlToken t = tokens.get(j);
             if (t.getType() == SqlTokenType.LINE_COMMENT
@@ -1544,7 +1614,13 @@ public final class SqlFormatterEngine {
                 || t.getType() == SqlTokenType.MYBATIS_TAG_CLOSE) {
                 continue;
             }
-            return t.getType() == SqlTokenType.KEYWORD && QUERY_START_CLAUSES.contains(t.upperText());
+            if (t.getType() == SqlTokenType.KEYWORD && QUERY_START_CLAUSES.contains(t.upperText())) {
+                if ("VALUES".equals(t.upperText()) && shouldAttachLparen(beforeParen)) {
+                    return false;
+                }
+                return true;
+            }
+            return false;
         }
         return false;
     }
@@ -1589,7 +1665,7 @@ public final class SqlFormatterEngine {
             case "INSERT", "INSERT INTO", "INSERT IGNORE", "REPLACE INTO", "INSERT ALL", "INTO" -> ClauseKind.INSERT;
             case "VALUES" -> ClauseKind.VALUES;
             case "UPDATE" -> ClauseKind.UPDATE;
-            case "SET" -> ClauseKind.SET;
+            case "SET", "ON DUPLICATE KEY UPDATE" -> ClauseKind.SET;
             case "DELETE", "DELETE FROM" -> ClauseKind.DELETE;
             case "RETURNING" -> ClauseKind.RETURNING;
             default -> ClauseKind.OTHER;
