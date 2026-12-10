@@ -128,8 +128,7 @@ public class SqlFormatCompletionContributor extends CompletionContributor {
             key("logicalOperator", false, "sqlformat.completion.key.style.newlines.logicalOperator"),
             key("subqueryNewline", false, "sqlformat.completion.key.style.newlines.subqueryNewline"),
             key("windowOverWrap", false, "sqlformat.completion.key.style.newlines.windowOverWrap"),
-            key("functionCallWrap", false, "sqlformat.completion.key.style.newlines.functionCallWrap"),
-            key("functionCallMaxLength", false, "sqlformat.completion.key.style.newlines.functionCallMaxLength")
+            key("functionCallWrap", false, "sqlformat.completion.key.style.newlines.functionCallWrap")
         ));
 
         OBJECT_KEYS.put("style.alignment", List.of(

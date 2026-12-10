@@ -190,13 +190,7 @@
             },
             "functionCallWrap": {
               "$ref": "#/definitions/wrapMode",
-              "description": "Controls line wrapping inside function calls (AUTO wraps when exceeding functionCallMaxLength)."
-            },
-            "functionCallMaxLength": {
-              "type": "integer",
-              "minimum": 10,
-              "maximum": 500,
-              "description": "Maximum length of a function call kept on a single line when functionCallWrap is AUTO (10-500)."
+              "description": "Controls line wrapping inside function calls (AUTO wraps only when the line exceeds style.maxLineLength)."
             }
           }
         },

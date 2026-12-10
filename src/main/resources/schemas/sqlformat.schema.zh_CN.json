@@ -190,13 +190,7 @@
             },
             "functionCallWrap": {
               "$ref": "#/definitions/wrapMode",
-              "description": "控制函数调用（如 CONCAT(...)）内的换行方式，AUTO 仅在超出长度阈值时换行。"
-            },
-            "functionCallMaxLength": {
-              "type": "integer",
-              "minimum": 10,
-              "maximum": 500,
-              "description": "函数调用换行为 AUTO 时，保持单行的最大长度（10-500）。"
+              "description": "控制函数调用（如 CONCAT(...)）内的换行方式，AUTO 仅在整行超出 style.maxLineLength 时换行。"
             }
           }
         },

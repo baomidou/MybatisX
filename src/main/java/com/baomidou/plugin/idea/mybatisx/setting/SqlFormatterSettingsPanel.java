@@ -1105,7 +1105,6 @@ public class SqlFormatterSettingsPanel {
         nl.setSubqueryNewline(subqueryNewlineCheckBox.isSelected());
         nl.setWindowOverWrap(getEnumAdv(AdvancedSettingId.WINDOW_OVER_WRAP, SelectColumnsMode.class));
         nl.setFunctionCallWrap(getEnumAdv(AdvancedSettingId.FUNCTION_CALL_WRAP, SelectColumnsMode.class));
-        nl.setFunctionCallMaxLength(getIntAdv(AdvancedSettingId.FUNCTION_CALL_MAX_LENGTH));
 
         SqlFormatterConfig.AlignmentConfig align = style.getAlignment();
         align.setKeywords(getEnumAdv(AdvancedSettingId.KEYWORD_ALIGNMENT, KeywordAlignment.class));
@@ -1188,8 +1187,6 @@ public class SqlFormatterSettingsPanel {
             AdvancedValueType.ENUM, true, 0, 0, SelectColumnsMode.class, "sqlFormatter.enum.selectColumns."),
         FUNCTION_CALL_WRAP("style.newlines.functionCallWrap", "sqlFormatter.label.functionCallWrap", "sqlFormatter.advanced.desc.functionCallWrap",
             AdvancedValueType.ENUM, true, 0, 0, SelectColumnsMode.class, "sqlFormatter.enum.selectColumns."),
-        FUNCTION_CALL_MAX_LENGTH("style.newlines.functionCallMaxLength", "sqlFormatter.label.functionCallMaxLength", "sqlFormatter.advanced.desc.functionCallMaxLength",
-            AdvancedValueType.INT, true, 10, 500, null, null),
         KEYWORD_ALIGNMENT("style.alignment.keywords", "sqlFormatter.label.keywordAlignment", "sqlFormatter.advanced.desc.keywordAlignment",
             AdvancedValueType.ENUM, true, 0, 0, KeywordAlignment.class, "sqlFormatter.enum.keywordAlignment."),
         ALIGN_ALIASES("style.alignment.aliases", "sqlFormatter.checkbox.alignAliases", "sqlFormatter.advanced.desc.alignAliases",
@@ -1361,7 +1358,6 @@ public class SqlFormatterSettingsPanel {
                 case JOIN_ON_NEW_LINE -> cfg.isJoinOnNewLine();
                 case WINDOW_OVER_WRAP -> cfg.getWindowOverWrap();
                 case FUNCTION_CALL_WRAP -> cfg.getFunctionCallWrap();
-                case FUNCTION_CALL_MAX_LENGTH -> cfg.getFunctionCallMaxLength();
                 case KEYWORD_ALIGNMENT -> cfg.getKeywordAlignment();
                 case ALIGN_ALIASES -> cfg.isAlignAliases();
                 case ALIGN_OPERATORS -> cfg.isAlignOperators();

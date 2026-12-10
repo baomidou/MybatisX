@@ -127,8 +127,8 @@ public class MybatisFormatterIntegrationTest {
         assertTrue(formatted.contains("&gt;="));
         assertTrue(formatted.contains("&lt;&gt;"));
         assertTrue(formatted.contains("SELECT <include refid=\"Base_Column_List\"/>,"));
-        assertTrue("Expected wrapped CONCAT(...) preserving placeholder:\n" + formatted,
-            formatted.contains("AND title LIKE CONCAT(\n                    '%', #{title, jdbcType=VARCHAR}, '%'\n                )"));
+        assertTrue("Expected inline CONCAT(...) within maxLineLength preserving placeholder:\n" + formatted,
+            formatted.contains("AND title LIKE CONCAT('%', #{title, jdbcType=VARCHAR}, '%')"));
         assertTrue(formatted.contains("ORDER BY ${sortColumn} DESC"));
 
         // Strict idempotency

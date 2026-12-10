@@ -226,7 +226,7 @@ public class ConfigLoaderTest {
     }
 
     @Test
-    public void testFunctionCallWrapAndLengthValidation() {
+    public void testFunctionCallWrapAndLegacyMaxLengthCompatibility() {
         String yaml = """
             style:
               newlines:
@@ -234,24 +234,12 @@ public class ConfigLoaderTest {
                 functionCallMaxLength: 55
             """;
         ConfigLoader.LoadResult res = ConfigLoader.loadFromYamlWithWarnings(yaml);
-        assertTrue(res.getWarnings().isEmpty());
+        assertTrue("Legacy functionCallMaxLength should be ignored without warnings: " + res.getWarnings(),
+            res.getWarnings().isEmpty());
         var resolved = res.getConfig().resolve();
         assertEquals(SelectColumnsMode.NEVER, resolved.getFunctionCallWrap());
-        assertEquals(55, resolved.getFunctionCallMaxLength());
         String exported = res.getConfig().toYaml();
         assertTrue(exported.contains("functionCallWrap: NEVER"));
-        assertTrue(exported.contains("functionCallMaxLength: 55"));
-
-        String invalidYaml = """
-            style:
-              newlines:
-                functionCallMaxLength: 5
-            """;
-        try {
-            ConfigLoader.loadFromYaml(invalidYaml).resolve();
-            org.junit.Assert.fail("Expected ConfigValidationException for functionCallMaxLength < 10");
-        } catch (ConfigValidationException expected) {
-            assertTrue(expected.getMessage().contains("10"));
-        }
+        assertFalse(exported.contains("functionCallMaxLength"));
     }
 }

@@ -238,6 +238,7 @@ public final class SqlFormatterEngine {
         boolean betweenPendingAnd;
         int caseDepth;
         boolean afterJoinOn;
+        boolean isFunctionCall;
         final Deque<Integer> foreachIndentStack = new ArrayDeque<>();
         final Deque<TagIndentFrame> tagIndentExtraStack = new ArrayDeque<>();
         final Deque<ChooseSnapshot> chooseStack = new ArrayDeque<>();
@@ -662,6 +663,7 @@ public final class SqlFormatterEngine {
                 boolean isSubquery = config.isSubqueryNewline() && isSubqueryStart(tokens, i);
                 boolean isParenBlock = !isSubquery
                     && shouldOpenParenBlock(tokens, i, currentLine, scope, parenDepth, config, insertMaxLen, parenScanInfo);
+                boolean isFnCallScope = isParenBlock && isFunctionCallParen(tokens, i, scope, parenDepth);
                 boolean openNewScope = isSubquery || isParenBlock;
                 boolean attachLeft = shouldAttachLparen(prev, tokens, i, scope);
                 markFirstSqlLineIfEmpty(scope, currentLine);
@@ -697,6 +699,7 @@ public final class SqlFormatterEngine {
                         childScope.currentClause = scope.currentClause;
                         childScope.betweenPendingAnd = scope.betweenPendingAnd;
                         childScope.afterJoinOn = scope.afterJoinOn;
+                        childScope.isFunctionCall = isFnCallScope;
                     }
                     allScopes.add(childScope);
                     scopes.push(childScope);
@@ -1327,12 +1330,6 @@ public final class SqlFormatterEngine {
                         && (scanInfo.hasSplittableAtDepth1[j] || scanInfo.hasBinaryOpFallbackAtDepth1[j])) {
                         return true;
                     }
-                    if (fnWrap == SelectColumnsMode.AUTO
-                        && functionCallLength(tokens, j, scanInfo) <= config.getFunctionCallMaxLength()) {
-                        offset += scanInfo.normalizedSpanLen[j];
-                        j = childEnd + 1;
-                        continue;
-                    }
                 }
                 if (offset + scanInfo.normalizedSpanLen[j] > effectiveMaxLen) {
                     if (scanInfo.hasSplittableAtDepth1[j]
@@ -1395,12 +1392,6 @@ public final class SqlFormatterEngine {
             }
             if (fnWrap == SelectColumnsMode.ALWAYS) {
                 return scanInfo.hasSplittableAtDepth1[lparenIndex] || scanInfo.hasBinaryOpFallbackAtDepth1[lparenIndex];
-            }
-            if (functionCallLength(tokens, lparenIndex, scanInfo) <= config.getFunctionCallMaxLength()) {
-                return false;
-            }
-            if (scanInfo.hasSplittableAtDepth1[lparenIndex] || scanInfo.hasBinaryOpFallbackAtDepth1[lparenIndex]) {
-                return true;
             }
         }
 
@@ -1490,11 +1481,6 @@ public final class SqlFormatterEngine {
             }
         }
         return true;
-    }
-
-    private static int functionCallLength(List<SqlToken> tokens, int lparenIndex, ParenScanInfo scanInfo) {
-        int nameLen = lparenIndex > 0 ? tokens.get(lparenIndex - 1).getText().length() : 0;
-        return nameLen + scanInfo.normalizedSpanLen[lparenIndex];
     }
 
     private static boolean isWindowOverParen(List<SqlToken> tokens, int lparenIndex) {
@@ -1638,6 +1624,9 @@ public final class SqlFormatterEngine {
             return false;
         }
         if (scope.kind == ScopeKind.PAREN_BLOCK) {
+            if (scope.isFunctionCall) {
+                return true;
+            }
             return scope.parentScope != null
                 && scope.parentScope.kind != ScopeKind.PAREN_BLOCK
                 && (scope.currentClause == ClauseKind.INSERT || scope.currentClause == ClauseKind.VALUES)

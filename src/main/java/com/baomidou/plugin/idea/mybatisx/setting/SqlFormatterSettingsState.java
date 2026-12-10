@@ -54,7 +54,6 @@ public class SqlFormatterSettingsState implements Serializable {
     private Boolean subqueryNewline;
     private String windowOverWrap;
     private String functionCallWrap;
-    private Integer functionCallMaxLength;
     private String keywordAlignment;
     private Boolean alignAliases;
     private Boolean alignOperators;
@@ -266,14 +265,6 @@ public class SqlFormatterSettingsState implements Serializable {
         this.functionCallWrap = functionCallWrap;
     }
 
-    public Integer getFunctionCallMaxLength() {
-        return functionCallMaxLength;
-    }
-
-    public void setFunctionCallMaxLength(Integer functionCallMaxLength) {
-        this.functionCallMaxLength = functionCallMaxLength;
-    }
-
     public String getKeywordAlignment() {
         return keywordAlignment;
     }
@@ -436,7 +427,6 @@ public class SqlFormatterSettingsState implements Serializable {
         newlines.setSubqueryNewline(subqueryNewline);
         newlines.setWindowOverWrap(safeEnum(windowOverWrap, SelectColumnsMode.class));
         newlines.setFunctionCallWrap(safeEnum(functionCallWrap, SelectColumnsMode.class));
-        newlines.setFunctionCallMaxLength(functionCallMaxLength);
 
         SqlFormatterConfig.AlignmentConfig alignment = style.getAlignment();
         alignment.setKeywords(safeEnum(keywordAlignment, KeywordAlignment.class));
@@ -496,7 +486,6 @@ public class SqlFormatterSettingsState implements Serializable {
         this.subqueryNewline = diff(resolved.isSubqueryNewline(), baseline.isSubqueryNewline());
         this.windowOverWrap = diffEnumName(resolved.getWindowOverWrap(), baseline.getWindowOverWrap());
         this.functionCallWrap = diffEnumName(resolved.getFunctionCallWrap(), baseline.getFunctionCallWrap());
-        this.functionCallMaxLength = diff(resolved.getFunctionCallMaxLength(), baseline.getFunctionCallMaxLength());
         this.keywordAlignment = diffEnumName(resolved.getKeywordAlignment(), baseline.getKeywordAlignment());
         this.alignAliases = diff(resolved.isAlignAliases(), baseline.isAlignAliases());
         this.alignOperators = diff(resolved.isAlignOperators(), baseline.isAlignOperators());
@@ -543,7 +532,6 @@ public class SqlFormatterSettingsState implements Serializable {
         copy.subqueryNewline = this.subqueryNewline;
         copy.windowOverWrap = this.windowOverWrap;
         copy.functionCallWrap = this.functionCallWrap;
-        copy.functionCallMaxLength = this.functionCallMaxLength;
         copy.keywordAlignment = this.keywordAlignment;
         copy.alignAliases = this.alignAliases;
         copy.alignOperators = this.alignOperators;
@@ -662,7 +650,6 @@ public class SqlFormatterSettingsState implements Serializable {
             && Objects.equals(subqueryNewline, that.subqueryNewline)
             && Objects.equals(windowOverWrap, that.windowOverWrap)
             && Objects.equals(functionCallWrap, that.functionCallWrap)
-            && Objects.equals(functionCallMaxLength, that.functionCallMaxLength)
             && Objects.equals(keywordAlignment, that.keywordAlignment)
             && Objects.equals(alignAliases, that.alignAliases)
             && Objects.equals(alignOperators, that.alignOperators)
@@ -686,7 +673,7 @@ public class SqlFormatterSettingsState implements Serializable {
             dialect, preset, indentSize, useTabs, maxLineLength, preserveBlankLines,
             keywordCase, functionCase, dataTypeCase, identifierCase,
             majorClauses, selectColumns, selectWidthMode, selectMaxLineLength, insertColumns, insertWidthMode, insertMaxLineLength, commaPosition, joinBreak,
-            joinOnNewLine, logicalOperator, subqueryNewline, windowOverWrap, functionCallWrap, functionCallMaxLength,
+            joinOnNewLine, logicalOperator, subqueryNewline, windowOverWrap, functionCallWrap,
             keywordAlignment, alignAliases, alignOperators, parenOpenAlignment, parenCloseAlignment, semicolon,
             preservePlaceholders, formatDynamicTags, dynamicTagAlignment, branchTagBodyIndent, containerTagBodyIndent,
             formatAnnotationSql, annotationSqlStyle,

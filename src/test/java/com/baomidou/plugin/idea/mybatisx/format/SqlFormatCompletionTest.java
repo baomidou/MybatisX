@@ -145,8 +145,9 @@ public class SqlFormatCompletionTest extends BasePlatformTestCase {
         assertTrue(newlineKeys.containsAll(List.of(
             "majorClauses", "selectColumns", "insertColumns", "commaPosition",
             "joinBreak", "joinOnNewLine", "logicalOperator", "subqueryNewline",
-            "windowOverWrap", "functionCallWrap", "functionCallMaxLength"
+            "windowOverWrap", "functionCallWrap"
         )));
+        assertFalse(newlineKeys.contains("functionCallMaxLength"));
         assertFalse(newlineKeys.contains("selectWidthMode"));
         assertFalse(newlineKeys.contains("selectMaxLineLength"));
         assertFalse(newlineKeys.contains("insertWidthMode"));

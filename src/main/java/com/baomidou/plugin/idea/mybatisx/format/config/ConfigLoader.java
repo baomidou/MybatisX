@@ -37,7 +37,7 @@ public final class ConfigLoader {
         "majorClauses", "selectColumns", "selectWidthMode", "selectMaxLineLength",
         "insertColumns", "insertWidthMode", "insertMaxLineLength",
         "commaPosition", "joinBreak", "joinOnNewLine", "logicalOperator", "subqueryNewline", "windowOverWrap",
-        "functionCallWrap", "functionCallMaxLength"
+        "functionCallWrap"
     );
     private static final Set<String> ALIGNMENT_KEYS = Set.of(
         "keywords", "aliases", "operators", "parenOpen", "parenClose"
@@ -56,7 +56,7 @@ public final class ConfigLoader {
         "style.newlines.insertWidthMode", "style.newlines.insertMaxLineLength", "style.newlines.commaPosition",
         "style.newlines.joinBreak", "style.newlines.joinOnNewLine", "style.newlines.logicalOperator",
         "style.newlines.subqueryNewline", "style.newlines.windowOverWrap",
-        "style.newlines.functionCallWrap", "style.newlines.functionCallMaxLength",
+        "style.newlines.functionCallWrap",
         "style.alignment.keywords", "style.alignment.aliases", "style.alignment.operators",
         "style.alignment.parenOpen", "style.alignment.parenClose",
         "mybatis.preservePlaceholders", "mybatis.formatDynamicTags", "mybatis.dynamicTagAlignment",
@@ -380,7 +380,12 @@ public final class ConfigLoader {
 
     private static SqlFormatterConfig.NewlinesConfig bindNewlines(Map<String, Object> map,
                                                                   List<String> warnings, boolean strict) {
-        checkUnknownKeys(map, NEWLINES_KEYS, "style.newlines", warnings, strict);
+        Map<String, Object> keysToCheck = map;
+        if (map.containsKey("functionCallMaxLength")) {
+            keysToCheck = new LinkedHashMap<>(map);
+            keysToCheck.remove("functionCallMaxLength");
+        }
+        checkUnknownKeys(keysToCheck, NEWLINES_KEYS, "style.newlines", warnings, strict);
         SqlFormatterConfig.NewlinesConfig n = new SqlFormatterConfig.NewlinesConfig();
         if (map.containsKey("majorClauses")) {
             n.setMajorClauses(asBoolean(map.get("majorClauses"), "style.newlines.majorClauses"));
@@ -446,7 +451,7 @@ public final class ConfigLoader {
                 "style.newlines.functionCallWrap"));
         }
         if (map.containsKey("functionCallMaxLength")) {
-            n.setFunctionCallMaxLength(asInteger(map.get("functionCallMaxLength"), "style.newlines.functionCallMaxLength"));
+            // Deprecated: functionCallWrap AUTO now uses style.maxLineLength directly; ignore silently for compatibility
         }
         return n;
     }
