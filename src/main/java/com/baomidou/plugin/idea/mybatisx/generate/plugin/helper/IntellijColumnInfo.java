@@ -25,4 +25,23 @@ public class IntellijColumnInfo {
     public IntellijColumnInfo() {
     }
 
+    /**
+     * Create a shallow copy of this column metadata (all fields are primitives or immutable Strings/Booleans).
+     */
+    public IntellijColumnInfo copy() {
+        IntellijColumnInfo copy = new IntellijColumnInfo();
+        copy.name = this.name;
+        copy.typeName = this.typeName;
+        copy.dataType = this.dataType;
+        copy.generatedColumn = this.generatedColumn;
+        copy.autoIncrement = this.autoIncrement;
+        copy.size = this.size;
+        copy.decimalDigits = this.decimalDigits;
+        copy.remarks = this.remarks;
+        copy.columnDefaultValue = this.columnDefaultValue;
+        copy.nullable = this.nullable;
+        copy.keySeq = this.keySeq;
+        return copy;
+    }
+
 }

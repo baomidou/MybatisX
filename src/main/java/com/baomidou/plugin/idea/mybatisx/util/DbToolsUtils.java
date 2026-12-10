@@ -11,7 +11,6 @@ import com.intellij.database.psi.DbTable;
 import com.intellij.database.util.DasUtil;
 import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.util.containers.JBIterable;
-import com.rits.cloning.Cloner;
 import org.jetbrains.annotations.NotNull;
 
 import java.sql.Types;
@@ -26,7 +25,6 @@ import java.util.stream.Collectors;
  * The type Db tools utils.
  */
 public class DbToolsUtils {
-    private static final Cloner MY_CLONER = new Cloner();
 
     /**
      * Build intellij table info intellij table info.
@@ -74,7 +72,7 @@ public class DbToolsUtils {
             String columnName = iterate.next();
             IntellijColumnInfo columnInfo = columnNameMap.get(columnName);
             if (columnInfo != null) {
-                IntellijColumnInfo info = MY_CLONER.deepClone(columnInfo);
+                IntellijColumnInfo info = columnInfo.copy();
                 info.setKeySeq(seq++);
                 primaryColumnInfos.add(info);
             }

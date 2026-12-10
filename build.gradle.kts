@@ -38,7 +38,6 @@ version = providers.gradleProperty("pluginVersion").get()
 
 dependencies {
     implementation("com.softwareloop:mybatis-generator-lombok-plugin:1.0")
-    implementation("io.github.kostaskougios:cloning:1.13.0")
     implementation("org.mybatis.generator:mybatis-generator-core:1.4.0")
     implementation("org.freemarker:freemarker:2.3.35")
     implementation("com.itranswarp:compiler:1.0")
