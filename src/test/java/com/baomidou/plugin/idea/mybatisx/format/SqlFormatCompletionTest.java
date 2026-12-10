@@ -125,6 +125,47 @@ public class SqlFormatCompletionTest extends BasePlatformTestCase {
         assertTrue(jsonRootKeys.containsAll(List.of("dialect", "style", "mybatis")));
     }
 
+    public void testUiAlignedKeysAndRemovedAbsentKeys() {
+        myFixture.configureByText(".sqlformat",
+            "style:\n" +
+                "  <caret>");
+        myFixture.completeBasic();
+        List<String> styleKeys = myFixture.getLookupElementStrings();
+        assertNotNull(styleKeys);
+        assertTrue(styleKeys.containsAll(List.of("preset", "indentSize", "useTabs", "maxLineLength", "semicolon", "case", "newlines", "alignment")));
+        assertFalse(styleKeys.contains("preserveBlankLines"));
+
+        myFixture.configureByText(".sqlformat",
+            "style:\n" +
+                "  newlines:\n" +
+                "    <caret>");
+        myFixture.completeBasic();
+        List<String> newlineKeys = myFixture.getLookupElementStrings();
+        assertNotNull(newlineKeys);
+        assertTrue(newlineKeys.containsAll(List.of(
+            "majorClauses", "selectColumns", "insertColumns", "commaPosition",
+            "joinBreak", "joinOnNewLine", "logicalOperator", "subqueryNewline",
+            "windowOverWrap", "functionCallWrap", "functionCallMaxLength"
+        )));
+        assertFalse(newlineKeys.contains("selectWidthMode"));
+        assertFalse(newlineKeys.contains("selectMaxLineLength"));
+        assertFalse(newlineKeys.contains("insertWidthMode"));
+        assertFalse(newlineKeys.contains("insertMaxLineLength"));
+
+        myFixture.configureByText(".sqlformat",
+            "customDialects:\n" +
+                "  my_db:\n" +
+                "    <caret>");
+        myFixture.completeBasic();
+        List<String> customKeys = myFixture.getLookupElementStrings();
+        assertNotNull(customKeys);
+        assertTrue(customKeys.containsAll(List.of("extends", "extraKeywords", "extraFunctions", "identifierQuote", "stringQuote")));
+        assertFalse(customKeys.contains("extendsDialect"));
+        assertFalse(customKeys.contains("extraDataTypes"));
+        assertFalse(customKeys.contains("supportsDollarQuotedStrings"));
+        assertFalse(customKeys.contains("supportsHashLineComment"));
+    }
+
     private static LookupElement findLookup(LookupElement[] elements, String lookupString) {
         if (elements == null) {
             return null;

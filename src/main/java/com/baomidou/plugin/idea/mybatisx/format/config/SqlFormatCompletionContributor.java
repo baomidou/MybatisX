@@ -76,11 +76,6 @@ public class SqlFormatCompletionContributor extends CompletionContributor {
         val("NEVER", "sqlformat.completion.val.wrap.NEVER")
     );
 
-    private static final List<ValueSpec> WIDTH_VALUES = List.of(
-        val("ADAPTIVE", "sqlformat.completion.val.width.ADAPTIVE"),
-        val("FIXED", "sqlformat.completion.val.width.FIXED")
-    );
-
     private static final List<ValueSpec> TAG_INDENT_VALUES = List.of(
         val("INDENT", "sqlformat.completion.val.tagIndent.INDENT"),
         val("ALIGN", "sqlformat.completion.val.tagIndent.ALIGN")
@@ -99,14 +94,10 @@ public class SqlFormatCompletionContributor extends CompletionContributor {
 
         OBJECT_KEYS.put("customDialects.*", List.of(
             key("extends", false, "sqlformat.completion.key.customDialects.extends"),
-            key("extendsDialect", false, "sqlformat.completion.key.customDialects.extendsDialect"),
             key("extraKeywords", false, "sqlformat.completion.key.customDialects.extraKeywords"),
             key("extraFunctions", false, "sqlformat.completion.key.customDialects.extraFunctions"),
-            key("extraDataTypes", false, "sqlformat.completion.key.customDialects.extraDataTypes"),
             key("identifierQuote", false, "sqlformat.completion.key.customDialects.identifierQuote"),
-            key("stringQuote", false, "sqlformat.completion.key.customDialects.stringQuote"),
-            key("supportsDollarQuotedStrings", false, "sqlformat.completion.key.customDialects.supportsDollarQuotedStrings"),
-            key("supportsHashLineComment", false, "sqlformat.completion.key.customDialects.supportsHashLineComment")
+            key("stringQuote", false, "sqlformat.completion.key.customDialects.stringQuote")
         ));
 
         OBJECT_KEYS.put("style", List.of(
@@ -114,7 +105,6 @@ public class SqlFormatCompletionContributor extends CompletionContributor {
             key("indentSize", false, "sqlformat.completion.key.style.indentSize"),
             key("useTabs", false, "sqlformat.completion.key.style.useTabs"),
             key("maxLineLength", false, "sqlformat.completion.key.style.maxLineLength"),
-            key("preserveBlankLines", false, "sqlformat.completion.key.style.preserveBlankLines"),
             key("semicolon", false, "sqlformat.completion.key.style.semicolon"),
             key("case", true, "sqlformat.completion.key.style.case"),
             key("newlines", true, "sqlformat.completion.key.style.newlines"),
@@ -131,11 +121,7 @@ public class SqlFormatCompletionContributor extends CompletionContributor {
         OBJECT_KEYS.put("style.newlines", List.of(
             key("majorClauses", false, "sqlformat.completion.key.style.newlines.majorClauses"),
             key("selectColumns", false, "sqlformat.completion.key.style.newlines.selectColumns"),
-            key("selectWidthMode", false, "sqlformat.completion.key.style.newlines.selectWidthMode"),
-            key("selectMaxLineLength", false, "sqlformat.completion.key.style.newlines.selectMaxLineLength"),
             key("insertColumns", false, "sqlformat.completion.key.style.newlines.insertColumns"),
-            key("insertWidthMode", false, "sqlformat.completion.key.style.newlines.insertWidthMode"),
-            key("insertMaxLineLength", false, "sqlformat.completion.key.style.newlines.insertMaxLineLength"),
             key("commaPosition", false, "sqlformat.completion.key.style.newlines.commaPosition"),
             key("joinBreak", false, "sqlformat.completion.key.style.newlines.joinBreak"),
             key("joinOnNewLine", false, "sqlformat.completion.key.style.newlines.joinOnNewLine"),
@@ -166,9 +152,6 @@ public class SqlFormatCompletionContributor extends CompletionContributor {
 
         VALUE_CHOICES.put("dialect", DIALECT_VALUES);
         VALUE_CHOICES.put("customDialects.*.extends", DIALECT_VALUES);
-        VALUE_CHOICES.put("customDialects.*.extendsDialect", DIALECT_VALUES);
-        VALUE_CHOICES.put("customDialects.*.supportsDollarQuotedStrings", BOOLEAN_VALUES);
-        VALUE_CHOICES.put("customDialects.*.supportsHashLineComment", BOOLEAN_VALUES);
 
         VALUE_CHOICES.put("style.preset", List.of(
             val("STANDARD", "sqlformat.completion.val.preset.STANDARD"),
@@ -176,7 +159,6 @@ public class SqlFormatCompletionContributor extends CompletionContributor {
             val("ALIGNED", "sqlformat.completion.val.preset.ALIGNED")
         ));
         VALUE_CHOICES.put("style.useTabs", BOOLEAN_VALUES);
-        VALUE_CHOICES.put("style.preserveBlankLines", BOOLEAN_VALUES);
         VALUE_CHOICES.put("style.semicolon", List.of(
             val("PRESERVE", "sqlformat.completion.val.semicolon.PRESERVE"),
             val("ALWAYS", "sqlformat.completion.val.semicolon.ALWAYS"),
@@ -190,9 +172,7 @@ public class SqlFormatCompletionContributor extends CompletionContributor {
 
         VALUE_CHOICES.put("style.newlines.majorClauses", BOOLEAN_VALUES);
         VALUE_CHOICES.put("style.newlines.selectColumns", WRAP_VALUES);
-        VALUE_CHOICES.put("style.newlines.selectWidthMode", WIDTH_VALUES);
         VALUE_CHOICES.put("style.newlines.insertColumns", WRAP_VALUES);
-        VALUE_CHOICES.put("style.newlines.insertWidthMode", WIDTH_VALUES);
         VALUE_CHOICES.put("style.newlines.commaPosition", List.of(
             val("AFTER", "sqlformat.completion.val.comma.AFTER"),
             val("BEFORE", "sqlformat.completion.val.comma.BEFORE")

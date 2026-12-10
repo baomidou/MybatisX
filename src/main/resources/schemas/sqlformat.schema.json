@@ -43,10 +43,6 @@
       "type": "string",
       "enum": ["ALWAYS", "NEVER", "AUTO"]
     },
-    "widthMode": {
-      "type": "string",
-      "enum": ["ADAPTIVE", "FIXED"]
-    },
     "tagBodyIndent": {
       "type": "string",
       "enum": ["INDENT", "ALIGN"]
@@ -69,10 +65,6 @@
             "$ref": "#/definitions/dialectName",
             "description": "Base dialect to extend from (default: ANSI)."
           },
-          "extendsDialect": {
-            "$ref": "#/definitions/dialectName",
-            "description": "Alias for 'extends'. Base dialect to extend from."
-          },
           "extraKeywords": {
             "type": "array",
             "items": { "type": "string" },
@@ -83,11 +75,6 @@
             "items": { "type": "string" },
             "description": "Additional SQL function names recognized by this dialect."
           },
-          "extraDataTypes": {
-            "type": "array",
-            "items": { "type": "string" },
-            "description": "Additional SQL data type names recognized by this dialect."
-          },
           "identifierQuote": {
             "type": "string",
             "description": "Primary identifier quote character or pair (e.g. \", `, [])."
@@ -95,14 +82,6 @@
           "stringQuote": {
             "type": "string",
             "description": "String literal quote character (e.g. ' or \")."
-          },
-          "supportsDollarQuotedStrings": {
-            "type": "boolean",
-            "description": "Whether PostgreSQL-style $$...$$ dollar-quoted strings are supported."
-          },
-          "supportsHashLineComment": {
-            "type": "boolean",
-            "description": "Whether # starts a single-line comment (e.g. MySQL)."
           }
         }
       }
@@ -136,11 +115,6 @@
           "maximum": 500,
           "default": 120,
           "description": "Target maximum line length before wrapping (20-500)."
-        },
-        "preserveBlankLines": {
-          "type": "boolean",
-          "default": false,
-          "description": "Keep at most one blank line inside a SQL statement."
         },
         "semicolon": {
           "type": "string",
@@ -184,29 +158,9 @@
               "$ref": "#/definitions/wrapMode",
               "description": "Line wrapping mode for SELECT column lists (ALWAYS, NEVER, AUTO)."
             },
-            "selectWidthMode": {
-              "$ref": "#/definitions/widthMode",
-              "description": "Choose editor viewport adaptive width or fixed width when selectColumns is AUTO."
-            },
-            "selectMaxLineLength": {
-              "type": "integer",
-              "minimum": 20,
-              "maximum": 500,
-              "description": "Fixed line width for SELECT statements (20-500), also used as fallback width."
-            },
             "insertColumns": {
               "$ref": "#/definitions/wrapMode",
               "description": "Line wrapping mode for INSERT column and VALUES lists (ALWAYS, NEVER, AUTO)."
-            },
-            "insertWidthMode": {
-              "$ref": "#/definitions/widthMode",
-              "description": "Choose editor viewport adaptive width or fixed width when insertColumns is AUTO."
-            },
-            "insertMaxLineLength": {
-              "type": "integer",
-              "minimum": 20,
-              "maximum": 500,
-              "description": "Fixed line width for INSERT statements (20-500), also used as fallback width."
             },
             "commaPosition": {
               "type": "string",

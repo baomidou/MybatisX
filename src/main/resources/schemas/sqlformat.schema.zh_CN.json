@@ -43,10 +43,6 @@
       "type": "string",
       "enum": ["ALWAYS", "NEVER", "AUTO"]
     },
-    "widthMode": {
-      "type": "string",
-      "enum": ["ADAPTIVE", "FIXED"]
-    },
     "tagBodyIndent": {
       "type": "string",
       "enum": ["INDENT", "ALIGN"]
@@ -69,10 +65,6 @@
             "$ref": "#/definitions/dialectName",
             "description": "继承的基础方言名称（默认为 ANSI）。"
           },
-          "extendsDialect": {
-            "$ref": "#/definitions/dialectName",
-            "description": "'extends' 的别名，指定继承的基础方言。"
-          },
           "extraKeywords": {
             "type": "array",
             "items": { "type": "string" },
@@ -83,11 +75,6 @@
             "items": { "type": "string" },
             "description": "该方言额外识别的 SQL 函数名列表。"
           },
-          "extraDataTypes": {
-            "type": "array",
-            "items": { "type": "string" },
-            "description": "该方言额外识别的 SQL 数据类型列表。"
-          },
           "identifierQuote": {
             "type": "string",
             "description": "标识符引号字符或成对符号（如 \"、`、[]）。"
@@ -95,14 +82,6 @@
           "stringQuote": {
             "type": "string",
             "description": "字符串字面量引号字符（如 ' 或 \"）。"
-          },
-          "supportsDollarQuotedStrings": {
-            "type": "boolean",
-            "description": "是否支持 PostgreSQL 风格的 $$...$$ 美元符号字符串。"
-          },
-          "supportsHashLineComment": {
-            "type": "boolean",
-            "description": "是否支持 # 开头的单行注释（如 MySQL）。"
           }
         }
       }
@@ -136,11 +115,6 @@
           "maximum": 500,
           "default": 120,
           "description": "单行目标最大长度，超出后触发换行（20-500）。"
-        },
-        "preserveBlankLines": {
-          "type": "boolean",
-          "default": false,
-          "description": "保留 SQL 语句内部的空行（连续空行最多保留 1 行）。"
         },
         "semicolon": {
           "type": "string",
@@ -184,29 +158,9 @@
               "$ref": "#/definitions/wrapMode",
               "description": "SELECT 查询列的换行模式（ALWAYS 总是、NEVER 从不、AUTO 自动）。"
             },
-            "selectWidthMode": {
-              "$ref": "#/definitions/widthMode",
-              "description": "SELECT 列设为 AUTO 时，按编辑器宽度自适应（ADAPTIVE）或固定宽度（FIXED）。"
-            },
-            "selectMaxLineLength": {
-              "type": "integer",
-              "minimum": 20,
-              "maximum": 500,
-              "description": "SELECT 语句的固定换行宽度（20-500），无活动编辑器时也用作回退宽度。"
-            },
             "insertColumns": {
               "$ref": "#/definitions/wrapMode",
               "description": "INSERT 字段与 VALUES 列表的换行模式（ALWAYS、NEVER、AUTO）。"
-            },
-            "insertWidthMode": {
-              "$ref": "#/definitions/widthMode",
-              "description": "INSERT 列设为 AUTO 时，按编辑器宽度自适应（ADAPTIVE）或固定宽度（FIXED）。"
-            },
-            "insertMaxLineLength": {
-              "type": "integer",
-              "minimum": 20,
-              "maximum": 500,
-              "description": "INSERT 语句的固定换行宽度（20-500），无活动编辑器时也用作回退宽度。"
             },
             "commaPosition": {
               "type": "string",

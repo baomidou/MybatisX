@@ -315,7 +315,6 @@ public class SqlFormatterConfig {
         sb.append("  indentSize: ").append(resolved.getIndentSize()).append('\n');
         sb.append("  useTabs: ").append(resolved.isUseTabs()).append('\n');
         sb.append("  maxLineLength: ").append(resolved.getMaxLineLength()).append('\n');
-        sb.append("  preserveBlankLines: ").append(resolved.isPreserveBlankLines()).append('\n');
         sb.append("  case:\n");
         sb.append("    keywords: ").append(resolved.getKeywordCase().name()).append('\n');
         sb.append("    functions: ").append(resolved.getFunctionCase().name()).append('\n');
@@ -324,11 +323,7 @@ public class SqlFormatterConfig {
         sb.append("  newlines:\n");
         sb.append("    majorClauses: ").append(resolved.isMajorClauses()).append('\n');
         sb.append("    selectColumns: ").append(resolved.getSelectColumns().name()).append('\n');
-        sb.append("    selectWidthMode: ").append(resolved.getSelectWidthMode().name()).append('\n');
-        sb.append("    selectMaxLineLength: ").append(resolved.getSelectMaxLineLength()).append('\n');
         sb.append("    insertColumns: ").append(resolved.getInsertColumns().name()).append('\n');
-        sb.append("    insertWidthMode: ").append(resolved.getInsertWidthMode().name()).append('\n');
-        sb.append("    insertMaxLineLength: ").append(resolved.getInsertMaxLineLength()).append('\n');
         sb.append("    commaPosition: ").append(resolved.getCommaPosition().name()).append('\n');
         sb.append("    joinBreak: ").append(resolved.isJoinBreak()).append('\n');
         sb.append("    joinOnNewLine: ").append(resolved.isJoinOnNewLine()).append('\n');
