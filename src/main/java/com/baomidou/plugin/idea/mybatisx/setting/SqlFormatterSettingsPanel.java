@@ -191,6 +191,7 @@ public class SqlFormatterSettingsPanel {
 
     private final JBCheckBox formatDynamicTagsCheckBox = new JBCheckBox();
     private final JBCheckBox formatAnnotationSqlCheckBox = new JBCheckBox();
+    private final JBCheckBox reformatStatementAtCaretOnlyCheckBox = new JBCheckBox("", true);
 
     // Advanced Settings table (fine-grained options + custom dialects dialog)
     private final JBLabel advancedHintLabel = new JBLabel();
@@ -341,6 +342,8 @@ public class SqlFormatterSettingsPanel {
 
         formatDynamicTagsCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.formatDynamicTags"));
         formatAnnotationSqlCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.formatAnnotationSql"));
+        reformatStatementAtCaretOnlyCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.reformatStatementAtCaretOnly"));
+        reformatStatementAtCaretOnlyCheckBox.setToolTipText(MybatisXBundle.message("sqlFormatter.tooltip.reformatStatementAtCaretOnly"));
 
         advancedHintLabel.setText(MybatisXBundle.message("sqlFormatter.advanced.hint"));
         advancedSearchField.getEmptyText().setText(MybatisXBundle.message("sqlFormatter.advanced.searchPlaceholder"));
@@ -375,6 +378,14 @@ public class SqlFormatterSettingsPanel {
         updateFormattingEnabledState();
     }
 
+    public boolean isReformatStatementAtCaretOnly() {
+        return reformatStatementAtCaretOnlyCheckBox.isSelected();
+    }
+
+    public void setReformatStatementAtCaretOnly(boolean enabled) {
+        reformatStatementAtCaretOnlyCheckBox.setSelected(enabled);
+    }
+
     private JPanel buildBasicPanel() {
         JPanel presetRow = new JPanel(new BorderLayout(6, 0));
         presetRow.add(presetCombo, BorderLayout.CENTER);
@@ -395,6 +406,7 @@ public class SqlFormatterSettingsPanel {
             .addComponent(basicMybatisSeparator)
             .addComponent(formatDynamicTagsCheckBox)
             .addComponent(formatAnnotationSqlCheckBox)
+            .addComponent(reformatStatementAtCaretOnlyCheckBox)
             .addComponentFillVertically(new JPanel(), 0)
             .getPanel();
         panel.setBorder(JBUI.Borders.emptyTop(4));

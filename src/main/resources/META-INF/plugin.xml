@@ -215,6 +215,9 @@
     </extensions>
 
     <actions>
+        <action id="ReformatCode"
+                class="com.baomidou.plugin.idea.mybatisx.format.action.MybatisReformatCodeAction"
+                overrides="true"/>
         <action id="mybatisx.formatSql"
                 class="com.baomidou.plugin.idea.mybatisx.format.action.FormatSqlAction"
                 text="Format SQL (MyBatisX)"

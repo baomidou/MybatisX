@@ -5,15 +5,13 @@ import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterProjectResolver;
 import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterProjectResolver.ResolveResult;
 import com.baomidou.plugin.idea.mybatisx.format.engine.FormatResult;
 import com.baomidou.plugin.idea.mybatisx.format.ide.EditorViewportWidthResolver;
+import com.baomidou.plugin.idea.mybatisx.format.ide.MapperStatementFormattingSupport;
 import com.baomidou.plugin.idea.mybatisx.format.ide.MybatisSqlPostFormatProcessor;
-import com.baomidou.plugin.idea.mybatisx.format.mybatis.MybatisXmlScanner;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.util.DomUtils;
 import com.intellij.application.options.CodeStyle;
-import com.intellij.notification.NotificationGroup;
-import com.intellij.notification.NotificationGroupManager;
-import com.intellij.notification.NotificationType;
+import com.intellij.lang.injection.InjectedLanguageManager;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
@@ -24,16 +22,15 @@ import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.SelectionModel;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiFile;
+import com.intellij.psi.impl.source.tree.injected.InjectedLanguageEditorUtil;
 import com.intellij.psi.xml.XmlFile;
 import com.intellij.psi.xml.XmlTag;
 import org.jetbrains.annotations.NotNull;
 
 import java.util.ArrayList;
-import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
 
@@ -83,11 +80,23 @@ public class FormatSqlAction extends AnAction {
         if (project == null || !settings.isSqlFormatterEnabled()) {
             return;
         }
-        Editor editor = e.getData(CommonDataKeys.EDITOR);
+        Editor rawEditor = e.getData(CommonDataKeys.EDITOR);
+        Editor editor = rawEditor != null ? InjectedLanguageEditorUtil.getTopLevelEditor(rawEditor) : null;
         VirtualFile activeFile = e.getData(CommonDataKeys.VIRTUAL_FILE);
+        if (activeFile == null && editor != null) {
+            PsiFile psiFile = PsiDocumentManager.getInstance(project).getPsiFile(editor.getDocument());
+            if (psiFile != null) {
+                activeFile = psiFile.getVirtualFile();
+            }
+        }
 
         if (editor != null && editor.getSelectionModel().hasSelection()) {
             formatEditorSelection(project, editor, activeFile);
+            return;
+        }
+
+        if (editor != null && settings.isReformatStatementAtCaretOnly()
+            && formatMapperStatementAtCaret(project, editor, activeFile)) {
             return;
         }
 
@@ -134,7 +143,7 @@ public class FormatSqlAction extends AnAction {
         List<String> allWarnings = new ArrayList<>(resolved.getWarnings());
         allWarnings.addAll(result.getWarnings());
         if (!allWarnings.isEmpty()) {
-            notifyWarnings(project, allWarnings);
+            MapperStatementFormattingSupport.notifyWarnings(project, allWarnings);
         }
 
         if (!result.isSkipped() && !selectedText.equals(result.getFormattedText())) {
@@ -149,72 +158,53 @@ public class FormatSqlAction extends AnAction {
         }
     }
 
+    private boolean formatMapperStatementAtCaret(Project project, Editor editor, VirtualFile activeFile) {
+        Document document = editor.getDocument();
+        PsiDocumentManager documentManager = PsiDocumentManager.getInstance(project);
+        if (documentManager.isUncommited(document)) {
+            documentManager.commitDocument(document);
+        }
+        PsiFile psiFile = documentManager.getPsiFile(document);
+        if (!(psiFile instanceof XmlFile xmlFile)
+            || !DomUtils.isMybatisFile(xmlFile)
+            || InjectedLanguageManager.getInstance(project).isInjectedFragment(xmlFile)) {
+            return false;
+        }
+        List<XmlTag> targetTags = MapperStatementFormattingSupport.findStatementTagsAtCarets(xmlFile, editor);
+        if (targetTags.isEmpty()) {
+            return false;
+        }
+        VirtualFile targetFile = activeFile != null ? activeFile : xmlFile.getVirtualFile();
+        MapperStatementFormattingSupport.formatStatementTags(
+            project,
+            editor,
+            document,
+            targetFile,
+            targetTags,
+            MybatisXBundle.message("action.mybatisx.formatSql.command.selection"),
+            true
+        );
+        return true;
+    }
+
     private void formatSelectedMapperStatements(Project project,
                                                 Editor editor,
                                                 Document document,
                                                 XmlFile xmlFile,
                                                 VirtualFile file,
                                                 SelectionModel selection) {
-        XmlTag root = xmlFile.getRootTag();
-        if (root == null) {
-            return;
-        }
-        int selStart = selection.getSelectionStart();
-        int selEnd = selection.getSelectionEnd();
-        List<XmlTag> targetTags = new ArrayList<>();
-        for (XmlTag tag : root.getSubTags()) {
-            String name = tag.getName().toLowerCase(Locale.ROOT);
-            if (!MybatisXmlScanner.STATEMENT_TAGS.contains(name)) {
-                continue;
-            }
-            TextRange tagRange = tag.getTextRange();
-            boolean overlaps = selStart < selEnd
-                ? (Math.max(selStart, tagRange.getStartOffset()) < Math.min(selEnd, tagRange.getEndOffset()))
-                : tagRange.containsOffset(selStart);
-            if (overlaps) {
-                targetTags.add(tag);
-            }
-        }
-        if (targetTags.isEmpty()) {
-            return;
-        }
-
-        ResolveResult resolved = SqlFormatterProjectResolver.resolve(project, file);
-        SqlFormatterFacade facade = resolved.getFacade();
-        Integer adaptiveInsertWidth = EditorViewportWidthResolver.resolveColumns(editor);
-
-        List<String> allWarnings = new ArrayList<>(resolved.getWarnings());
-        List<TagReplacement> replacements = new ArrayList<>();
-        for (XmlTag tag : targetTags) {
-            TextRange tagRange = tag.getTextRange();
-            String original = tag.getText();
-            String leadingIndent = MybatisSqlPostFormatProcessor.lineIndentAt(document, tagRange.getStartOffset());
-            FormatResult formatted = facade.formatMapperStatement(original, leadingIndent, adaptiveInsertWidth);
-            allWarnings.addAll(formatted.getWarnings());
-            if (!formatted.isSkipped() && !original.equals(formatted.getFormattedText())) {
-                replacements.add(new TagReplacement(tagRange.getStartOffset(), tagRange.getEndOffset(), formatted.getFormattedText()));
-            }
-        }
-        if (!allWarnings.isEmpty()) {
-            notifyWarnings(project, allWarnings);
-        }
-        if (replacements.isEmpty()) {
-            return;
-        }
-        replacements.sort(Comparator.comparingInt(TagReplacement::start).reversed());
-        WriteCommandAction.runWriteCommandAction(
-            project,
-            MybatisXBundle.message("action.mybatisx.formatSql.command.selection"),
-            null,
-            () -> {
-                for (TagReplacement r : replacements) {
-                    document.replaceString(r.start(), r.end(), r.text());
-                }
-            }
+        List<XmlTag> targetTags = MapperStatementFormattingSupport.findOverlappingStatementTags(
+            xmlFile, selection.getSelectionStart(), selection.getSelectionEnd()
         );
-    }
-
-    private record TagReplacement(int start, int end, String text) {
+        MapperStatementFormattingSupport.formatStatementTags(
+            project,
+            editor,
+            document,
+            file,
+            targetTags,
+            MybatisXBundle.message("action.mybatisx.formatSql.command.selection"),
+            true
+        );
     }
 
     private void formatDocument(Project project, Document document, VirtualFile file) {
@@ -222,7 +212,7 @@ public class FormatSqlAction extends AnAction {
         ResolveResult resolved = SqlFormatterProjectResolver.resolve(project, file);
         if (lowerName.endsWith(".java") || lowerName.endsWith(".kt")) {
             if (!resolved.getWarnings().isEmpty()) {
-                notifyWarnings(project, resolved.getWarnings());
+                MapperStatementFormattingSupport.notifyWarnings(project, resolved.getWarnings());
             }
             PsiDocumentManager documentManager = PsiDocumentManager.getInstance(project);
             PsiFile psiFile = documentManager.getPsiFile(document);
@@ -243,7 +233,7 @@ public class FormatSqlAction extends AnAction {
         List<String> allWarnings = new ArrayList<>(resolved.getWarnings());
         allWarnings.addAll(result.getWarnings());
         if (!allWarnings.isEmpty()) {
-            notifyWarnings(project, allWarnings);
+            MapperStatementFormattingSupport.notifyWarnings(project, allWarnings);
         }
 
         if (!result.isSkipped() && !original.equals(result.getFormattedText())) {
@@ -265,16 +255,5 @@ public class FormatSqlAction extends AnAction {
             || name.endsWith(".xml")
             || name.endsWith(".java")
             || name.endsWith(".kt");
-    }
-
-    private static void notifyWarnings(Project project, List<String> warnings) {
-        NotificationGroup group = NotificationGroupManager.getInstance().getNotificationGroup("MybatisX Notification");
-        if (group != null && !warnings.isEmpty()) {
-            group.createNotification(
-                MybatisXBundle.message("action.mybatisx.formatSql.notificationTitle"),
-                String.join("\n", warnings),
-                NotificationType.WARNING
-            ).notify(project);
-        }
     }
 }

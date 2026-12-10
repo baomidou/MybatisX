@@ -47,6 +47,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private Boolean enableSqlFormatter;
     /**
+     * 无选区且光标位于 Mapper 语句标签内时，是否仅格式化当前标签（默认开启）
+     */
+    private Boolean reformatStatementAtCaretOnly;
+    /**
      * SQL 格式化全局配置
      */
     private SqlFormatterSettingsState sqlFormatter;
@@ -95,6 +99,9 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         }
         if (service.enableSqlFormatter == null) {
             service.enableSqlFormatter = Boolean.TRUE;
+        }
+        if (service.reformatStatementAtCaretOnly == null) {
+            service.reformatStatementAtCaretOnly = Boolean.TRUE;
         }
         if (service.sqlFormatter == null) {
             service.sqlFormatter = new SqlFormatterSettingsState();
@@ -146,6 +153,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
 
     public boolean isSqlFormatterEnabled() {
         return !Boolean.FALSE.equals(enableSqlFormatter);
+    }
+
+    public boolean isReformatStatementAtCaretOnly() {
+        return !Boolean.FALSE.equals(reformatStatementAtCaretOnly);
     }
 
     public SqlFormatterSettingsState getSqlFormatter() {

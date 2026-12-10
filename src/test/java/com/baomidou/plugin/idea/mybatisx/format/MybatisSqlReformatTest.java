@@ -14,12 +14,14 @@ import org.jetbrains.annotations.NotNull;
 public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase {
 
     private Boolean previousEnabled;
+    private Boolean previousReformatAtCaretOnly;
 
     @Override
     protected void setUp() throws Exception {
         super.setUp();
         MybatisXSettings settings = MybatisXSettings.getInstance();
         previousEnabled = settings.getEnableSqlFormatter();
+        previousReformatAtCaretOnly = settings.getReformatStatementAtCaretOnly();
     }
 
     @Override
@@ -27,6 +29,7 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         try {
             MybatisXSettings settings = MybatisXSettings.getInstance();
             settings.setEnableSqlFormatter(previousEnabled);
+            settings.setReformatStatementAtCaretOnly(previousReformatAtCaretOnly);
         } finally {
             super.tearDown();
         }
@@ -136,6 +139,7 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
     public void testDefaultsEnableFormatting() {
         MybatisXSettings settings = MybatisXSettings.getInstance();
         assertTrue("SQL formatting should be enabled by default", settings.isSqlFormatterEnabled());
+        assertTrue("Caret-only statement formatting should be enabled by default", settings.isReformatStatementAtCaretOnly());
     }
 
     public void testFormatSqlActionFollowsEnableSwitch() {
@@ -345,6 +349,222 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
             settings.getSqlFormatter().setFormatAnnotationSql(prevFormatAnn);
             settings.getSqlFormatter().setAnnotationSqlStyle(prevStyle);
             settings.getSqlFormatter().setIndentSize(prevIndent);
+        }
+    }
+
+    public void testReformatAndFormatSqlActionCaretBehaviorInMapperXml() {
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        settings.setEnableSqlFormatter(Boolean.TRUE);
+        settings.setReformatStatementAtCaretOnly(Boolean.TRUE);
+
+        String mapper = """
+            <mapper namespace="com.example.CaretMapper">
+                <resultMap id="BaseMap" type="com.example.Blog">
+                    <id column="id" property="id"/>
+                </resultMap>
+                <select id="selectById">select id, title from t_blog <where><if test="id != null">and id = #{id}</if></where></select>
+                <insert id="insertBlog">insert into t_blog(id, title) values (#{id}, #{title})</insert>
+            </mapper>
+            """;
+
+        // 1. Ctrl+Alt+L with caret on <select id="select|ById"> (no selection) formats ONLY <select> and preserves caret on id
+        myFixture.configureByText("CaretReformatIdMapper.xml", mapper);
+        int idCaretOffset = mapper.indexOf("selectById") + "select".length();
+        myFixture.getEditor().getCaretModel().moveToOffset(idCaretOffset);
+        reformat();
+        String outAfterIdReformat = myFixture.getEditor().getDocument().getText();
+        assertFalse("Enclosing <select> should be formatted when caret is on id attribute",
+            outAfterIdReformat.contains("select id, title from t_blog"));
+        assertTrue("Other <insert> tag must remain untouched",
+            outAfterIdReformat.contains("<insert id=\"insertBlog\">insert into t_blog(id, title) values (#{id}, #{title})</insert>"));
+        assertEquals("Caret on <select id=...> should stay at the exact offset",
+            idCaretOffset, myFixture.getEditor().getCaretModel().getOffset());
+
+        // 2. Ctrl+Alt+L with caret inside inner <if> dynamic tag formats ONLY enclosing <select>
+        myFixture.configureByText("CaretReformatDynamicMapper.xml", mapper);
+        myFixture.getEditor().getCaretModel().moveToOffset(mapper.indexOf("test=\"id != null\"") + 5);
+        reformat();
+        String outAfterIfReformat = myFixture.getEditor().getDocument().getText();
+        assertFalse("Enclosing <select> should be formatted when caret is inside <if>",
+            outAfterIfReformat.contains("select id, title from t_blog"));
+        assertTrue("Other <insert> tag must remain untouched when caret is inside <if>",
+            outAfterIfReformat.contains("<insert id=\"insertBlog\">insert into t_blog(id, title) values (#{id}, #{title})</insert>"));
+
+        // 3. Ctrl+Alt+L with caret outside statement tags (inside <resultMap>) formats the entire file
+        myFixture.configureByText("CaretReformatOutsideMapper.xml", mapper);
+        myFixture.getEditor().getCaretModel().moveToOffset(mapper.indexOf("BaseMap"));
+        reformat();
+        String outAfterOutsideReformat = myFixture.getEditor().getDocument().getText();
+        assertFalse("<select> should be formatted when caret is outside statement tags",
+            outAfterOutsideReformat.contains("select id, title from t_blog"));
+        assertFalse("<insert> should also be formatted when caret is outside statement tags",
+            outAfterOutsideReformat.contains("insert into t_blog(id, title) values (#{id}, #{title})"));
+
+        // 4. FormatSqlAction with caret on <select id="select|ById"> (no selection) formats ONLY <select>
+        var formatAction = new com.baomidou.plugin.idea.mybatisx.format.action.FormatSqlAction();
+        myFixture.configureByText("CaretActionInsideMapper.xml", mapper);
+        myFixture.getEditor().getCaretModel().moveToOffset(idCaretOffset);
+        myFixture.testAction(formatAction);
+        String outAfterActionInside = myFixture.getEditor().getDocument().getText();
+        assertFalse("FormatSqlAction should format enclosing <select> when caret is on id attribute",
+            outAfterActionInside.contains("select id, title from t_blog"));
+        assertTrue("FormatSqlAction should keep other <insert> untouched",
+            outAfterActionInside.contains("<insert id=\"insertBlog\">insert into t_blog(id, title) values (#{id}, #{title})</insert>"));
+
+        // 5. FormatSqlAction with caret outside statement tags formats the entire file
+        myFixture.configureByText("CaretActionOutsideMapper.xml", mapper);
+        myFixture.getEditor().getCaretModel().moveToOffset(mapper.indexOf("BaseMap"));
+        myFixture.testAction(formatAction);
+        String outAfterActionOutside = myFixture.getEditor().getDocument().getText();
+        assertFalse("FormatSqlAction should format <select> when caret is outside statement tags",
+            outAfterActionOutside.contains("select id, title from t_blog"));
+        assertFalse("FormatSqlAction should format <insert> when caret is outside statement tags",
+            outAfterActionOutside.contains("insert into t_blog(id, title) values (#{id}, #{title})"));
+
+        // 6. Disabling reformatStatementAtCaretOnly restores whole-file formatting even when caret is inside <select>
+        settings.setReformatStatementAtCaretOnly(Boolean.FALSE);
+        myFixture.configureByText("CaretDisabledReformatMapper.xml", mapper);
+        myFixture.getEditor().getCaretModel().moveToOffset(idCaretOffset);
+        reformat();
+        String outDisabledReformat = myFixture.getEditor().getDocument().getText();
+        assertFalse("<select> formatted when caret-only option is disabled",
+            outDisabledReformat.contains("select id, title from t_blog"));
+        assertFalse("<insert> also formatted when caret-only option is disabled",
+            outDisabledReformat.contains("insert into t_blog(id, title) values (#{id}, #{title})"));
+
+        myFixture.configureByText("CaretDisabledActionMapper.xml", mapper);
+        myFixture.getEditor().getCaretModel().moveToOffset(idCaretOffset);
+        myFixture.testAction(formatAction);
+        String outDisabledAction = myFixture.getEditor().getDocument().getText();
+        assertFalse("FormatSqlAction formats <select> when caret-only option is disabled",
+            outDisabledAction.contains("select id, title from t_blog"));
+        assertFalse("FormatSqlAction formats <insert> when caret-only option is disabled",
+            outDisabledAction.contains("insert into t_blog(id, title) values (#{id}, #{title})"));
+
+        // 7. Boundary check: caret right before '<select' or right after '</select>' is OUTSIDE the tag -> whole file formatted
+        settings.setReformatStatementAtCaretOnly(Boolean.TRUE);
+        int beforeSelectStart = mapper.indexOf("<select id=\"selectById\">");
+        myFixture.configureByText("BoundaryBeforeStartReformatMapper.xml", mapper);
+        myFixture.getEditor().getCaretModel().moveToOffset(beforeSelectStart);
+        reformat();
+        String outBeforeStartReformat = myFixture.getEditor().getDocument().getText();
+        assertFalse("Caret right before <select must format <select>",
+            outBeforeStartReformat.contains("select id, title from t_blog"));
+        assertFalse("Caret right before <select must also format <insert> (whole file)",
+            outBeforeStartReformat.contains("insert into t_blog(id, title) values (#{id}, #{title})"));
+
+        int afterSelectEnd = mapper.indexOf("</select>") + "</select>".length();
+        myFixture.configureByText("BoundaryAfterEndReformatMapper.xml", mapper);
+        myFixture.getEditor().getCaretModel().moveToOffset(afterSelectEnd);
+        reformat();
+        String outAfterEndReformat = myFixture.getEditor().getDocument().getText();
+        assertFalse("Caret right after </select> must format <select>",
+            outAfterEndReformat.contains("select id, title from t_blog"));
+        assertFalse("Caret right after </select> must also format <insert> (whole file)",
+            outAfterEndReformat.contains("insert into t_blog(id, title) values (#{id}, #{title})"));
+
+        myFixture.configureByText("BoundaryBeforeStartActionMapper.xml", mapper);
+        myFixture.getEditor().getCaretModel().moveToOffset(beforeSelectStart);
+        myFixture.testAction(formatAction);
+        String outBeforeStartAction = myFixture.getEditor().getDocument().getText();
+        assertFalse("FormatSqlAction right before <select must format whole file",
+            outBeforeStartAction.contains("insert into t_blog(id, title) values (#{id}, #{title})"));
+
+        myFixture.configureByText("BoundaryAfterEndActionMapper.xml", mapper);
+        myFixture.getEditor().getCaretModel().moveToOffset(afterSelectEnd);
+        myFixture.testAction(formatAction);
+        String outAfterEndAction = myFixture.getEditor().getDocument().getText();
+        assertFalse("FormatSqlAction right after </select> must format whole file",
+            outAfterEndAction.contains("insert into t_blog(id, title) values (#{id}, #{title})"));
+    }
+
+    public void testCtrlAltLOnInjectedSqlInsideSelectFormatsEnclosingTagOnly() {
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        settings.setEnableSqlFormatter(Boolean.TRUE);
+        settings.setReformatStatementAtCaretOnly(Boolean.TRUE);
+
+        String mapper = """
+            <mapper namespace="com.example.InjectedSqlMapper">
+                <select id="selectLatestByBoxNos">
+                    SELECT a.id,          a.train_no,
+                           a.container_owner_ship
+                    FROM t_box a
+                    WHERE a.row_num = 1
+                </select>
+                <insert id="insertBlog">insert into t_blog(id, title) values (#{id}, #{title})</insert>
+            </mapper>
+            """;
+
+        // Register a temporary injector on <select> XmlText to simulate IntelliJ Database/IntelliLang SQL injection
+        com.intellij.lang.Language targetLang = com.intellij.lang.Language.findLanguageByID("SQL");
+        if (targetLang == null) {
+            targetLang = com.intellij.openapi.fileTypes.PlainTextLanguage.INSTANCE;
+        }
+        final com.intellij.lang.Language langToInject = targetLang;
+        com.intellij.lang.injection.MultiHostInjector injector = new com.intellij.lang.injection.MultiHostInjector() {
+            @Override
+            public void getLanguagesToInject(@NotNull com.intellij.lang.injection.MultiHostRegistrar registrar,
+                                             @NotNull com.intellij.psi.PsiElement context) {
+                if (context instanceof com.intellij.psi.xml.XmlText xmlText
+                    && xmlText.getParentTag() != null
+                    && "select".equals(xmlText.getParentTag().getName())
+                    && !xmlText.getText().isBlank()) {
+                    registrar.startInjecting(langToInject)
+                        .addPlace(null, null, (com.intellij.psi.PsiLanguageInjectionHost) xmlText,
+                            com.intellij.openapi.util.TextRange.from(0, xmlText.getTextLength()))
+                        .doneInjecting();
+                }
+            }
+
+            @Override
+            public @NotNull java.util.List<? extends Class<? extends com.intellij.psi.PsiElement>> elementsToInjectIn() {
+                return java.util.List.of(com.intellij.psi.xml.XmlText.class);
+            }
+        };
+
+        var disposable = com.intellij.openapi.util.Disposer.newDisposable();
+        com.intellij.lang.injection.MultiHostInjector.MULTIHOST_INJECTOR_EP_NAME
+            .getPoint(getProject())
+            .registerExtension(injector, disposable);
+        try {
+            myFixture.configureByText("InjectedCaretMapper.xml", mapper);
+            int sqlCaretOffset = mapper.indexOf("a.train_no");
+            myFixture.getEditor().getCaretModel().moveToOffset(sqlCaretOffset);
+
+            // Obtain injected EditorWindow just as ReformatCodeAction receives when setInjectedContext(true)
+            com.intellij.openapi.editor.Editor injectedEditor =
+                com.intellij.psi.impl.source.tree.injected.InjectedLanguageEditorUtil
+                    .getEditorForInjectedLanguageNoCommit(myFixture.getEditor(), myFixture.getFile());
+            assertTrue("Expected EditorWindow when caret is on injected SQL",
+                injectedEditor instanceof com.intellij.injected.editor.EditorWindow);
+
+            com.intellij.openapi.actionSystem.AnAction reformatAction =
+                com.intellij.openapi.actionSystem.ActionManager.getInstance()
+                    .getAction(IdeActions.ACTION_EDITOR_REFORMAT);
+            assertTrue("ReformatCode should be overridden by MybatisReformatCodeAction",
+                reformatAction instanceof com.baomidou.plugin.idea.mybatisx.format.action.MybatisReformatCodeAction);
+
+            com.intellij.openapi.actionSystem.DataContext injectedContext =
+                com.intellij.openapi.actionSystem.impl.SimpleDataContext.builder()
+                    .add(com.intellij.openapi.actionSystem.CommonDataKeys.PROJECT, getProject())
+                    .add(com.intellij.openapi.actionSystem.CommonDataKeys.EDITOR, injectedEditor)
+                    .add(com.intellij.openapi.actionSystem.CommonDataKeys.PSI_FILE,
+                        ((com.intellij.injected.editor.EditorWindow) injectedEditor).getInjectedFile())
+                    .build();
+            com.intellij.openapi.actionSystem.AnActionEvent event =
+                com.intellij.openapi.actionSystem.AnActionEvent.createFromAnAction(
+                    reformatAction, null, com.intellij.openapi.actionSystem.ActionPlaces.KEYBOARD_SHORTCUT, injectedContext);
+            reformatAction.actionPerformed(event);
+
+            String formatted = myFixture.getEditor().getDocument().getText();
+            assertFalse("Extra spaces in 'SELECT a.id,          a.train_no' must be formatted",
+                formatted.contains("a.id,          a.train_no"));
+            assertTrue("Formatted SQL must preserve SELECT a.id",
+                formatted.contains("SELECT a.id"));
+            assertTrue("Unselected <insert> tag must remain untouched",
+                formatted.contains("<insert id=\"insertBlog\">insert into t_blog(id, title) values (#{id}, #{title})</insert>"));
+        } finally {
+            com.intellij.openapi.util.Disposer.dispose(disposable);
         }
     }
 }
