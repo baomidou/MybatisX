@@ -663,7 +663,12 @@ public final class SqlFormatterEngine {
                 boolean isSubquery = config.isSubqueryNewline() && isSubqueryStart(tokens, i);
                 boolean isParenBlock = !isSubquery
                     && shouldOpenParenBlock(tokens, i, currentLine, scope, parenDepth, config, insertMaxLen, parenScanInfo);
-                boolean isFnCallScope = isParenBlock && isFunctionCallParen(tokens, i, scope, parenDepth);
+                boolean isInsertClauseTopParen = (scope.currentClause == ClauseKind.INSERT || scope.currentClause == ClauseKind.VALUES)
+                    && scope.kind != ScopeKind.PAREN_BLOCK
+                    && parenDepth == scope.parenDepthAtEntry;
+                boolean isFnCallScope = isParenBlock
+                    && !isInsertClauseTopParen
+                    && isFunctionCallParen(tokens, i, scope, parenDepth);
                 boolean openNewScope = isSubquery || isParenBlock;
                 boolean attachLeft = shouldAttachLparen(prev, tokens, i, scope);
                 markFirstSqlLineIfEmpty(scope, currentLine);
@@ -813,6 +818,12 @@ public final class SqlFormatterEngine {
                     } else {
                         currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
                     }
+                    if (newClause == ClauseKind.VALUES
+                        && config.getInsertColumns() != SelectColumnsMode.NEVER
+                        && hasMultipleValuesTuples(tokens, i, parenDepth)) {
+                        currentLine = newContinuationLine(scope);
+                        lines.add(currentLine);
+                    }
                     continue;
                 }
 
@@ -915,10 +926,12 @@ public final class SqlFormatterEngine {
             // 5. Commas
             if (tok.getType() == SqlTokenType.COMMA) {
                 boolean multilineValuesTupleComma = scope.currentClause == ClauseKind.VALUES
-                    && currentLine.closeScope != null
+                    && scope.kind != ScopeKind.PAREN_BLOCK
+                    && config.getInsertColumns() != SelectColumnsMode.NEVER
                     && atScopeTopLevel
                     && scope.caseDepth == 0
-                    && !nextIsTagBoundary;
+                    && !nextIsTagBoundary
+                    && (currentLine.closeScope != null || (next != null && next.getType() == SqlTokenType.LPAREN));
                 boolean shouldBreakComma = multilineValuesTupleComma || shouldBreakOnComma(scope, atScopeTopLevel, next, config);
                 if (!shouldBreakComma) {
                     markFirstSqlLineIfEmpty(scope, currentLine);
@@ -1457,14 +1470,50 @@ public final class SqlFormatterEngine {
     }
 
     private static final Set<String> NON_FUNCTION_ATTACH_CONTEXTS = Set.of(
-        "TABLE", "VIEW", "INTO", "INDEX", "WITH"
+        "TABLE", "VIEW", "INTO", "INDEX", "WITH",
+        "INSERT", "INSERT INTO", "INSERT IGNORE", "REPLACE INTO", "INSERT ALL"
     );
+
+    private static final Set<String> INSERT_TABLE_PAREN_KEYWORDS = Set.of(
+        "INTO", "INSERT", "INSERT INTO", "INSERT IGNORE", "REPLACE INTO", "INSERT ALL"
+    );
+
+    private static boolean isInsertTargetTableParen(List<SqlToken> tokens, int lparenIndex) {
+        if (tokens == null || lparenIndex < 2) {
+            return false;
+        }
+        int j = lparenIndex - 1;
+        boolean sawTableIdent = false;
+        while (j >= 0) {
+            SqlToken t = tokens.get(j);
+            if (isTagBoundaryToken(t) || t.getType() == SqlTokenType.LINE_COMMENT || t.getType() == SqlTokenType.BLOCK_COMMENT) {
+                j--;
+                continue;
+            }
+            if (t.getType() == SqlTokenType.IDENTIFIER || t.getType() == SqlTokenType.QUOTED_IDENTIFIER) {
+                sawTableIdent = true;
+                j--;
+                continue;
+            }
+            if (t.getType() == SqlTokenType.DOT && sawTableIdent) {
+                j--;
+                continue;
+            }
+            return sawTableIdent
+                && t.getType() == SqlTokenType.KEYWORD
+                && INSERT_TABLE_PAREN_KEYWORDS.contains(t.upperText());
+        }
+        return false;
+    }
 
     private static boolean isFunctionCallParen(List<SqlToken> tokens,
                                                int lparenIndex,
                                                ScopeState scope,
                                                int parenDepth) {
         if (lparenIndex <= 0 || lparenIndex >= tokens.size()) {
+            return false;
+        }
+        if (isInsertTargetTableParen(tokens, lparenIndex)) {
             return false;
         }
         SqlToken prev = tokens.get(lparenIndex - 1);
@@ -1495,6 +1544,46 @@ public final class SqlFormatterEngine {
                 continue;
             }
             return type == SqlTokenType.KEYWORD && "OVER".equals(t.upperText());
+        }
+        return false;
+    }
+
+    private static boolean hasMultipleValuesTuples(List<SqlToken> tokens, int valuesIdx, int baseDepth) {
+        int depth = baseDepth;
+        int tupleCount = 0;
+        boolean expectTupleStart = true;
+        for (int j = valuesIdx + 1; j < tokens.size(); j++) {
+            SqlToken t = tokens.get(j);
+            SqlTokenType type = t.getType();
+            if (isTagBoundaryToken(t) || type == SqlTokenType.LINE_COMMENT || type == SqlTokenType.BLOCK_COMMENT) {
+                continue;
+            }
+            if (type == SqlTokenType.LPAREN) {
+                if (depth == baseDepth) {
+                    if (!expectTupleStart) {
+                        return false;
+                    }
+                    tupleCount++;
+                    if (tupleCount >= 2) {
+                        return true;
+                    }
+                    expectTupleStart = false;
+                }
+                depth++;
+            } else if (type == SqlTokenType.RPAREN) {
+                if (depth == baseDepth) {
+                    return false;
+                }
+                depth--;
+            } else if (depth == baseDepth) {
+                if (type == SqlTokenType.COMMA && !expectTupleStart) {
+                    expectTupleStart = true;
+                } else if (type == SqlTokenType.SEMICOLON || type == SqlTokenType.KEYWORD) {
+                    return false;
+                } else if (expectTupleStart) {
+                    return false;
+                }
+            }
         }
         return false;
     }
@@ -1556,6 +1645,9 @@ public final class SqlFormatterEngine {
     }
 
     private static boolean shouldAttachLparen(SqlToken prev, List<SqlToken> tokens, int lparenIndex, ScopeState scope) {
+        if (isInsertTargetTableParen(tokens, lparenIndex)) {
+            return false;
+        }
         if (shouldAttachLparen(prev)) {
             return true;
         }

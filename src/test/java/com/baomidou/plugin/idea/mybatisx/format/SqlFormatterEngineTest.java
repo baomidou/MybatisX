@@ -184,7 +184,7 @@ public class SqlFormatterEngineTest {
         assertEquals(InsertWidthMode.ADAPTIVE, SqlFormatterFacade.createDefault().getConfig().getInsertWidthMode());
 
         String narrow = narrowFacade.formatSql(insertSql, null, 220).getFormattedText();
-        assertTrue(narrow.contains("INSERT INTO t_blog("));
+        assertTrue(narrow.contains("INSERT INTO t_blog ("));
         assertTrue(narrow.contains("\n    "));
         assertTrue(narrow.contains("COALESCE(#{title,jdbcType=VARCHAR}, 'untitled'),"));
         for (String line : narrow.split("\n")) {
@@ -240,11 +240,11 @@ public class SqlFormatterEngineTest {
         String alignedOut = alignedFacade.formatSql(insertSql).getFormattedText();
 
         String expectedAlignedNewline = ""
-            + "insert into t_user(\n"
-            + "                      id\n"
-            + "                      , user_name\n"
-            + "                      , nick_name\n"
-            + "                      , age\n"
+            + "insert into t_user (\n"
+            + "                       id\n"
+            + "                       , user_name\n"
+            + "                       , nick_name\n"
+            + "                       , age\n"
             + ")\n"
             + "     values (\n"
             + "                #{id,jdbcType=NUMERIC}\n"
@@ -263,11 +263,11 @@ public class SqlFormatterEngineTest {
         String alignedAfterOut = alignedAfterFacade.formatSql(insertSql).getFormattedText();
 
         String expectedAlignedAfter = ""
-            + "insert into t_user(id\n"
-            + "                   , user_name\n"
-            + "                   , nick_name\n"
-            + "                   , age\n"
-            + "                  )\n"
+            + "insert into t_user (id\n"
+            + "                    , user_name\n"
+            + "                    , nick_name\n"
+            + "                    , age\n"
+            + "                   )\n"
             + "     values (#{id,jdbcType=NUMERIC}\n"
             + "             , COALESCE(#{userName,jdbcType=VARCHAR}, 'anon')\n"
             + "             , #{nickName,jdbcType=VARCHAR}\n"
@@ -290,11 +290,11 @@ public class SqlFormatterEngineTest {
         String stdOut = stdFacade.formatSql(insertSql).getFormattedText();
 
         String expectedStdAfter = ""
-            + "INSERT INTO t_user(id\n"
-            + "                   , user_name\n"
-            + "                   , nick_name\n"
-            + "                   , age\n"
-            + "                  )\n"
+            + "INSERT INTO t_user (id\n"
+            + "                    , user_name\n"
+            + "                    , nick_name\n"
+            + "                    , age\n"
+            + "                   )\n"
             + "VALUES (#{id,jdbcType=NUMERIC}\n"
             + "        , COALESCE(#{userName,jdbcType=VARCHAR}, 'anon')\n"
             + "        , #{nickName,jdbcType=VARCHAR}\n"
@@ -343,13 +343,13 @@ public class SqlFormatterEngineTest {
         String expectedLineStartXml = """
             <mapper namespace="com.example.UserMapper">
                 <insert id="insertUser">
-                    insert into t_user(
-                                          id
-                                          , user_name
-                                          , nick_name
-                                          , age
-                                          , dept_id
-                                          , create_time
+                    insert into t_user (
+                                           id
+                                           , user_name
+                                           , nick_name
+                                           , age
+                                           , dept_id
+                                           , create_time
                     )
                     values (
                                #{id,jdbcType=NUMERIC}
@@ -374,13 +374,13 @@ public class SqlFormatterEngineTest {
         String expectedAfterXml = """
             <mapper namespace="com.example.UserMapper">
                 <insert id="insertUser">
-                    insert into t_user(id,
-                                       user_name,
-                                       nick_name,
-                                       age,
-                                       dept_id,
-                                       create_time
-                                      )
+                    insert into t_user (id,
+                                        user_name,
+                                        nick_name,
+                                        age,
+                                        dept_id,
+                                        create_time
+                                       )
                     values (#{id,jdbcType=NUMERIC},
                             #{userName,jdbcType=VARCHAR},
                             #{nickName,jdbcType=VARCHAR},
@@ -427,9 +427,9 @@ public class SqlFormatterEngineTest {
         SqlFormatterFacade riverFacade = new SqlFormatterFacade(riverCfg);
         String riverOut = riverFacade.formatSql("insert into t_user(id, name) values (1, 'alice')").getFormattedText();
         String expectedRiver = ""
-            + "insert into t_user(id\n"
-            + "                   , name\n"
-            + "                  )\n"
+            + "insert into t_user (id\n"
+            + "                    , name\n"
+            + "                   )\n"
             + "     values (1\n"
             + "             , 'alice'\n"
             + "            )";
@@ -445,7 +445,7 @@ public class SqlFormatterEngineTest {
             .setInsertMaxLineLength(30);
         SqlFormatterFacade neverFacade = new SqlFormatterFacade(neverCfg);
         String neverOut = neverFacade.formatSql("insert into t_user(id, user_name, nick_name) values (1, 'alice', 'ali')").getFormattedText();
-        assertEquals("INSERT INTO t_user(id, user_name, nick_name)\nVALUES (1, 'alice', 'ali')", neverOut);
+        assertEquals("INSERT INTO t_user (id, user_name, nick_name)\nVALUES (1, 'alice', 'ali')", neverOut);
         assertIdempotent(neverFacade, neverOut);
     }
 
@@ -878,7 +878,7 @@ public class SqlFormatterEngineTest {
         insAfterCfg.getStyle().setMaxLineLength(50);
         SqlFormatterFacade insAfterFacade = new SqlFormatterFacade(insAfterCfg);
         String insAfter = insAfterFacade.formatSql(insSql, null, 160).getFormattedText();
-        int insAfterOpen = columnAt(insAfter, insAfter.indexOf("t_item(") + "t_item".length());
+        int insAfterOpen = columnAt(insAfter, insAfter.indexOf("t_item (") + "t_item ".length());
         assertEquals(insAfterOpen + 1, columnAt(insAfter, insAfter.indexOf("item_desc")));
         assertEquals(insAfterOpen, columnAt(insAfter, insAfter.indexOf(')', insAfter.indexOf("item_desc"))));
         assertIdempotent(insAfterFacade, insSql);
@@ -887,7 +887,7 @@ public class SqlFormatterEngineTest {
         insNlCfg.getStyle().setMaxLineLength(50);
         SqlFormatterFacade insNlFacade = new SqlFormatterFacade(insNlCfg);
         String insNl = insNlFacade.formatSql(insSql, null, 160).getFormattedText();
-        int insNlOpen = columnAt(insNl, insNl.indexOf("t_item(") + "t_item".length());
+        int insNlOpen = columnAt(insNl, insNl.indexOf("t_item (") + "t_item ".length());
         assertEquals(insNlOpen + 4, columnAt(insNl, insNl.indexOf("item_id")));
         assertEquals(insNlOpen + 4, columnAt(insNl, insNl.indexOf("item_name")));
         assertEquals(insNlOpen, columnAt(insNl, insNl.indexOf(')', insNl.indexOf("item_desc"))));
@@ -1097,7 +1097,7 @@ public class SqlFormatterEngineTest {
             + "on duplicate key update nick_name = values(nick_name), email = values(email), "
             + "status = ifnull(values(status), 1), update_time = now()";
 
-        String expected = "INSERT INTO t_user(user_name, nick_name, email, status, update_time)\n"
+        String expected = "INSERT INTO t_user (user_name, nick_name, email, status, update_time)\n"
             + "VALUES (#{u.userName}, #{u.nickName}, #{u.email}, #{u.status}, NOW())\n"
             + "ON DUPLICATE KEY UPDATE nick_name = VALUES(nick_name),\n"
             + "    email = VALUES(email),\n"
@@ -1107,5 +1107,95 @@ public class SqlFormatterEngineTest {
         String out = facade.formatSql(sql).getFormattedText();
         assertEquals(expected, out);
         assertIdempotent(facade, out);
+    }
+
+    @Test
+    public void testInsertLongColumnsAndValuesGreedyConsistency() {
+        SqlFormatterConfig cfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        cfg.getStyle().setMaxLineLength(100);
+        cfg.getStyle().getNewlines().setInsertColumns(SelectColumnsMode.AUTO);
+        SqlFormatterFacade facade = new SqlFormatterFacade(cfg);
+
+        String sql = "INSERT INTO `t_order` ("
+            + "order_no, user_id, merchant_id, product_title, total_amount, "
+            + "discount_amount, pay_amount, pay_channel, order_status, receiver_name, "
+            + "receiver_phone, receiver_address, remark, create_time, update_time"
+            + ") VALUES ("
+            + "#{orderNo}, #{userId}, #{merchantId}, #{productTitle}, #{totalAmount}, "
+            + "#{discountAmount}, #{payAmount}, #{payChannel}, #{orderStatus}, #{receiverName}, "
+            + "#{receiverPhone}, #{receiverAddress}, #{remark}, NOW(), NOW()"
+            + ")";
+
+        String out = facade.formatSql(sql).getFormattedText();
+        // Column list must wrap greedily (multiple columns per line), matching VALUES behavior
+        assertTrue("Column list should wrap greedily rather than 1 column per line:\n" + out,
+            out.contains("order_no, user_id,"));
+        assertTrue("Table name and '(' must have a space:\n" + out,
+            out.contains("INSERT INTO `t_order` ("));
+        for (String line : out.split("\n")) {
+            assertTrue("Line exceeded 100 chars: " + line, line.length() <= 100);
+        }
+        assertIdempotent(facade, out);
+    }
+
+    @Test
+    public void testInsertMultiRowsValuesAlignmentAndModes() {
+        String sql = "INSERT INTO t_blog (title, content, age, money, create_time) "
+            + "VALUES ('title-1', 'content-1', 18, 100.50, NOW()), "
+            + "('title-2', 'content-2', 20, 200.00, NOW()), "
+            + "('title-3', 'content-3', 25, 350.75, NOW())";
+
+        // 1. AUTO mode: compact single-line tuples, VALUES on its own line, all tuples aligned at 1 indent level
+        SqlFormatterConfig autoCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        autoCfg.getStyle().setMaxLineLength(100);
+        autoCfg.getStyle().getNewlines().setInsertColumns(SelectColumnsMode.AUTO);
+        SqlFormatterFacade autoFacade = new SqlFormatterFacade(autoCfg);
+        String autoOut = autoFacade.formatSql(sql).getFormattedText();
+        String expectedAuto = ""
+            + "INSERT INTO t_blog (title, content, age, money, create_time)\n"
+            + "VALUES\n"
+            + "    ('title-1', 'content-1', 18, 100.50, NOW()),\n"
+            + "    ('title-2', 'content-2', 20, 200.00, NOW()),\n"
+            + "    ('title-3', 'content-3', 25, 350.75, NOW())";
+        assertEquals(expectedAuto, autoOut);
+        assertIdempotent(autoFacade, autoOut);
+
+        // 2. ALWAYS mode: VALUES on its own line, every tuple '(' and ')' aligned at 1 indent level, items at 2 levels
+        SqlFormatterConfig alwaysCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        alwaysCfg.getStyle().getNewlines().setInsertColumns(SelectColumnsMode.ALWAYS);
+        SqlFormatterFacade alwaysFacade = new SqlFormatterFacade(alwaysCfg);
+        String alwaysOut = alwaysFacade.formatSql(sql).getFormattedText();
+        String expectedAlways = ""
+            + "INSERT INTO t_blog (\n"
+            + "    title,\n"
+            + "    content,\n"
+            + "    age,\n"
+            + "    money,\n"
+            + "    create_time\n"
+            + ")\n"
+            + "VALUES\n"
+            + "    (\n"
+            + "        'title-1',\n"
+            + "        'content-1',\n"
+            + "        18,\n"
+            + "        100.50,\n"
+            + "        NOW()\n"
+            + "    ),\n"
+            + "    (\n"
+            + "        'title-2',\n"
+            + "        'content-2',\n"
+            + "        20,\n"
+            + "        200.00,\n"
+            + "        NOW()\n"
+            + "    ),\n"
+            + "    (\n"
+            + "        'title-3',\n"
+            + "        'content-3',\n"
+            + "        25,\n"
+            + "        350.75,\n"
+            + "        NOW()\n"
+            + "    )";
+        assertEquals(expectedAlways, alwaysOut);
+        assertIdempotent(alwaysFacade, alwaysOut);
     }
 }
