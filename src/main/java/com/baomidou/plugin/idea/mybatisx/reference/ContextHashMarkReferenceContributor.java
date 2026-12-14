@@ -2,6 +2,7 @@ package com.baomidou.plugin.idea.mybatisx.reference;
 
 import com.baomidou.plugin.idea.mybatisx.tip.hashmark.CompositeHashMarkTip;
 import com.baomidou.plugin.idea.mybatisx.util.OgnlUtils;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.patterns.PlatformPatterns;
 import com.intellij.patterns.PsiElementPattern;
@@ -40,6 +41,9 @@ public class ContextHashMarkReferenceContributor extends PsiReferenceContributor
         registrar.registerReferenceProvider(EL_VAR_COMMENT, new PsiReferenceProvider() {
             @Override
             public PsiReference @NotNull [] getReferencesByElement(@NotNull PsiElement element, @NotNull ProcessingContext context) {
+                if (DumbService.isDumb(element.getProject())) {
+                    return PsiReference.EMPTY_ARRAY;
+                }
                 String value = element.getText();
                 if (value == null) {
                     return PsiReference.EMPTY_ARRAY;
@@ -104,7 +108,18 @@ public class ContextHashMarkReferenceContributor extends PsiReferenceContributor
         }
 
         @Override
+        public boolean isSoft() {
+            if (DumbService.isDumb(myElement.getProject())) {
+                return true;
+            }
+            return super.isSoft();
+        }
+
+        @Override
         public @Nullable PsiElement resolve() {
+            if (DumbService.isDumb(myElement.getProject())) {
+                return null;
+            }
             return compositeHashMarkTip.findReference(this.myElement, getRangeInElement());
         }
     }

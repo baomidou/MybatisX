@@ -11,6 +11,7 @@ import com.intellij.codeInsight.lookup.LookupElement;
 import com.intellij.codeInsight.lookup.LookupElementBuilder;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.module.ModuleUtilCore;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.ElementManipulators;
@@ -64,7 +65,7 @@ public class NamespaceConverter extends ConverterAdaptor<PsiClass> implements Cu
     @Nullable
     @Override
     public PsiClass fromString(@Nullable @NonNls String id, @NotNull ConvertContext context) {
-        if (StringUtils.isEmpty(id)) {
+        if (StringUtils.isEmpty(id) || DumbService.isDumb(context.getProject())) {
             return null;
         }
         Optional<PsiClass> clazz = JavaUtils.findClazz(context.getProject(), id);
@@ -133,6 +134,9 @@ public class NamespaceConverter extends ConverterAdaptor<PsiClass> implements Cu
         @Nullable
         @Override
         public PsiElement resolve() {
+            if (DumbService.isDumb(getElement().getProject())) {
+                return null;
+            }
             PsiElement resolved = delegate != null ? delegate.resolve() : null;
             if (resolved != null) {
                 return resolved;
@@ -188,12 +192,18 @@ public class NamespaceConverter extends ConverterAdaptor<PsiClass> implements Cu
 
         @Override
         public boolean isSoft() {
+            if (DumbService.isDumb(getElement().getProject())) {
+                return true;
+            }
             return delegate == null || delegate.isSoft();
         }
 
         @NotNull
         @Override
         public JavaResolveResult advancedResolve(boolean incompleteCode) {
+            if (DumbService.isDumb(getElement().getProject())) {
+                return JavaResolveResult.EMPTY;
+            }
             if (delegate instanceof PsiJavaReference) {
                 JavaResolveResult result = ((PsiJavaReference) delegate).advancedResolve(incompleteCode);
                 if (result.getElement() != null) {
@@ -210,6 +220,9 @@ public class NamespaceConverter extends ConverterAdaptor<PsiClass> implements Cu
         @NotNull
         @Override
         public JavaResolveResult[] multiResolve(boolean incompleteCode) {
+            if (DumbService.isDumb(getElement().getProject())) {
+                return JavaResolveResult.EMPTY_ARRAY;
+            }
             if (delegate instanceof PsiJavaReference) {
                 JavaResolveResult[] results = ((PsiJavaReference) delegate).multiResolve(incompleteCode);
                 if (results.length > 0 && results[0].getElement() != null) {
@@ -234,6 +247,9 @@ public class NamespaceConverter extends ConverterAdaptor<PsiClass> implements Cu
         @Override
         public Object[] getVariants() {
             PsiElement currentElement = getElement();
+            if (DumbService.isDumb(currentElement.getProject())) {
+                return ArrayUtil.EMPTY_OBJECT_ARRAY;
+            }
             PsiFile file = currentElement.getContainingFile();
             if (file == null) {
                 return delegate != null ? delegate.getVariants() : ArrayUtil.EMPTY_OBJECT_ARRAY;

@@ -4,6 +4,7 @@ import com.baomidou.plugin.idea.mybatisx.util.OgnlUtils;
 import com.intellij.lang.annotation.AnnotationHolder;
 import com.intellij.lang.annotation.Annotator;
 import com.intellij.lang.annotation.HighlightSeverity;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.patterns.PlatformPatterns;
 import com.intellij.patterns.PsiElementPattern;
 import com.intellij.patterns.StandardPatterns;
@@ -38,7 +39,7 @@ public class MybatisXmlValidationAnnotator implements Annotator {
 
     @Override
     public void annotate(@NotNull PsiElement element, @NotNull AnnotationHolder holder) {
-        if (!(element instanceof XmlAttributeValue attributeValue)) {
+        if (!(element instanceof XmlAttributeValue attributeValue) || DumbService.isDumb(element.getProject())) {
             return;
         }
 

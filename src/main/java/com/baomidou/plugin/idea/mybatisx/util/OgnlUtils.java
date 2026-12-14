@@ -8,6 +8,7 @@ import com.baomidou.plugin.idea.mybatisx.injection.MapperAnnotationInjector;
 import com.baomidou.plugin.idea.mybatisx.model.MapperNamespace;
 import com.intellij.codeInsight.AnnotationUtil;
 import com.intellij.lang.injection.InjectedLanguageManager;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.JavaPsiFacade;
 import com.intellij.psi.PsiAnnotation;
@@ -53,7 +54,7 @@ public class OgnlUtils {
      */
     @Nullable
     public static PsiElement resolveOgnlSpecialProperty(@Nullable PsiType type, String name, Project project) {
-        if (type == null || name == null || name.isEmpty()) {
+        if (type == null || name == null || name.isEmpty() || DumbService.isDumb(project)) {
             return null;
         }
 
@@ -98,6 +99,9 @@ public class OgnlUtils {
      */
     @Nullable
     public static PsiElement resolveExpression(@NotNull PsiElement contextElement, @NotNull String expression) {
+        if (DumbService.isDumb(contextElement.getProject())) {
+            return null;
+        }
         String[] parts = expression.split("\\.");
         String rootName = parts[0];
         if (rootName.isEmpty()) return null;
@@ -198,6 +202,9 @@ public class OgnlUtils {
 
     @NotNull
     public static List<PsiMethod> findCandidatePsiMethods(@NotNull PsiElement contextElement) {
+        if (DumbService.isDumb(contextElement.getProject())) {
+            return Collections.emptyList();
+        }
         PsiMethod annotationMethod = findAnnotationMethod(contextElement);
         if (annotationMethod != null) {
             return Collections.singletonList(annotationMethod);
@@ -534,6 +541,9 @@ public class OgnlUtils {
 
     @Nullable
     private static PsiType extractComponentType(@Nullable PsiType type, @NotNull Project project) {
+        if (DumbService.isDumb(project)) {
+            return null;
+        }
         if (type instanceof PsiArrayType) {
             return ((PsiArrayType) type).getComponentType();
         }

@@ -7,6 +7,7 @@ import com.baomidou.plugin.idea.mybatisx.provider.filter.EmptyAbstractElementFil
 import com.baomidou.plugin.idea.mybatisx.service.JavaService;
 import com.intellij.codeInsight.daemon.RelatedItemLineMarkerInfo;
 import com.intellij.codeInsight.daemon.RelatedItemLineMarkerProvider;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiMethod;
@@ -25,6 +26,9 @@ public class MapperLineMarkerProvider extends RelatedItemLineMarkerProvider {
 
     @Override
     protected void collectNavigationMarkers(@NotNull PsiElement element, @NotNull Collection<? super RelatedItemLineMarkerInfo<?>> result) {
+        if (DumbService.isDumb(element.getProject())) {
+            return;
+        }
         AbstractElementFilter filter = determineElementFilter(element);
         filter.collectNavigationMarkers(element, result);
     }

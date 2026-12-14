@@ -1,6 +1,8 @@
 package com.baomidou.plugin.idea.mybatisx.util;
 
 import com.intellij.openapi.diagnostic.Logger;
+import com.intellij.openapi.project.DumbService;
+import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.search.GlobalSearchScope;
@@ -40,11 +42,14 @@ public final class DomUtils {
     @NotNull
     @NonNls
     public static <T extends DomElement> Collection<T> findDomElements(@NotNull Project project, Class<T> clazz) {
+        if (DumbService.isDumb(project)) {
+            return Collections.emptyList();
+        }
         GlobalSearchScope scope = GlobalSearchScope.allScope(project);
         try {
             List<DomFileElement<T>> elements = DomService.getInstance().getFileElements(clazz, project, scope);
             return elements.stream().map(DomFileElement::getRootElement).collect(Collectors.toList());
-        } catch (IndexOutOfBoundsException e) {
+        } catch (IndexOutOfBoundsException | IndexNotReadyException e) {
             // IDEA 非正常关闭后 VFS 索引记录损坏时抛出，降级为空集，避免污染所有上层调用
             LOG.warn("dom elements query failed, likely corrupted VFS index, degrade to empty", e);
             return Collections.emptyList();

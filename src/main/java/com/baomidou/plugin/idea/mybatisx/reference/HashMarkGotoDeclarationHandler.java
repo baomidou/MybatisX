@@ -3,6 +3,7 @@ package com.baomidou.plugin.idea.mybatisx.reference;
 import com.baomidou.plugin.idea.mybatisx.tip.hashmark.CompositeHashMarkTip;
 import com.intellij.codeInsight.navigation.actions.GotoDeclarationHandler;
 import com.intellij.openapi.editor.Editor;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.psi.PsiElement;
 import org.jetbrains.annotations.Nullable;
 
@@ -15,7 +16,7 @@ public class HashMarkGotoDeclarationHandler implements GotoDeclarationHandler {
 
     @Override
     public PsiElement @Nullable [] getGotoDeclarationTargets(@Nullable PsiElement sourceElement, int offset, Editor editor) {
-        if (sourceElement == null) {
+        if (sourceElement == null || DumbService.isDumb(sourceElement.getProject())) {
             return null;
         }
         PsiElement hashMarkElement = findHashMarkElement(sourceElement);

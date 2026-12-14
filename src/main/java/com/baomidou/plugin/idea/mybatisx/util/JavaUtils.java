@@ -6,6 +6,7 @@ import com.baomidou.plugin.idea.mybatisx.annotation.Annotation;
 import com.baomidou.plugin.idea.mybatisx.dom.model.IdDomElement;
 import com.baomidou.plugin.idea.mybatisx.service.KotlinClassResolver;
 import com.google.common.collect.Lists;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.JavaPsiFacade;
@@ -109,6 +110,9 @@ public final class JavaUtils {
      * @return the optional
      */
     public static Optional<PsiClass> findClazz(@NotNull Project project, @NotNull String clazzName) {
+        if (DumbService.isDumb(project)) {
+            return Optional.empty();
+        }
         String classNameNeedFind = clazzName;
         if (classNameNeedFind.contains("$")) {
             classNameNeedFind = classNameNeedFind.replace("$", ".");
@@ -138,6 +142,9 @@ public final class JavaUtils {
      * @return the optional
      */
     public static Optional<PsiClass[]> findClasses(@NotNull Project project, @NotNull String clazzName) {
+        if (DumbService.isDumb(project)) {
+            return Optional.empty();
+        }
         String classNameNeedFind = clazzName;
         if (classNameNeedFind.contains("$")) {
             classNameNeedFind = classNameNeedFind.replace("$", ".");

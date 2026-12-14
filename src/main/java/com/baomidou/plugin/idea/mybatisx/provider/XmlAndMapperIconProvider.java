@@ -6,6 +6,7 @@ import com.baomidou.plugin.idea.mybatisx.util.MapperUtils;
 import com.intellij.ide.IconProvider;
 import com.intellij.lang.Language;
 import com.intellij.lang.java.JavaLanguage;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.util.IconLoader;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiElement;
@@ -61,6 +62,9 @@ public class XmlAndMapperIconProvider extends IconProvider {
     }
 
     private boolean isMapperClass(@NotNull PsiElement element) {
+        if (DumbService.isDumb(element.getProject())) {
+            return false;
+        }
         Language language = element.getLanguage();
         if (!language.isKindOf(JavaLanguage.INSTANCE)) {
             return false;

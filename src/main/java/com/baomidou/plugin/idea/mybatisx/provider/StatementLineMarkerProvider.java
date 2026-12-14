@@ -11,6 +11,7 @@ import com.baomidou.plugin.idea.mybatisx.model.MapperNamespace;
 import com.baomidou.plugin.idea.mybatisx.util.MapperUtils;
 import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
 import com.google.common.collect.ImmutableSet;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.util.IconLoader;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiElement;
@@ -52,6 +53,9 @@ public class StatementLineMarkerProvider extends SimpleLineMarkerProvider<XmlTok
 
     @Override
     public Optional<? extends PsiElement[]> apply(@NotNull XmlToken from) {
+        if (DumbService.isDumb(from.getProject())) {
+            return Optional.empty();
+        }
         DomElement domElement = DomUtil.getDomElement(from);
         if (null == domElement) {
             return Optional.empty();

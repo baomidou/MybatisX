@@ -4,6 +4,7 @@ import com.baomidou.plugin.idea.mybatisx.dom.model.Sql;
 import com.baomidou.plugin.idea.mybatisx.util.OgnlUtils;
 import com.intellij.util.xml.DomUtil;
 import com.intellij.codeInsight.lookup.LookupElementBuilder;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.patterns.PlatformPatterns;
@@ -74,7 +75,7 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
         PsiReferenceProvider provider = new PsiReferenceProvider() {
             @Override
             public PsiReference @NotNull [] getReferencesByElement(@NotNull PsiElement element, @NotNull ProcessingContext context) {
-                if (!(element instanceof XmlAttributeValue)) {
+                if (!(element instanceof XmlAttributeValue) || DumbService.isDumb(element.getProject())) {
                     return PsiReference.EMPTY_ARRAY;
                 }
                 String text = element.getText();
@@ -176,6 +177,9 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
 
         @Override
         public boolean isSoft() {
+            if (DumbService.isDumb(myElement.getProject())) {
+                return true;
+            }
             if (!inSqlFragment) {
                 return super.isSoft();
             }
@@ -202,6 +206,9 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
 
         @Override
         public @Nullable PsiElement resolve() {
+            if (DumbService.isDumb(myElement.getProject())) {
+                return null;
+            }
             // Check for Static Access
             if (value.startsWith("@")) {
                 return resolveStatic(value);
@@ -258,6 +265,9 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
 
         @Override
         public Object @NotNull [] getVariants() {
+            if (DumbService.isDumb(myElement.getProject())) {
+                return new Object[0];
+            }
             List<PsiMethod> psiMethods = OgnlUtils.findCandidatePsiMethods(myElement);
             if (psiMethods.isEmpty()) return new Object[0];
 

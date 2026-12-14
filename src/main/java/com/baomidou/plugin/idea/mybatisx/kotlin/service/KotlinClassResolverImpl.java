@@ -2,6 +2,8 @@ package com.baomidou.plugin.idea.mybatisx.kotlin.service;
 
 import com.baomidou.plugin.idea.mybatisx.kotlin.util.KotlinPsiUtils;
 import com.baomidou.plugin.idea.mybatisx.service.KotlinClassResolver;
+import com.intellij.openapi.project.DumbService;
+import com.intellij.openapi.project.IndexNotReadyException;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.search.GlobalSearchScope;
@@ -33,11 +35,19 @@ public class KotlinClassResolverImpl implements KotlinClassResolver {
 
     @Override
     public PsiClass @NotNull [] findClasses(@NotNull String qualifiedName) {
-        Collection<KtClassOrObject> ktClasses = KotlinFullClassNameIndex.INSTANCE.get(
-            qualifiedName,
-            project,
-            GlobalSearchScope.allScope(project)
-        );
+        if (DumbService.isDumb(project)) {
+            return PsiClass.EMPTY_ARRAY;
+        }
+        Collection<KtClassOrObject> ktClasses;
+        try {
+            ktClasses = KotlinFullClassNameIndex.INSTANCE.get(
+                qualifiedName,
+                project,
+                GlobalSearchScope.allScope(project)
+            );
+        } catch (IndexNotReadyException e) {
+            return PsiClass.EMPTY_ARRAY;
+        }
         if (ktClasses.isEmpty()) {
             return PsiClass.EMPTY_ARRAY;
         }

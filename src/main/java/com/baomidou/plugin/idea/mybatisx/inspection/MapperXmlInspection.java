@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.inspection;
 
+import com.intellij.openapi.project.DumbService;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.xml.XmlFile;
 import com.intellij.psi.xml.XmlTag;
@@ -30,6 +31,9 @@ public class MapperXmlInspection extends BasicDomElementsInspection<DomElement> 
 
     @Override
     protected void checkDomElement(@NotNull DomElement element, @NotNull DomElementAnnotationHolder holder, @NotNull DomHighlightingHelper helper) {
+        if (element.getXmlElement() != null && DumbService.isDumb(element.getXmlElement().getProject())) {
+            return;
+        }
         try {
             super.checkDomElement(element, holder, helper);
         } catch (Exception e) {

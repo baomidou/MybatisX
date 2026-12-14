@@ -4,6 +4,7 @@ import org.jetbrains.annotations.NotNull;
 import com.baomidou.plugin.idea.mybatisx.dom.model.Mapper;
 import com.baomidou.plugin.idea.mybatisx.util.JavaUtils;
 import com.baomidou.plugin.idea.mybatisx.util.MapperUtils;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.psi.PsiMethod;
 import com.intellij.util.xml.ConvertContext;
 import org.jetbrains.annotations.NonNls;
@@ -30,6 +31,9 @@ public class DaoMethodConverter extends ConverterAdaptor<Object> {
     @Nullable
     @Override
     public Object fromString(@Nullable @NonNls String id, @NotNull ConvertContext context) {
+        if (DumbService.isDumb(context.getProject())) {
+            return context.getInvocationElement();
+        }
         Mapper mapper = MapperUtils.getMapper(context.getInvocationElement());
         Optional<PsiMethod> method = JavaUtils.findMethod(context.getProject(), MapperUtils.getNamespace(mapper), id);
         if (method.isPresent()) {

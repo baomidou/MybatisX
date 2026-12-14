@@ -1,6 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.alias;
 
 
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.JavaPsiFacade;
 import com.intellij.psi.PsiClass;
@@ -74,6 +75,9 @@ public class AliasFacade {
      * @return the optional
      */
     public Optional<PsiClass> findPsiClass(@Nullable PsiElement element, @NotNull String shortName) {
+        if (DumbService.isDumb(project)) {
+            return Optional.empty();
+        }
         // 查找mybatis内部支持的引用类型, 支持跳转到引用类
         String fullName = InternalAlias.referenceFullName(shortName);
         if (fullName == null) {
