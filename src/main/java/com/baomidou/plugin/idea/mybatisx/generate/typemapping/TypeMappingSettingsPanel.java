@@ -72,7 +72,6 @@ import java.util.Objects;
 @Slf4j
 public class TypeMappingSettingsPanel {
 
-    private static final List<String> BUNDLED_MAPPINGS = List.of("mysql.json", "postgresql.json", "oracle.json");
     private static final Gson GSON = new GsonBuilder().setPrettyPrinting().create();
 
     private final JPanel rootPanel = new JPanel(new BorderLayout(8, 8));
@@ -80,6 +79,7 @@ public class TypeMappingSettingsPanel {
     private final ComboBox<String> mappingCombo = new ComboBox<>();
     private final JButton newButton = new JButton();
     private final JButton deleteButton = new JButton();
+    private final JButton restoreDefaultButton = new JButton();
     private final JButton openInEditorButton = new JButton();
     private final HelpTutorialButton overviewHelpButton =
         new HelpTutorialButton("tutorial.typeMapping.overview.title", "tutorial.typeMapping.overview.body");
@@ -113,10 +113,13 @@ public class TypeMappingSettingsPanel {
         JPanel buttonRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 0));
         newButton.addActionListener(e -> newMapping());
         deleteButton.addActionListener(e -> deleteMapping());
+        restoreDefaultButton.setEnabled(false);
+        restoreDefaultButton.addActionListener(e -> restoreDefaultMapping());
         openInEditorButton.setEnabled(false);
         openInEditorButton.addActionListener(e -> openMappingFile());
         buttonRow.add(newButton);
         buttonRow.add(deleteButton);
+        buttonRow.add(restoreDefaultButton);
         buttonRow.add(openInEditorButton);
         buttonRow.add(overviewHelpButton);
 
@@ -210,6 +213,7 @@ public class TypeMappingSettingsPanel {
         mappingLabel.setText(MybatisXBundle.message("typeMapping.label.mapping"));
         newButton.setText(MybatisXBundle.message("typeMapping.button.new"));
         deleteButton.setText(MybatisXBundle.message("typeMapping.button.delete"));
+        restoreDefaultButton.setText(MybatisXBundle.message("typeMapping.button.restoreDefault"));
         openInEditorButton.setText(MybatisXBundle.message("typeMapping.button.openInEditor"));
         rulesBorder.setTitle(MybatisXBundle.message("typeMapping.label.rules"));
         overviewHelpButton.applyTexts();
@@ -306,16 +310,19 @@ public class TypeMappingSettingsPanel {
 
     private void loadSelectedMapping() {
         if (currentFileName == null) {
+            restoreDefaultButton.setEnabled(false);
             openInEditorButton.setEnabled(false);
             rulesTable.setModel(new RuleTableModel(List.of()));
             return;
         }
         MappingState state = ensureLoaded(currentFileName);
         if (state == null) {
+            restoreDefaultButton.setEnabled(TypeMappingCatalog.isBundled(currentFileName));
             openInEditorButton.setEnabled(false);
             rulesTable.setModel(new RuleTableModel(List.of()));
             return;
         }
+        restoreDefaultButton.setEnabled(TypeMappingCatalog.isBundled(currentFileName));
         openInEditorButton.setEnabled(true);
         refreshRulesTable(state);
     }
@@ -550,7 +557,7 @@ public class TypeMappingSettingsPanel {
         if (selected == null) {
             return;
         }
-        if (BUNDLED_MAPPINGS.contains(selected)) {
+        if (TypeMappingCatalog.isBundled(selected)) {
             Messages.showErrorDialog(
                 rootPanel,
                 MybatisXBundle.message("typeMapping.dialog.builtinProtected", selected),
@@ -576,6 +583,45 @@ public class TypeMappingSettingsPanel {
             loadSelectedMapping();
         } catch (Exception ex) {
             log.warn("删除类型映射失败: {}", selected, ex);
+        }
+    }
+
+    private void restoreDefaultMapping() {
+        String selected = currentFileName;
+        if (!TypeMappingCatalog.isBundled(selected)) {
+            return;
+        }
+        int rc = Messages.showYesNoDialog(
+            rootPanel,
+            MybatisXBundle.message("typeMapping.dialog.confirmRestore", selected),
+            MybatisXBundle.message("typeMapping.dialog.restoreTitle"),
+            Messages.getQuestionIcon()
+        );
+        if (rc != Messages.YES) {
+            return;
+        }
+        try {
+            stopTableEditing();
+            TypeMapping restored = TypeMappingCatalog.restoreBundled(selected).orElse(null);
+            if (restored == null) {
+                Messages.showErrorDialog(
+                    rootPanel,
+                    MybatisXBundle.message("typeMapping.dialog.restoreError", selected),
+                    MybatisXBundle.message("typeMapping.dialog.restoreTitle")
+                );
+                return;
+            }
+            MappingState state = MappingState.from(restored);
+            baselineStates.put(selected, state.copy());
+            workingStates.put(selected, state);
+            refreshRulesTable(state);
+        } catch (Exception ex) {
+            log.warn("恢复默认类型映射失败: {}", selected, ex);
+            Messages.showErrorDialog(
+                rootPanel,
+                MybatisXBundle.message("typeMapping.dialog.restoreError", selected),
+                MybatisXBundle.message("typeMapping.dialog.restoreTitle")
+            );
         }
     }
 

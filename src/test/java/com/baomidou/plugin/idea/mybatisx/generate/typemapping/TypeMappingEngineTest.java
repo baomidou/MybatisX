@@ -138,6 +138,19 @@ public class TypeMappingEngineTest {
     }
 
     @Test
+    public void bundledCatalogIdentifiesAndReadsBuiltinTemplates() {
+        Assert.assertTrue(TypeMappingCatalog.isBundled("mysql.json"));
+        Assert.assertTrue(TypeMappingCatalog.isBundled("postgresql.json"));
+        Assert.assertTrue(TypeMappingCatalog.isBundled("oracle.json"));
+        Assert.assertFalse(TypeMappingCatalog.isBundled("custom.json"));
+        Assert.assertFalse(TypeMappingCatalog.isBundled(null));
+
+        TypeMapping bundledMysql = TypeMappingCatalog.readBundled("mysql.json").orElseThrow();
+        Assert.assertEquals("java.lang.Integer", javaType(bundledMysql, "tinyint(1)", false));
+        Assert.assertTrue(TypeMappingCatalog.readBundled("custom.json").isEmpty());
+    }
+
+    @Test
     public void selectionRemembersFileAndFallsBackToMysql() {
         List<TypeMappingOption> options = List.of(
             new TypeMappingOption("oracle.json", "Oracle"),

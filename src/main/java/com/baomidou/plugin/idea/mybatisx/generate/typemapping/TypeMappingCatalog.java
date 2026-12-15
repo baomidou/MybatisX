@@ -9,6 +9,7 @@ import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -26,6 +27,40 @@ public final class TypeMappingCatalog {
     private static final List<String> BUNDLED = List.of("mysql.json", "postgresql.json", "oracle.json");
 
     private TypeMappingCatalog() {
+    }
+
+    public static boolean isBundled(String fileName) {
+        return fileName != null && BUNDLED.contains(fileName);
+    }
+
+    public static Optional<TypeMapping> restoreBundled(String fileName) throws IOException {
+        if (!isBundled(fileName)) {
+            return Optional.empty();
+        }
+        File target = new File(ensureDirectory(), fileName);
+        try (InputStream input = TypeMappingCatalog.class.getResourceAsStream("/extensions/type-mapping/" + fileName)) {
+            if (input == null) {
+                log.warn("插件内没有内置类型映射: {}", fileName);
+                return Optional.empty();
+            }
+            Files.copy(input, target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
+        return read(target);
+    }
+
+    static Optional<TypeMapping> readBundled(String fileName) {
+        if (!isBundled(fileName)) {
+            return Optional.empty();
+        }
+        try (InputStream input = TypeMappingCatalog.class.getResourceAsStream("/extensions/type-mapping/" + fileName)) {
+            if (input == null) {
+                return Optional.empty();
+            }
+            return TypeMappingLoader.parse(new String(input.readAllBytes()));
+        } catch (IOException ex) {
+            log.warn("读取内置类型映射失败: {}", fileName, ex);
+            return Optional.empty();
+        }
     }
 
     public static List<TypeMappingOption> listOptions() {
