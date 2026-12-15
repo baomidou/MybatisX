@@ -17,7 +17,6 @@
   },
   "rules": [
     { "type": "boolean", "java": "Boolean", "jdbcType": "TINYINT" },
-    { "type": "tinyint", "when": { "lengthMin": 1, "lengthMax": 1 }, "enabled": false, "java": "Boolean", "jdbcType": "TINYINT" },
     { "type": "tinyint", "java": "Integer", "jdbcType": "TINYINT" },
     { "type": "smallint", "java": "Integer", "jdbcType": "SMALLINT" },
     { "type": "mediumint", "java": "Integer", "jdbcType": "INTEGER" },

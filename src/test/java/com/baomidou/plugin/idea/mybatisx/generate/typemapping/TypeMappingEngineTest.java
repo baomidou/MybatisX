@@ -28,14 +28,19 @@ public class TypeMappingEngineTest {
 
     @Test
     public void disabledRuleIsSkippedAndEnabledRuleMatches() {
-        TypeMapping custom = load("mysql.json");
-        for (TypeMapping.Rule rule : custom.rules) {
-            if ("tinyint".equals(rule.type) && rule.when != null
-                && (Integer.valueOf(1).equals(rule.when.lengthMin) || Integer.valueOf(1).equals(rule.when.length))) {
-                rule.enabled = true;
-                break;
+        String json = """
+            {
+              "name": "EnabledTest",
+              "rules": [
+                { "type": "tinyint", "when": { "lengthMin": 1, "lengthMax": 1 }, "enabled": false, "java": "Boolean", "jdbcType": "TINYINT" },
+                { "type": "tinyint", "java": "Integer", "jdbcType": "TINYINT" }
+              ]
             }
-        }
+            """;
+        TypeMapping custom = TypeMappingLoader.parse(json).orElseThrow();
+        Assert.assertEquals("java.lang.Integer", javaType(custom, "tinyint(1)", false));
+
+        custom.rules.get(0).enabled = true;
         Assert.assertEquals("java.lang.Boolean", javaType(custom, "tinyint(1)", false));
         Assert.assertEquals("java.lang.Integer", javaType(custom, "tinyint(4)", false));
     }
