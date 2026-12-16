@@ -4,6 +4,15 @@
                                 language="JSON"
                                 order="first"
                                 implementationClass="com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatCompletionContributor"/>
+        <localInspection language="JSON"
+                         shortName="MybatisXTypeMappingAliasInspection"
+                         id="baomidou.MybatisXTypeMappingAliasInspection"
+                         bundle="messages.MybatisXBundle"
+                         key="typeMapping.inspection.alias.displayName"
+                         groupKey="typeMapping.inspection.groupName"
+                         enabledByDefault="true"
+                         level="WARNING"
+                         implementationClass="com.baomidou.plugin.idea.mybatisx.generate.typemapping.TypeMappingAliasInspection"/>
     </extensions>
     <extensions defaultExtensionNs="JavaScript.JsonSchema">
         <ProviderFactory
