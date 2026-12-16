@@ -1,8 +1,5 @@
 {
   "name": "MySQL",
-  "rewrites": [
-    { "from": "serial", "type": "bigint", "unsigned": true }
-  ],
   "aliases": {
     "integer": "int",
     "int4": "int",
@@ -21,9 +18,10 @@
     { "type": "smallint", "java": "Integer", "jdbcType": "SMALLINT" },
     { "type": "mediumint", "java": "Integer", "jdbcType": "INTEGER" },
     { "type": "int", "unsigned": true, "java": "Long", "jdbcType": "INTEGER" },
-    { "type": "int", "unsigned": false, "java": "int", "jdbcType": "INTEGER" },
+    { "type": "int", "unsigned": false, "java": "Integer", "jdbcType": "INTEGER" },
     { "type": "bigint", "unsigned": true, "java": "BigInteger", "jdbcType": "BIGINT" },
     { "type": "bigint", "unsigned": false, "java": "Long", "jdbcType": "BIGINT" },
+    { "type": "serial", "java": "BigInteger", "jdbcType": "BIGINT" },
 
     { "type": "decimal", "when": { "scaleMin": 1 }, "java": "BigDecimal", "jdbcType": "DECIMAL" },
     { "type": "decimal", "when": { "scaleMin": 0, "scaleMax": 0, "precisionMax": 9 }, "java": "Integer", "jdbcType": "DECIMAL" },

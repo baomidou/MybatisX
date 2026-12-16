@@ -16,7 +16,7 @@ public class TypeMappingEngineTest {
 
     @Test
     public void mysqlIntegersFollowSignedAndUnsignedRange() {
-        Assert.assertEquals("int", javaType(mysql, "int(11)", false));
+        Assert.assertEquals("java.lang.Integer", javaType(mysql, "int(11)", false));
         Assert.assertEquals("java.lang.Integer", javaType(mysql, "int(11)", true));
         Assert.assertEquals("java.lang.Long", javaType(mysql, "int(11) unsigned", false));
         Assert.assertEquals("java.lang.Long", javaType(mysql, "unsigned int(11)", true));
@@ -64,6 +64,11 @@ public class TypeMappingEngineTest {
     public void postgresqlUsesItsOwnIntegerAndTimeNames() {
         Assert.assertEquals("java.lang.Integer", javaType(postgresql, "int4", false));
         Assert.assertEquals("java.time.LocalDateTime", javaType(postgresql, "timestamptz", false));
+        Assert.assertEquals("java.time.LocalDateTime", javaType(postgresql, "timestamp without time zone", false));
+        Assert.assertEquals("java.time.LocalTime", javaType(postgresql, "time with time zone", false));
+        Assert.assertEquals("java.lang.String", javaType(postgresql, "bpchar(10)", false));
+        Assert.assertEquals("java.lang.Float", javaType(postgresql, "float4", false));
+        Assert.assertEquals("java.lang.Double", javaType(postgresql, "float", false));
         Assert.assertEquals("java.lang.Long", javaType(postgresql, "oid", false));
     }
 

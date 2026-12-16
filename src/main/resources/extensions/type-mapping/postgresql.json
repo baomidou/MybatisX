@@ -8,7 +8,8 @@
     "serial": "integer",
     "int8": "bigint",
     "bigserial": "bigint",
-    "float4": "float",
+    "float4": "real",
+    "float": "double",
     "float8": "double",
     "double precision": "double",
     "bool": "boolean",
@@ -16,10 +17,15 @@
     "dec": "decimal",
     "character varying": "varchar",
     "character": "char",
+    "bpchar": "char",
     "varbit": "bit",
     "bit varying": "bit",
     "timestamptz": "timestamp",
+    "timestamp with time zone": "timestamp",
+    "timestamp without time zone": "timestamp",
     "timetz": "time",
+    "time with time zone": "time",
+    "time without time zone": "time",
     "jsonb": "json"
   },
   "rules": [
@@ -35,7 +41,6 @@
     { "type": "money", "java": "BigDecimal", "jdbcType": "DECIMAL" },
 
     { "type": "real", "java": "Float", "jdbcType": "REAL" },
-    { "type": "float", "java": "Float", "jdbcType": "REAL" },
     { "type": "double", "java": "Double", "jdbcType": "DOUBLE" },
 
     { "type": "boolean", "java": "Boolean", "jdbcType": "BOOLEAN" },
