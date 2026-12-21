@@ -140,21 +140,22 @@ public class IntellijMyBatisGenerator {
         }
 
         if (writeFiles) {
+            String lineSeparator = resolveLineSeparator(contextsToRun);
             callback.saveStarted(this.generatedXmlFiles.size() + this.generatedJavaFiles.size());
 
             for (GeneratedXmlFile gxf : generatedXmlFiles) {
                 this.projects.add(gxf.getTargetProject());
-                this.writeGeneratedXmlFile(gxf, callback);
+                this.writeGeneratedXmlFile(gxf, callback, lineSeparator);
             }
 
             for (GeneratedJavaFile gjf : generatedJavaFiles) {
                 this.projects.add(gjf.getTargetProject());
-                this.writeGeneratedJavaFile(gjf, callback);
+                this.writeGeneratedJavaFile(gjf, callback, lineSeparator);
             }
 
             for (GeneratedKotlinFile gkf : generatedKotlinFiles) {
                 this.projects.add(gkf.getTargetProject());
-                this.writeGeneratedKotlinFile(gkf, callback);
+                this.writeGeneratedKotlinFile(gkf, callback, lineSeparator);
             }
 
             for (String project : projects) {
@@ -217,7 +218,7 @@ public class IntellijMyBatisGenerator {
 
     }
 
-    private void writeGeneratedJavaFile(GeneratedJavaFile gjf, ProgressCallback callback) throws InterruptedException, IOException {
+    private void writeGeneratedJavaFile(GeneratedJavaFile gjf, ProgressCallback callback, String lineSeparator) throws InterruptedException, IOException {
         try {
             File directory = this.shellCallback.getDirectory(gjf.getTargetProject(), gjf.getTargetPackage());
             File targetFile = new File(directory, gjf.getFileName());
@@ -239,14 +240,14 @@ public class IntellijMyBatisGenerator {
 
             callback.checkCancel();
             callback.startTask(Messages.getString("Progress.15", targetFile.getName()));
-            this.writeFile(targetFile, source, gjf.getFileEncoding());
+            this.writeFile(targetFile, normalizeLineEndings(source, lineSeparator), gjf.getFileEncoding());
         } catch (ShellException var6) {
             this.warnings.add(var6.getMessage());
         }
 
     }
 
-    private void writeGeneratedKotlinFile(GeneratedKotlinFile gkf, ProgressCallback callback) throws InterruptedException, IOException {
+    private void writeGeneratedKotlinFile(GeneratedKotlinFile gkf, ProgressCallback callback, String lineSeparator) throws InterruptedException, IOException {
         try {
             File directory = this.shellCallback.getDirectory(gkf.getTargetProject(), gkf.getTargetPackage());
             File targetFile = new File(directory, gkf.getFileName());
@@ -266,14 +267,14 @@ public class IntellijMyBatisGenerator {
 
             callback.checkCancel();
             callback.startTask(Messages.getString("Progress.15", targetFile.getName()));
-            this.writeFile(targetFile, source, gkf.getFileEncoding());
+            this.writeFile(targetFile, normalizeLineEndings(source, lineSeparator), gkf.getFileEncoding());
         } catch (ShellException var6) {
             this.warnings.add(var6.getMessage());
         }
 
     }
 
-    private void writeGeneratedXmlFile(GeneratedXmlFile gxf, ProgressCallback callback) throws InterruptedException, IOException {
+    private void writeGeneratedXmlFile(GeneratedXmlFile gxf, ProgressCallback callback, String lineSeparator) throws InterruptedException, IOException {
         try {
             File directory = this.shellCallback.getDirectory(gxf.getTargetProject(), gxf.getTargetPackage());
             File targetFile = new File(directory, gxf.getFileName());
@@ -295,11 +296,34 @@ public class IntellijMyBatisGenerator {
 
             callback.checkCancel();
             callback.startTask(Messages.getString("Progress.15", targetFile.getName()));
-            this.writeFile(targetFile, source, "UTF-8");
+            this.writeFile(targetFile, normalizeLineEndings(source, lineSeparator), "UTF-8");
         } catch (ShellException var6) {
             this.warnings.add(var6.getMessage());
         }
 
+    }
+
+    private static String resolveLineSeparator(List<Context> contexts) {
+        if (contexts != null) {
+            for (Context ctx : contexts) {
+                String prop = ctx.getProperty("lineSeparator");
+                if (prop != null && !prop.isEmpty()) {
+                    return prop;
+                }
+            }
+        }
+        return System.lineSeparator();
+    }
+
+    public static String normalizeLineEndings(String content, String lineSeparator) {
+        if (content == null || content.isEmpty()) {
+            return content;
+        }
+        String lfContent = content.replace("\r\n", "\n").replace("\r", "\n");
+        if (lineSeparator == null || lineSeparator.isEmpty() || "\n".equals(lineSeparator)) {
+            return lfContent;
+        }
+        return lfContent.replace("\n", lineSeparator);
     }
 
     private void writeFile(File file, String content, String fileEncoding) throws IOException {

@@ -20,6 +20,7 @@ import com.baomidou.plugin.idea.mybatisx.util.DbToolsUtils;
 import com.baomidou.plugin.idea.mybatisx.util.JavaUtils;
 import com.baomidou.plugin.idea.mybatisx.util.SpringStringUtils;
 import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
+import com.intellij.application.options.CodeStyle;
 import com.intellij.database.psi.DbTable;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
@@ -106,6 +107,7 @@ public class GenerateCode {
         }
         context.addProperty(PropertyRegistry.CONTEXT_JAVA_FILE_ENCODING, encoding);
         context.addProperty(PropertyRegistry.CONTEXT_JAVA_FORMATTER, CustomJavaFormatter.class.getName());
+        context.addProperty("lineSeparator", resolveLineSeparator(project));
 
         JavaModelGeneratorConfiguration javaModelGeneratorConfiguration = createJavaModelGeneratorConfiguration(generateConfig);
 
@@ -293,6 +295,16 @@ public class GenerateCode {
             return JpaAnnotationTypeOperator.JAKARTA_PERSISTENCE_PACKAGE;
         }
         return JpaAnnotationTypeOperator.JAVAX_PERSISTENCE_PACKAGE;
+    }
+
+    static String resolveLineSeparator(Project project) {
+        if (project != null) {
+            String separator = CodeStyle.getSettings(project).getLineSeparator();
+            if (separator != null && !separator.isEmpty()) {
+                return separator;
+            }
+        }
+        return System.lineSeparator();
     }
 
     private static DomainInfo determineDomainInfo(String extraDomainName, DomainInfo domainInfo, ModuleInfoGo moduleInfo) {

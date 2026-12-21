@@ -22,8 +22,8 @@ public class CustomJavaFormatter extends DefaultJavaFormatter {
         lines.addAll(renderStaticImports(topLevelClass));
         lines.addAll(renderImports(topLevelClass));
         lines.addAll(renderInnerClassNoIndent(topLevelClass, topLevelClass));
-        String lineSeparator = "\n";
-//        final String lineSeparator = System.getProperty("line.separator");
+        String prop = context != null ? context.getProperty("lineSeparator") : null;
+        String lineSeparator = (prop != null && !prop.isEmpty()) ? prop : System.lineSeparator();
         return String.join(lineSeparator, lines);
     }
 }
