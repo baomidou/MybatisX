@@ -1,6 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.reference;
 
 import com.baomidou.plugin.idea.mybatisx.dom.model.Sql;
+import com.baomidou.plugin.idea.mybatisx.util.MapperUtils;
 import com.baomidou.plugin.idea.mybatisx.util.OgnlUtils;
 import com.intellij.util.xml.DomUtil;
 import com.intellij.codeInsight.lookup.LookupElementBuilder;
@@ -75,7 +76,9 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
         PsiReferenceProvider provider = new PsiReferenceProvider() {
             @Override
             public PsiReference @NotNull [] getReferencesByElement(@NotNull PsiElement element, @NotNull ProcessingContext context) {
-                if (!(element instanceof XmlAttributeValue) || DumbService.isDumb(element.getProject())) {
+                if (!(element instanceof XmlAttributeValue)
+                    || DumbService.isDumb(element.getProject())
+                    || !MapperUtils.isElementWithinMybatisFile(element)) {
                     return PsiReference.EMPTY_ARRAY;
                 }
                 String text = element.getText();

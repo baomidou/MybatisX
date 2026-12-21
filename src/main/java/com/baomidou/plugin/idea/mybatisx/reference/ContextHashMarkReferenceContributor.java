@@ -1,6 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.reference;
 
 import com.baomidou.plugin.idea.mybatisx.tip.hashmark.CompositeHashMarkTip;
+import com.baomidou.plugin.idea.mybatisx.util.DomUtils;
 import com.baomidou.plugin.idea.mybatisx.util.OgnlUtils;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.util.TextRange;
@@ -50,6 +51,9 @@ public class ContextHashMarkReferenceContributor extends PsiReferenceContributor
                 }
                 int prefixLength = SIMPLE_PREFIX_STR.length();
                 if (element instanceof XmlToken || element instanceof XmlText) {
+                    if (!DomUtils.isMybatisFile(element.getContainingFile())) {
+                        return PsiReference.EMPTY_ARRAY;
+                    }
                     List<PsiReference> references = new ArrayList<>();
                     int searchFrom = 0;
                     while (searchFrom < value.length()) {

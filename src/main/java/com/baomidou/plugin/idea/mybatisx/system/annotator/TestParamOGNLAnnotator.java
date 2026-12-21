@@ -1,6 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.system.annotator;
 
 import com.baomidou.plugin.idea.mybatisx.reference.TestParamReferenceContributor;
+import com.baomidou.plugin.idea.mybatisx.util.MapperUtils;
 import com.baomidou.plugin.idea.mybatisx.util.OgnlUtils;
 import com.intellij.lang.annotation.AnnotationHolder;
 import com.intellij.lang.annotation.Annotator;
@@ -24,7 +25,8 @@ public class TestParamOGNLAnnotator implements Annotator {
 
     @Override
     public void annotate(@NotNull PsiElement element, @NotNull AnnotationHolder holder) {
-        if (DumbService.isDumb(element.getProject())) {
+        if (DumbService.isDumb(element.getProject())
+            || !MapperUtils.isElementWithinMybatisFile(element)) {
             return;
         }
         if (!TestParamReferenceContributor.TEST_ATTRIBUTE_VALUE.accepts(element)) {

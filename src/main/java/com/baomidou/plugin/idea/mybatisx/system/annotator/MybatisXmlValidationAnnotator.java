@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.system.annotator;
 
+import com.baomidou.plugin.idea.mybatisx.util.MapperUtils;
 import com.baomidou.plugin.idea.mybatisx.util.OgnlUtils;
 import com.intellij.lang.annotation.AnnotationHolder;
 import com.intellij.lang.annotation.Annotator;
@@ -39,7 +40,9 @@ public class MybatisXmlValidationAnnotator implements Annotator {
 
     @Override
     public void annotate(@NotNull PsiElement element, @NotNull AnnotationHolder holder) {
-        if (!(element instanceof XmlAttributeValue attributeValue) || DumbService.isDumb(element.getProject())) {
+        if (!(element instanceof XmlAttributeValue attributeValue)
+            || DumbService.isDumb(element.getProject())
+            || !MapperUtils.isElementWithinMybatisFile(element)) {
             return;
         }
 
