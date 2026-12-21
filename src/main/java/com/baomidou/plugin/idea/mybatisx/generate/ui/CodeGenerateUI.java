@@ -22,7 +22,9 @@ import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.module.Module;
 import com.intellij.openapi.module.ModuleManager;
+import com.intellij.openapi.module.ModuleUtilCore;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.roots.ModuleRootManager;
 import com.intellij.openapi.roots.ui.configuration.ChooseModulesDialog;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.AnActionButton;
@@ -611,7 +613,10 @@ public class CodeGenerateUI {
             return new DefaultTableCellRenderer();
         }
 
-        private void chooseModule(JTextField textField, ModuleInfoGo moduleUIInfo) {
+        private void chooseModule(JTextField textField, ModuleInfoGo moduleUIInfo, DefaultCellEditor cellEditor) {
+            if (DOMAIN.equals(moduleUIInfo.getConfigName())) {
+                return;
+            }
             Module[] modules = ModuleManager.getInstance(project).getModules();
             ChooseModulesDialog dialog = new ChooseModulesDialog(
                 project,
@@ -628,6 +633,7 @@ public class CodeGenerateUI {
                 String modulePath = findModulePath(module);
                 textField.setText(modulePath);
                 setValue(moduleUIInfo, modulePath);
+                cellEditor.stopCellEditing();
             }
         }
 
@@ -635,31 +641,21 @@ public class CodeGenerateUI {
         @Override
         public TableCellEditor getEditor(ModuleInfoGo moduleUIInfo) {
             JTextField textField = new JTextField();
+            DefaultCellEditor defaultCellEditor = new DefaultCellEditor(textField);
             if (moduleEditor) {
                 // 模块选择
                 textField.addMouseListener(new MouseAdapter() {
                     @Override
                     public void mouseClicked(MouseEvent e) {
-                        chooseModule(textField, moduleUIInfo);
+                        chooseModule(textField, moduleUIInfo, defaultCellEditor);
                     }
                 });
             }
 
-            DefaultCellEditor defaultCellEditor = new DefaultCellEditor(textField);
             defaultCellEditor.addCellEditorListener(new CellEditorListener() {
                 @Override
                 public void editingStopped(ChangeEvent e) {
-                    // domain模板不支持属性的更改
-                    if (DOMAIN.equals(moduleUIInfo.getConfigName())) {
-                        // do nothing
-                        return;
-                    }
-                    String s = defaultCellEditor.getCellEditorValue().toString();
-                    switch (columnKey) {
-                        case "module path" -> moduleUIInfo.setModulePath(s);
-                        case "base path" -> moduleUIInfo.setBasePath(s);
-                        case "package name" -> moduleUIInfo.setPackageName(s);
-                    }
+                    setValue(moduleUIInfo, defaultCellEditor.getCellEditorValue().toString());
                 }
 
                 @Override
@@ -670,12 +666,21 @@ public class CodeGenerateUI {
             return defaultCellEditor;
         }
 
-        private String findModulePath(Module module) {
-            VirtualFile contentRoots = module.getModuleFile();
-            if (contentRoots != null) {
-                return contentRoots.getPath();
+        @Override
+        public void setValue(ModuleInfoGo item, String value) {
+            // domain模板不支持属性的更改
+            if (item == null || DOMAIN.equals(item.getConfigName())) {
+                return;
             }
-            return "";
+            switch (columnKey) {
+                case "module path" -> item.setModulePath(value);
+                case "base path" -> item.setBasePath(value);
+                case "package name" -> item.setPackageName(value);
+            }
+        }
+
+        private String findModulePath(Module module) {
+            return resolveModuleDirectoryPath(module);
         }
 
         @Nullable
@@ -692,6 +697,30 @@ public class CodeGenerateUI {
                 default -> null;
             };
         }
+    }
+
+    /**
+     * 解析模块根目录路径，优先读取 ContentRoots，避免返回 .iml 文件路径或 Gradle 模块空值。
+     */
+    static String resolveModuleDirectoryPath(@Nullable Module module) {
+        if (module == null) {
+            return "";
+        }
+        VirtualFile[] contentRoots = ModuleRootManager.getInstance(module).getContentRoots();
+        if (contentRoots.length > 0) {
+            String path = contentRoots[0].getPath();
+            int ideaIdx = path.indexOf("/.idea");
+            if (ideaIdx > 0) {
+                path = path.substring(0, ideaIdx);
+            }
+            return path;
+        }
+        VirtualFile moduleFile = module.getModuleFile();
+        if (moduleFile != null && moduleFile.getParent() != null) {
+            return moduleFile.getParent().getPath();
+        }
+        String moduleDirPath = ModuleUtilCore.getModuleDirPath(module);
+        return moduleDirPath != null ? moduleDirPath : "";
     }
 
 

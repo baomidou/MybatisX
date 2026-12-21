@@ -189,6 +189,31 @@ public class CodeGenerateUITest extends LightJavaCodeInsightFixtureTestCase {
         assertEquals("${domain.fileName}.kt", domainModule.getFileNameWithSuffix());
     }
 
+    public void testModulePathColumnSetValueAndResolveModuleDirectory() {
+        CodeGenerateUI ui = new CodeGenerateUI();
+        GenerateConfig config = createDefaultConfig();
+        DomainInfo domainInfo = createDomainInfo();
+        Map<String, ConfigSetting> settings = new LinkedHashMap<>();
+        settings.put("mybatis-plus3",
+            createConfigSetting("mybatis-plus3", "mapperInterface", "mapperInterface.ftl", Set.of("mapperInterface.ftl")));
+
+        ui.fillData(getProject(), config, domainInfo, "mybatis-plus3", settings);
+
+        @SuppressWarnings("unchecked")
+        com.intellij.util.ui.ListTableModel<com.baomidou.plugin.idea.mybatisx.generate.dto.ModuleInfoGo> tableModel =
+            extractField(ui, "model", com.intellij.util.ui.ListTableModel.class);
+        com.intellij.util.ui.ColumnInfo<com.baomidou.plugin.idea.mybatisx.generate.dto.ModuleInfoGo, String> modulePathCol =
+            (com.intellij.util.ui.ColumnInfo<com.baomidou.plugin.idea.mybatisx.generate.dto.ModuleInfoGo, String>) tableModel.getColumnInfos()[1];
+        var item = tableModel.getRowValue(0);
+
+        modulePathCol.setValue(item, "/custom/module/dir");
+        assertEquals("/custom/module/dir", item.getModulePath());
+
+        String resolvedDir = CodeGenerateUI.resolveModuleDirectoryPath(getModule());
+        assertFalse(resolvedDir.endsWith(".iml"));
+        assertFalse(resolvedDir.isEmpty());
+    }
+
     private static JRadioButton findTemplateRadio(CodeGenerateUI ui, String name) {
         ButtonGroup group = extractField(ui, "templateButtonGroup", ButtonGroup.class);
         Enumeration<AbstractButton> elements = group.getElements();
