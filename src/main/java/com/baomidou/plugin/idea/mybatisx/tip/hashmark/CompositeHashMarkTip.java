@@ -3,6 +3,7 @@ package com.baomidou.plugin.idea.mybatisx.tip.hashmark;
 import com.baomidou.plugin.idea.mybatisx.annotation.Annotation;
 import com.baomidou.plugin.idea.mybatisx.dom.model.IdDomElement;
 import com.baomidou.plugin.idea.mybatisx.dom.model.Mapper;
+import com.baomidou.plugin.idea.mybatisx.dom.model.Sql;
 import com.baomidou.plugin.idea.mybatisx.util.JavaUtils;
 import com.baomidou.plugin.idea.mybatisx.util.MapperUtils;
 import com.baomidou.plugin.idea.mybatisx.util.OgnlUtils;
@@ -83,6 +84,19 @@ public class CompositeHashMarkTip {
                                           String wrappedText,
                                           int editorCaret,
                                           @Nullable PsiElement xmlElement) {
+        if (idDomElement instanceof Sql sql) {
+            List<PsiMethod> candidateMethods = OgnlUtils.findMethodsIncludingSql(sql, project);
+            if (candidateMethods.isEmpty()) {
+                log.info("no candidate psiMethod found for <sql> id={}", MapperUtils.getId(sql));
+                return;
+            }
+            Mapper mapper = MapperUtils.getMapper(idDomElement);
+            for (PsiMethod candidateMethod : candidateMethods) {
+                addElementForPsiParameter(result, candidateMethod, idDomElement.getXmlTag(),
+                    mapper, wrappedText, editorCaret, xmlElement);
+            }
+            return;
+        }
         Optional<PsiMethod> methodOptional = JavaUtils.findMethod(project, idDomElement);
         if (methodOptional.isEmpty()) {
             log.info("the psiMethod is null");

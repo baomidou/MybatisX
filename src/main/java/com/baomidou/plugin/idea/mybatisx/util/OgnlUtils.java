@@ -150,12 +150,67 @@ public class OgnlUtils {
                     XmlTag subTag = subTags[i];
                     if ("bind".equals(subTag.getName()) && subTag.getTextRange().getEndOffset() <= contextOffset) {
                         result.add(subTag);
+                    } else if ("include".equals(subTag.getName()) && subTag.getTextRange().getEndOffset() <= contextOffset) {
+                        collectBindTagsFromIncludedSql(subTag, result, new HashSet<>());
                     }
                 }
             }
             current = current.getParent();
         }
         return result;
+    }
+
+    private static void collectBindTagsFromIncludedSql(@NotNull XmlTag includeTag,
+                                                       @NotNull List<XmlTag> result,
+                                                       @NotNull Set<String> visitedSqlKeys) {
+        String refid = includeTag.getAttributeValue("refid");
+        if (refid == null || refid.isBlank()) {
+            return;
+        }
+        XmlTag sqlTag = resolveIncludedSqlTag(includeTag, refid.trim(), visitedSqlKeys);
+        if (sqlTag == null) {
+            return;
+        }
+        XmlTag[] subTags = sqlTag.getSubTags();
+        for (int i = subTags.length - 1; i >= 0; i--) {
+            XmlTag subTag = subTags[i];
+            if ("bind".equals(subTag.getName())) {
+                result.add(subTag);
+            } else if ("include".equals(subTag.getName())) {
+                collectBindTagsFromIncludedSql(subTag, result, visitedSqlKeys);
+            }
+        }
+    }
+
+    private static @Nullable XmlTag resolveIncludedSqlTag(@NotNull XmlTag contextTag,
+                                                          @NotNull String refid,
+                                                          @NotNull Set<String> visitedSqlKeys) {
+        Mapper currentMapper = DomUtil.findDomElement(contextTag, Mapper.class);
+        if (currentMapper != null && !refid.contains(".")) {
+            for (Sql sql : currentMapper.getSqls()) {
+                if (refid.equals(MapperUtils.getId(sql))) {
+                    String key = MapperUtils.getNamespace(currentMapper).getCanonicalName() + "#" + refid;
+                    return visitedSqlKeys.add(key) ? sql.getXmlTag() : null;
+                }
+            }
+        }
+        for (Mapper mapper : MapperUtils.findMappers(contextTag.getProject())) {
+            MapperNamespace ns = MapperUtils.getNamespace(mapper);
+            boolean sameMapper = mapper.equals(currentMapper);
+            for (Sql sql : mapper.getSqls()) {
+                String sqlId = MapperUtils.getId(sql);
+                if (sqlId == null) {
+                    continue;
+                }
+                if ((sameMapper && refid.equals(sqlId))
+                    || refid.equals(ns.getCanonicalName() + "." + sqlId)
+                    || refid.equals(ns.getJvmName() + "." + sqlId)) {
+                    String key = ns.getCanonicalName() + "#" + sqlId;
+                    return visitedSqlKeys.add(key) ? sql.getXmlTag() : null;
+                }
+            }
+        }
+        return null;
     }
 
     @Nullable
@@ -259,12 +314,12 @@ public class OgnlUtils {
         }
         Mapper mapper = MapperUtils.getMapper(sql);
         MapperNamespace namespace = mapper != null ? MapperUtils.getNamespace(mapper) : null;
-        String fullSqlId = (namespace != null && !namespace.isEmpty()) ? namespace.getCanonicalName() + "." + sqlId : null;
 
         Set<String> targetIds = new HashSet<>();
         targetIds.add(sqlId);
-        if (fullSqlId != null) {
-            targetIds.add(fullSqlId);
+        if (namespace != null && !namespace.isEmpty()) {
+            targetIds.add(namespace.getCanonicalName() + "." + sqlId);
+            targetIds.add(namespace.getJvmName() + "." + sqlId);
         }
 
         // Handle transitive includes between <sql> tags in the current mapper
@@ -280,7 +335,8 @@ public class OgnlUtils {
                         if (xmlTag != null && includesAny(xmlTag, targetIds)) {
                             targetIds.add(otherId);
                             if (namespace != null && !namespace.isEmpty()) {
-                                targetIds.add(namespace + "." + otherId);
+                                targetIds.add(namespace.getCanonicalName() + "." + otherId);
+                                targetIds.add(namespace.getJvmName() + "." + otherId);
                             }
                             added = true;
                         }
