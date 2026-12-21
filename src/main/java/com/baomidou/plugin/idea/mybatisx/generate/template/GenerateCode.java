@@ -183,14 +183,16 @@ public class GenerateCode {
     }
 
     private static void addIgnoreDupFieldsPlugin(Context context, GenerateConfig generateConfig, Project project) {
+        String superClass = generateConfig.getSuperClass();
+        if (StringUtils.isBlank(superClass)) {
+            return;
+        }
         PluginConfiguration ignoreParentDupFieldsPlugin = new PluginConfiguration();
-        PsiManager instance = PsiManager.getInstance(project);
-        PsiClass psiClass = ClassUtil.findPsiClass(instance, generateConfig.getSuperClass());
-        if (psiClass != null) {
+        JavaUtils.findClazz(project, superClass.trim()).ifPresent(psiClass -> {
             String parentFields = Arrays.stream(psiClass.getAllFields()).map(PsiField::getName).collect(Collectors.joining(","));
             ignoreParentDupFieldsPlugin.addProperty("parentFields", parentFields);
-        }
-        ignoreParentDupFieldsPlugin.addProperty("superClass", generateConfig.getSuperClass());
+        });
+        ignoreParentDupFieldsPlugin.addProperty("superClass", superClass.trim());
 
         ignoreParentDupFieldsPlugin.setConfigurationType(IgnoreParentFieldsPlugin.class.getName());
         context.addPluginConfiguration(ignoreParentDupFieldsPlugin);
