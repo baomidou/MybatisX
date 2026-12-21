@@ -22,6 +22,7 @@ import com.baomidou.plugin.idea.mybatisx.util.SpringStringUtils;
 import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
 import com.intellij.application.options.CodeStyle;
 import com.intellij.database.psi.DbTable;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.JavaPsiFacade;
@@ -107,7 +108,7 @@ public class GenerateCode {
         }
         context.addProperty(PropertyRegistry.CONTEXT_JAVA_FILE_ENCODING, encoding);
         context.addProperty(PropertyRegistry.CONTEXT_JAVA_FORMATTER, CustomJavaFormatter.class.getName());
-        context.addProperty("lineSeparator", resolveLineSeparator(project));
+        context.addProperty("lineSeparator", ReadAction.compute(() -> resolveLineSeparator(project)));
 
         JavaModelGeneratorConfiguration javaModelGeneratorConfiguration = createJavaModelGeneratorConfiguration(generateConfig);
 
@@ -116,9 +117,10 @@ public class GenerateCode {
         final List<ClassLoader> classLoaderList = new ArrayList<>();
         if (SpringStringUtils.hasText(generateConfig.getSuperClass())) {
             javaModelGeneratorConfiguration.addProperty(PropertyRegistry.ANY_ROOT_CLASS, generateConfig.getSuperClass());
-            final Optional<PsiClass> psiClassOptional = JavaUtils.findClazz(project, generateConfig.getSuperClass());
-            psiClassOptional.ifPresent(psiClass -> classLoaderList.add(new MybatisXClassPathDynamicClassLoader(psiClass)));
-
+            ReadAction.run(() -> {
+                final Optional<PsiClass> psiClassOptional = JavaUtils.findClazz(project, generateConfig.getSuperClass());
+                psiClassOptional.ifPresent(psiClass -> classLoaderList.add(new MybatisXClassPathDynamicClassLoader(psiClass)));
+            });
         }
 
         String extraDomainName = domainName;
@@ -133,7 +135,7 @@ public class GenerateCode {
         commentGeneratorConfiguration.addProperty("suppressDate", "true");
         commentGeneratorConfiguration.addProperty("annotationType", generateConfig.getAnnotationType());
         commentGeneratorConfiguration.addProperty("needsComment", Boolean.valueOf(generateConfig.isNeedsComment()).toString());
-        commentGeneratorConfiguration.addProperty("jpaPackage", resolveJpaPackage(project));
+        commentGeneratorConfiguration.addProperty("jpaPackage", ReadAction.compute(() -> resolveJpaPackage(project)));
 
         context.setCommentGeneratorConfiguration(commentGeneratorConfiguration);
 
@@ -150,11 +152,11 @@ public class GenerateCode {
         hasEnabledDomainTemplate[0] = configExtraPlugin(extraDomainName, context, domainInfo, configSetting, generateConfig);
         // 界面配置的扩展插件
         addPluginConfiguration(context, generateConfig);
-        addIgnoreDupFieldsPlugin(context, generateConfig, project);
+        ReadAction.run(() -> addIgnoreDupFieldsPlugin(context, generateConfig, project));
         config.addContext(context);
 
 
-        IntellijTableInfo intellijTableInfo = DbToolsUtils.buildIntellijTableInfo(dbTable);
+        IntellijTableInfo intellijTableInfo = ReadAction.compute(() -> DbToolsUtils.buildIntellijTableInfo(dbTable));
         Set<String> contexts = new HashSet<>();
         Set<String> fullyqualifiedTables = new HashSet<>();
         IntellijMyBatisGenerator intellijMyBatisGenerator = new IntellijMyBatisGenerator(config, SHELL_CALLBACK, warnings);

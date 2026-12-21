@@ -340,7 +340,7 @@ public class CodeGenerateUI {
 
                 @Override
                 public @NotNull ActionUpdateThread getActionUpdateThread() {
-                    return ActionUpdateThread.EDT;
+                    return ActionUpdateThread.BGT;
                 }
             }))
             .disableAddAction()

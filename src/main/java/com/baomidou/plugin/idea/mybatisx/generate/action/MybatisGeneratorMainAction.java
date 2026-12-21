@@ -14,6 +14,10 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.LangDataKeys;
+import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.progress.ProgressManager;
+import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.vfs.VirtualFileManager;
@@ -76,35 +80,50 @@ public class MybatisGeneratorMainAction extends AnAction {
     }
 
     public void generateCode(Project project, List<DbTable> psiElements, GenerateConfig generateConfig) {
-        try {
-            // 保存配置, 更新最后一次存储的配置
-            TemplatesSettings templatesSettings = TemplatesSettings.getInstance(project);
-            TemplateContext templateConfigs = templatesSettings.getTemplateConfigs();
-            templateConfigs.setGenerateConfig(generateConfig);
-            templateConfigs.setTemplateName(generateConfig.getTemplatesName());
-            templateConfigs.setModuleName(generateConfig.getModuleName());
-            templatesSettings.setTemplateConfigs(templateConfigs);
+        // 保存配置, 更新最后一次存储的配置
+        TemplatesSettings templatesSettings = TemplatesSettings.getInstance(project);
+        TemplateContext templateConfigs = templatesSettings.getTemplateConfigs();
+        templateConfigs.setGenerateConfig(generateConfig);
+        templateConfigs.setTemplateName(generateConfig.getTemplatesName());
+        templateConfigs.setModuleName(generateConfig.getModuleName());
+        templatesSettings.setTemplateConfigs(templateConfigs);
 
-            Map<String, DbTable> tableMapping = psiElements.stream().collect(Collectors.toMap(DasObject::getName, a -> a, (a, b) -> a));
-            for (TableUIInfo uiInfo : generateConfig.getTableUIInfoList()) {
-                String tableName = uiInfo.getTableName();
-                DbTable dbTable = tableMapping.get(tableName);
-                if (dbTable != null) {
-                    // 生成代码
-                    GenerateCode.generate(project,
-                        generateConfig,
-                        templatesSettings.getTemplateSettingMap(),
-                        dbTable,
-                        uiInfo.getClassName(),
-                        uiInfo.getTableName());
+        ProgressManager.getInstance().run(new Task.Backgroundable(project, TITLE, true) {
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                try {
+                    Map<String, DbTable> tableMapping = psiElements.stream()
+                        .collect(Collectors.toMap(DasObject::getName, a -> a, (a, b) -> a));
+                    List<TableUIInfo> tableList = generateConfig.getTableUIInfoList();
+                    int total = tableList.size();
+                    for (int i = 0; i < total; i++) {
+                        indicator.checkCanceled();
+                        TableUIInfo uiInfo = tableList.get(i);
+                        String tableName = uiInfo.getTableName();
+                        indicator.setText(tableName);
+                        if (total > 0) {
+                            indicator.setFraction((double) i / total);
+                        }
+                        DbTable dbTable = tableMapping.get(tableName);
+                        if (dbTable != null) {
+                            GenerateCode.generate(project,
+                                generateConfig,
+                                templatesSettings.getTemplateSettingMap(),
+                                dbTable,
+                                uiInfo.getClassName(),
+                                uiInfo.getTableName());
+                        }
+                    }
+                    VirtualFileManager.getInstance().refreshWithoutFileWatcher(true);
+                    log.info("全部代码生成成功, 文件内容已更新. config: {}", generateConfig);
+                    MybatisGeneratorMainAction.this.notify(project, generateConfig);
+                } catch (ProcessCanceledException e) {
+                    throw e;
+                } catch (Exception e) {
+                    log.error("生成代码出错", e);
                 }
             }
-            VirtualFileManager.getInstance().refreshWithoutFileWatcher(true);
-            log.info("全部代码生成成功, 文件内容已更新. config: {}", generateConfig);
-            notify(project, generateConfig);
-        } catch (Exception e) {
-            log.error("生成代码出错", e);
-        }
+        });
     }
 
     private void notify(Project project, GenerateConfig generateConfig) {
