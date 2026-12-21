@@ -9,6 +9,7 @@ import com.baomidou.plugin.idea.mybatisx.generate.setting.TemplatesSettings;
 import com.baomidou.plugin.idea.mybatisx.generate.ui.CodeGenerateUI;
 import com.baomidou.plugin.idea.mybatisx.generate.ui.TablePreviewUI;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.util.DbToolsUtils;
 import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
 import com.intellij.database.psi.DbTable;
 import com.intellij.openapi.project.Project;
@@ -43,6 +44,7 @@ public class ClassGenerateDialogWrapper extends DialogWrapper {
     private int page = FIRST_PAGE;
     private Project project;
     private GenerateConfig generateConfig;
+    private String detectedDatabaseType;
 
     protected ClassGenerateDialogWrapper(@Nullable Project project) {
         super(project);
@@ -83,7 +85,8 @@ public class ClassGenerateDialogWrapper extends DialogWrapper {
             generateConfig,
             domainInfo,
             templateContext.getTemplateName(),
-            settingMap);
+            settingMap,
+            detectedDatabaseType);
         showStep(page + 1);
     }
 
@@ -129,6 +132,9 @@ public class ClassGenerateDialogWrapper extends DialogWrapper {
 
     public void fillData(Project project, List<DbTable> tableElements) {
         this.project = project;
+        if (tableElements != null && !tableElements.isEmpty()) {
+            this.detectedDatabaseType = DbToolsUtils.extractDatabaseType(tableElements.getFirst());
+        }
         TemplatesSettings templatesSettings = TemplatesSettings.getInstance(project);
         final TemplateContext templateContext = templatesSettings.getTemplateConfigs();
         generateConfig = templateContext.getGenerateConfig();

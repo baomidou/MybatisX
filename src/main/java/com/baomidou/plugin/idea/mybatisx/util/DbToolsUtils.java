@@ -97,9 +97,23 @@ public class DbToolsUtils {
     }
 
 
+    public static String extractDatabaseType(DbTable currentTable) {
+        return extractDatabaseTypeFromUrl(currentTable);
+    }
+
     private static String extractDatabaseTypeFromUrl(DbTable currentTable) {
-        String url = currentTable.getDataSource().getConnectionConfig().getUrl();
-        return extractDatabaseTypeFromUrl(url);
+        if (currentTable == null || currentTable.getDataSource() == null) {
+            return "";
+        }
+        var connectionConfig = currentTable.getDataSource().getConnectionConfig();
+        if (connectionConfig != null && connectionConfig.getUrl() != null) {
+            String byUrl = extractDatabaseTypeFromUrl(connectionConfig.getUrl());
+            if (!byUrl.isEmpty()) {
+                return byUrl;
+            }
+        }
+        var dbms = currentTable.getDataSource().getDbms();
+        return dbms != null ? extractDatabaseTypeFromUrl(":" + dbms.getName()) : "";
     }
 
     /**
@@ -111,13 +125,13 @@ public class DbToolsUtils {
     public static String extractDatabaseTypeFromUrl(String url) {
         if (url != null) {
             url = url.toLowerCase();
-            if (url.contains(":mysql")) {
+            if (url.contains(":mysql") || url.contains(":mariadb") || url.contains(":oceanbase")) {
                 return "MySql";
             }
-            if (url.contains(":oracle")) {
+            if (url.contains(":oracle") || url.contains(":dm")) {
                 return "Oracle";
             }
-            if (url.contains(":postgresql")) {
+            if (url.contains(":postgresql") || url.contains(":postgres") || url.contains(":kingbase")) {
                 return "PostgreSQL";
             }
             if (url.contains(":sqlserver")) {
@@ -178,8 +192,17 @@ public class DbToolsUtils {
         boolean isOracle = "Oracle".equalsIgnoreCase(databaseType);
 
         // 优先精确匹配（避免误判，如 "INT" 被 "BIGINT" 先捕获）
-        if (fixed.equals("CHAR")) {
+        if (fixed.equals("CHAR") || fixed.equals("BPCHAR")) {
             return Types.CHAR;
+        }
+        if (fixed.equals("INT2") || fixed.equals("SMALLSERIAL")) {
+            return Types.SMALLINT;
+        }
+        if (fixed.equals("INT4") || fixed.equals("SERIAL") || fixed.equals("SERIAL4")) {
+            return Types.INTEGER;
+        }
+        if (fixed.equals("INT8") || fixed.equals("BIGSERIAL") || fixed.equals("SERIAL8") || fixed.equals("OID")) {
+            return Types.BIGINT;
         }
 
         // 按优先级顺序匹配（越特殊越靠前）
@@ -188,7 +211,7 @@ public class DbToolsUtils {
         if (fixed.contains("SMALLINT")) return Types.SMALLINT;
         if (fixed.contains("INT")) return Types.INTEGER;  // 放在 BIGINT/TINYINT/SMALLINT 之后
 
-        if (fixed.contains("LONGVARBINARY")) return Types.LONGVARBINARY;
+        if (fixed.contains("LONGVARBINARY") || fixed.equals("BYTEA")) return Types.LONGVARBINARY;
         if (fixed.contains("VARBINARY")) return Types.VARBINARY;
         if (fixed.contains("BINARY")) return Types.VARBINARY;
 
@@ -197,14 +220,16 @@ public class DbToolsUtils {
 
         if (fixed.contains("DATETIME")) return Types.TIMESTAMP;
         if (isOracle && fixed.contains("DATE")) return Types.TIMESTAMP;  // Oracle DATE 含时间
-        if (fixed.contains("TIMESTAMP")) return Types.TIMESTAMP;
+        if (fixed.contains("TIMESTAMP") || fixed.equals("TIMESTAMPTZ")) return Types.TIMESTAMP;
         if (fixed.contains("DATE")) return Types.DATE;
-        if (fixed.contains("TIME")) return Types.TIME;
+        if (fixed.contains("TIME") || fixed.equals("TIMETZ")) return Types.TIME;
 
-        if (fixed.contains("DECIMAL")) return Types.DECIMAL;
+        if (fixed.contains("DECIMAL") || fixed.equals("MONEY")) return Types.DECIMAL;
         if (fixed.contains("NUMERIC")) return Types.NUMERIC;
         if (fixed.contains("NUMBER")) return Types.DECIMAL;  // Oracle/DB2 通用
 
+        if (fixed.equals("FLOAT4") || fixed.equals("BINARY_FLOAT")) return Types.REAL;
+        if (fixed.equals("FLOAT8") || fixed.equals("BINARY_DOUBLE")) return Types.DOUBLE;
         if (fixed.contains("FLOAT")) return Types.FLOAT;
         if (fixed.contains("DOUBLE")) return Types.DOUBLE;
         if (fixed.contains("REAL")) return Types.REAL;
@@ -216,6 +241,12 @@ public class DbToolsUtils {
         if (fixed.contains("CLOB")) return Types.CLOB;
 
         if (fixed.contains("REFERENCE")) return Types.REF;
+
+        if (fixed.contains("JSON") || fixed.equals("UUID") || fixed.equals("INET")
+            || fixed.equals("CIDR") || fixed.equals("MACADDR") || fixed.equals("XML")
+            || fixed.equals("XMLTYPE") || fixed.equals("CITEXT") || fixed.equals("INTERVAL")) {
+            return Types.VARCHAR;
+        }
 
         // 兜底：如果包含 CHAR/TEXT 但未被上述捕获（如 NCHAR, NTEXT 等），归为 VARCHAR
         if (fixed.contains("CHAR") || fixed.contains("TEXT")) {

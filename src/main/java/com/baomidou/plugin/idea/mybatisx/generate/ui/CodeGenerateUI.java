@@ -162,6 +162,15 @@ public class CodeGenerateUI {
                          DomainInfo domainInfo,
                          String defaultsTemplatesName,
                          Map<String, ConfigSetting> templateSettingMap) {
+        fillData(project, generateConfig, domainInfo, defaultsTemplatesName, templateSettingMap, null);
+    }
+
+    public void fillData(Project project,
+                         GenerateConfig generateConfig,
+                         DomainInfo domainInfo,
+                         String defaultsTemplatesName,
+                         Map<String, ConfigSetting> templateSettingMap,
+                         @Nullable String databaseType) {
         this.project = project;
         this.domainInfo = domainInfo;
 
@@ -178,7 +187,7 @@ public class CodeGenerateUI {
         JSR310DateAPICheckBox.setSelected(generateConfig.isJsr310Support());
         useActualColumnAnnotationInjectCheckBox.setSelected(generateConfig.isUseActualColumnAnnotationInject());
 
-        fillTypeMapping(generateConfig.getTypeMapping());
+        fillTypeMapping(generateConfig.getTypeMapping(), databaseType);
         initTemplates(generateConfig, defaultsTemplatesName, templateSettingMap);
     }
 
@@ -560,13 +569,13 @@ public class CodeGenerateUI {
         generateConfig.setTemplatesName(selectedTemplateButton != null ? selectedTemplateButton.getText() : null);
     }
 
-    private void fillTypeMapping(String savedFileName) {
+    private void fillTypeMapping(String savedFileName, @Nullable String databaseType) {
         List<TypeMappingOption> options = TypeMappingCatalog.listOptions();
         typeMappingComboBox.removeAllItems();
         for (TypeMappingOption option : options) {
             typeMappingComboBox.addItem(option);
         }
-        TypeMappingOption selected = TypeMappingSelection.choose(options, savedFileName);
+        TypeMappingOption selected = TypeMappingSelection.choose(options, savedFileName, databaseType);
         if (selected != null) {
             typeMappingComboBox.setSelectedItem(selected);
         }

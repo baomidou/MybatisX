@@ -71,7 +71,8 @@ public class JavaTypeResolverJsr310Impl extends JavaTypeResolverDefaultImpl {
             return null;
         }
         Integer length = column.getLength() > 0 ? column.getLength() : null;
-        return typeMappingEngine.match(mapping, rawTypeName, length, column.getScale(), column.isNullable(), supportJsr)
+        Integer scale = column.getScale() >= 0 ? column.getScale() : null;
+        return typeMappingEngine.match(mapping, rawTypeName, length, scale, column.isNullable(), supportJsr)
             .orElse(null);
     }
 
