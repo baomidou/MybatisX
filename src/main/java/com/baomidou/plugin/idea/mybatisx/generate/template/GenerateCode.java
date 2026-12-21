@@ -14,16 +14,20 @@ import com.baomidou.plugin.idea.mybatisx.generate.plugin.JavaTypeResolverJsr310I
 import com.baomidou.plugin.idea.mybatisx.generate.plugin.helper.IntellijTableInfo;
 import com.baomidou.plugin.idea.mybatisx.generate.plugin.helper.MergeJavaCallBack;
 import com.baomidou.plugin.idea.mybatisx.generate.ui.CodeGenerateUI;
+import com.baomidou.plugin.idea.mybatisx.generate.type.JpaAnnotationTypeOperator;
 import com.baomidou.plugin.idea.mybatisx.generate.util.DomainPlaceHolder;
 import com.baomidou.plugin.idea.mybatisx.util.DbToolsUtils;
 import com.baomidou.plugin.idea.mybatisx.util.JavaUtils;
 import com.baomidou.plugin.idea.mybatisx.util.SpringStringUtils;
 import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
 import com.intellij.database.psi.DbTable;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
+import com.intellij.psi.JavaPsiFacade;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiField;
 import com.intellij.psi.PsiManager;
+import com.intellij.psi.search.GlobalSearchScope;
 import com.intellij.psi.util.ClassUtil;
 import com.softwareloop.mybatis.generator.plugins.LombokPlugin;
 import lombok.extern.slf4j.Slf4j;
@@ -127,6 +131,7 @@ public class GenerateCode {
         commentGeneratorConfiguration.addProperty("suppressDate", "true");
         commentGeneratorConfiguration.addProperty("annotationType", generateConfig.getAnnotationType());
         commentGeneratorConfiguration.addProperty("needsComment", Boolean.valueOf(generateConfig.isNeedsComment()).toString());
+        commentGeneratorConfiguration.addProperty("jpaPackage", resolveJpaPackage(project));
 
         context.setCommentGeneratorConfiguration(commentGeneratorConfiguration);
 
@@ -266,6 +271,28 @@ public class GenerateCode {
             addPlugin(context, templateRoot);
         }
         return hasEnabledDomainTemplate;
+    }
+
+    /**
+     * 根据当前项目依赖解析 JPA 注解包名，优先适配 Spring Boot 3.x / Jakarta EE 9+。
+     */
+    static String resolveJpaPackage(Project project) {
+        if (project == null || DumbService.isDumb(project)) {
+            return JpaAnnotationTypeOperator.JAVAX_PERSISTENCE_PACKAGE;
+        }
+        JavaPsiFacade psiFacade = JavaPsiFacade.getInstance(project);
+        GlobalSearchScope scope = GlobalSearchScope.allScope(project);
+        if (psiFacade.findClass("jakarta.persistence.Table", scope) != null) {
+            return JpaAnnotationTypeOperator.JAKARTA_PERSISTENCE_PACKAGE;
+        }
+        if (psiFacade.findClass("javax.persistence.Table", scope) != null) {
+            return JpaAnnotationTypeOperator.JAVAX_PERSISTENCE_PACKAGE;
+        }
+        if (psiFacade.findClass("jakarta.annotation.PostConstruct", scope) != null
+            || psiFacade.findClass("jakarta.servlet.Servlet", scope) != null) {
+            return JpaAnnotationTypeOperator.JAKARTA_PERSISTENCE_PACKAGE;
+        }
+        return JpaAnnotationTypeOperator.JAVAX_PERSISTENCE_PACKAGE;
     }
 
     private static DomainInfo determineDomainInfo(String extraDomainName, DomainInfo domainInfo, ModuleInfoGo moduleInfo) {

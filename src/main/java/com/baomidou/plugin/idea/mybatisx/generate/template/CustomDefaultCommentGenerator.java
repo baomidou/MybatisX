@@ -38,7 +38,8 @@ public class CustomDefaultCommentGenerator extends DefaultCommentGenerator imple
     public void addConfigurationProperties(Properties properties) {
         super.addConfigurationProperties(properties);
         String annotations = properties.getProperty("annotationType");
-        this.annotationTypeOperator = AnnotationTypeOperatorFactory.findByType(annotations);
+        String jpaPackage = properties.getProperty("jpaPackage");
+        this.annotationTypeOperator = AnnotationTypeOperatorFactory.findByType(annotations, jpaPackage);
         this.needsComment = determineNeedsComment(properties);
     }
 

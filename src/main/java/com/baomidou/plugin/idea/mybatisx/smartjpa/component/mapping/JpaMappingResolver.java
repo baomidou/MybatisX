@@ -35,10 +35,12 @@ public abstract class JpaMappingResolver {
      * The constant JAVAX_PERSISTENCE_TABLE.
      */
     public static final String JAVAX_PERSISTENCE_TABLE = "javax.persistence.Table";
+    public static final String JAKARTA_PERSISTENCE_TABLE = "jakarta.persistence.Table";
     /**
      * The constant JAVAX_PERSISTENCE_COLUMN.
      */
     public static final String JAVAX_PERSISTENCE_COLUMN = "javax.persistence.Column";
+    public static final String JAKARTA_PERSISTENCE_COLUMN = "jakarta.persistence.Column";
     /**
      * The constant COLUMN_NAME.
      */
@@ -48,6 +50,7 @@ public abstract class JpaMappingResolver {
      */
     public static final String TABLE_NAME = "name";
     public static final String ID_ANNOTATION = "javax.persistence.Id";
+    public static final String JAKARTA_ID_ANNOTATION = "jakarta.persistence.Id";
 
     /**
      * Find entity class by mapper class optional.
@@ -98,7 +101,7 @@ public abstract class JpaMappingResolver {
             if (entityClass == null) {
                 continue;
             }
-            PsiAnnotation annotation = entityClass.getAnnotation(JAVAX_PERSISTENCE_TABLE);
+            PsiAnnotation annotation = findPersistenceAnnotation(entityClass, JAKARTA_PERSISTENCE_TABLE, JAVAX_PERSISTENCE_TABLE);
             if (annotation == null) {
                 continue;
             }
@@ -107,11 +110,21 @@ public abstract class JpaMappingResolver {
         return Optional.empty();
     }
 
+    protected static PsiAnnotation findPersistenceAnnotation(PsiClass psiClass, String jakartaFqn, String javaxFqn) {
+        PsiAnnotation annotation = psiClass.getAnnotation(jakartaFqn);
+        return annotation != null ? annotation : psiClass.getAnnotation(javaxFqn);
+    }
+
+    protected static PsiAnnotation findPersistenceAnnotation(PsiField field, String jakartaFqn, String javaxFqn) {
+        PsiAnnotation annotation = field.getAnnotation(jakartaFqn);
+        return annotation != null ? annotation : field.getAnnotation(javaxFqn);
+    }
+
     protected Optional<String> getTableNameByJpa(PsiClass entityClass) {
         if (entityClass == null) {
             throw new IllegalArgumentException("无法确认实体类, 请尝试重新打开Mapper");
         }
-        PsiAnnotation annotation = entityClass.getAnnotation(JAVAX_PERSISTENCE_TABLE);
+        PsiAnnotation annotation = findPersistenceAnnotation(entityClass, JAKARTA_PERSISTENCE_TABLE, JAVAX_PERSISTENCE_TABLE);
         if (annotation == null) {
             return Optional.empty();
         }
@@ -138,7 +151,7 @@ public abstract class JpaMappingResolver {
     protected String getColumnNameByJpaOrCamel(PsiField field) {
         String columnName = null;
         // 根据jpa的方式修改列名
-        PsiAnnotation annotation = field.getAnnotation(JAVAX_PERSISTENCE_COLUMN);
+        PsiAnnotation annotation = findPersistenceAnnotation(field, JAKARTA_PERSISTENCE_COLUMN, JAVAX_PERSISTENCE_COLUMN);
         if (annotation != null) {
             PsiAnnotationMemberValue originFieldAnnotation = annotation.findAttributeValue(COLUMN_NAME);
             PsiConstantEvaluationHelper constantEvaluationHelper = JavaPsiFacade.getInstance(field.getProject()).getConstantEvaluationHelper();
@@ -186,7 +199,7 @@ public abstract class JpaMappingResolver {
 
                 // 表的列名
                 txField.setColumnName(columnName);
-                if (field.hasAnnotation(ID_ANNOTATION)) {
+                if (field.hasAnnotation(JAKARTA_ID_ANNOTATION) || field.hasAnnotation(ID_ANNOTATION)) {
                     txField.setPrimaryKey(true);
                 }
 
