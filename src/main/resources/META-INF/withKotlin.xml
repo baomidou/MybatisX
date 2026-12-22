@@ -8,6 +8,9 @@
         <projectService id="baomidou.KotlinClassResolver"
                         serviceInterface="com.baomidou.plugin.idea.mybatisx.service.KotlinClassResolver"
                         serviceImplementation="com.baomidou.plugin.idea.mybatisx.kotlin.service.KotlinClassResolverImpl"/>
+        <projectService id="baomidou.KotlinAnnotationSqlFormatter"
+                        serviceInterface="com.baomidou.plugin.idea.mybatisx.format.ide.KotlinAnnotationSqlFormatter"
+                        serviceImplementation="com.baomidou.plugin.idea.mybatisx.kotlin.format.KotlinAnnotationSqlFormatterImpl"/>
 
         <completion.contributor id="baomidou.KotlinMapperMethodCompletionContributor"
                                 language="kotlin"

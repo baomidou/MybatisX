@@ -572,4 +572,19 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
             com.intellij.openapi.util.Disposer.dispose(disposable);
         }
     }
+
+    public void testPostFormatProcessorHasNoDirectKotlinClassReferences() throws Exception {
+        for (Class<?> cls : new Class<?>[]{
+            com.baomidou.plugin.idea.mybatisx.format.ide.MybatisSqlPostFormatProcessor.class,
+            com.baomidou.plugin.idea.mybatisx.format.ide.KotlinAnnotationSqlFormatter.class
+        }) {
+            String resourceName = cls.getSimpleName() + ".class";
+            try (var in = cls.getResourceAsStream(resourceName)) {
+                assertNotNull("Expected bytecode resource for " + cls.getName(), in);
+                String bytes = new String(in.readAllBytes(), java.nio.charset.StandardCharsets.ISO_8859_1);
+                assertFalse(cls.getName() + " must not directly reference org.jetbrains.kotlin.*",
+                    bytes.contains("org/jetbrains/kotlin/"));
+            }
+        }
+    }
 }

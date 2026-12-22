@@ -38,27 +38,12 @@ import com.intellij.psi.xml.XmlFile;
 import com.intellij.psi.xml.XmlTag;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
-import org.jetbrains.kotlin.lexer.KtTokens;
-import org.jetbrains.kotlin.psi.KtAnnotationEntry;
-import org.jetbrains.kotlin.psi.KtBinaryExpression;
-import org.jetbrains.kotlin.psi.KtCollectionLiteralExpression;
-import org.jetbrains.kotlin.psi.KtEscapeStringTemplateEntry;
-import org.jetbrains.kotlin.psi.KtExpression;
-import org.jetbrains.kotlin.psi.KtFile;
-import org.jetbrains.kotlin.psi.KtImportDirective;
-import org.jetbrains.kotlin.psi.KtLiteralStringTemplateEntry;
-import org.jetbrains.kotlin.psi.KtStringTemplateEntry;
-import org.jetbrains.kotlin.psi.KtStringTemplateEntryWithExpression;
-import org.jetbrains.kotlin.psi.KtStringTemplateExpression;
-import org.jetbrains.kotlin.psi.ValueArgument;
 
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Set;
 
 /**
  * Hooks MyBatisX SQL formatting into the IDE "Reformat Code" pipeline (Ctrl+Alt+L / project view
@@ -78,6 +63,7 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
 
     private static final String SCRIPT_OPEN = "<script>";
     private static final String SCRIPT_CLOSE = "</script>";
+    private static final String KOTLIN_LANGUAGE_ID = "kotlin";
 
     @Override
     public @NotNull PsiElement processElement(@NotNull PsiElement source, @NotNull CodeStyleSettings settings) {
@@ -143,13 +129,20 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
                                          @NotNull CodeStyleSettings settings) {
         boolean xmlMapper = file instanceof XmlFile && DomUtils.isMybatisFile(file);
         boolean javaFile = file instanceof PsiJavaFile;
-        boolean kotlinFile = file instanceof KtFile;
-        if (!xmlMapper && !javaFile && !kotlinFile) {
+        boolean kotlinLanguage = !xmlMapper && !javaFile && KOTLIN_LANGUAGE_ID.equalsIgnoreCase(file.getLanguage().getID());
+        if (!xmlMapper && !javaFile && !kotlinLanguage) {
             return range;
         }
         Project project = file.getProject();
         if (InjectedLanguageManager.getInstance(project).isInjectedFragment(file)) {
             return range;
+        }
+        KotlinAnnotationSqlFormatter kotlinFormatter = null;
+        if (kotlinLanguage) {
+            kotlinFormatter = project.getService(KotlinAnnotationSqlFormatter.class);
+            if (kotlinFormatter == null) {
+                return range;
+            }
         }
         PsiDocumentManager documentManager = PsiDocumentManager.getInstance(project);
         Document document = documentManager.getDocument(file);
@@ -168,7 +161,7 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
             } else if (javaFile) {
                 replacements = collectJavaReplacements((PsiJavaFile) file, document, range, facade, settings, adaptiveInsertWidth);
             } else {
-                replacements = collectKotlinReplacements((KtFile) file, document, range, facade, settings, adaptiveInsertWidth);
+                replacements = kotlinFormatter.collectReplacements(file, document, range, facade, settings, adaptiveInsertWidth);
             }
             if (replacements.isEmpty()) {
                 return range;
@@ -187,6 +180,9 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
                 throw ex;
             }
             LOG.warn("MybatisX SQL formatting skipped for " + file.getName(), ex);
+            return range;
+        } catch (LinkageError ex) {
+            LOG.warn("MybatisX SQL formatting skipped due to unavailable optional plugin API for " + file.getName(), ex);
             return range;
         }
     }
@@ -222,200 +218,6 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
             result.add(new Replacement(tagRange, formatted.getFormattedText()));
         }
         return result;
-    }
-
-    // ------------------------------------------------------------------ Mapper Kotlin
-
-    private static final Set<String> STATEMENT_ANNOTATION_NAMES = Set.of("Select", "Insert", "Update", "Delete");
-    private static final String MYBATIS_ANNOTATIONS_PKG = "org.apache.ibatis.annotations.";
-
-    private List<Replacement> collectKotlinReplacements(KtFile file,
-                                                        Document document,
-                                                        TextRange range,
-                                                        SqlFormatterFacade facade,
-                                                        CodeStyleSettings settings,
-                                                        @Nullable Integer adaptiveInsertWidth) {
-        List<Replacement> result = new ArrayList<>();
-        if (!facade.getConfig().isFormatAnnotationSql()) {
-            return result;
-        }
-        Set<String> importedSimpleNames = new HashSet<>();
-        boolean wildcardImport = false;
-        for (KtImportDirective directive : file.getImportDirectives()) {
-            if (directive.getImportedFqName() == null) {
-                continue;
-            }
-            String fq = directive.getImportedFqName().asString();
-            if ("org.apache.ibatis.annotations".equals(fq) && directive.isAllUnder()) {
-                wildcardImport = true;
-            } else if (fq.startsWith(MYBATIS_ANNOTATIONS_PKG)) {
-                String simple = fq.substring(MYBATIS_ANNOTATIONS_PKG.length());
-                if (STATEMENT_ANNOTATION_NAMES.contains(simple)) {
-                    String alias = directive.getAliasName();
-                    importedSimpleNames.add(alias != null && !alias.isBlank() ? alias : simple);
-                }
-            }
-        }
-
-        CommonCodeStyleSettings.IndentOptions indentOptions = settings.getIndentOptions(JavaFileType.INSTANCE);
-        JavaIndent javaIndent = new JavaIndent(indentOptions);
-
-        for (KtAnnotationEntry entry : PsiTreeUtil.findChildrenOfType(file, KtAnnotationEntry.class)) {
-            if (!isKotlinStatementAnnotation(entry, importedSimpleNames, wildcardImport)) {
-                continue;
-            }
-            List<? extends ValueArgument> args = entry.getValueArguments();
-            if (args.isEmpty()) {
-                continue;
-            }
-            ValueArgument targetArg = null;
-            for (ValueArgument arg : args) {
-                if (!arg.isNamed() || "value".equals(arg.getArgumentName().getAsName().asString())) {
-                    targetArg = arg;
-                    break;
-                }
-            }
-            if (targetArg == null || targetArg.getArgumentExpression() == null) {
-                continue;
-            }
-            KtExpression expr = targetArg.getArgumentExpression();
-            if (!range.intersects(expr.getTextRange())) {
-                continue;
-            }
-            String baseIndent = lineIndentAt(document, expr.getTextRange().getStartOffset());
-            String replacement = renderKotlinAnnotationValue(expr, baseIndent, javaIndent, facade, adaptiveInsertWidth);
-            if (replacement != null && !replacement.equals(expr.getText())) {
-                result.add(new Replacement(expr.getTextRange(), replacement));
-            }
-        }
-        return result;
-    }
-
-    private static boolean isKotlinStatementAnnotation(KtAnnotationEntry entry,
-                                                       Set<String> importedSimpleNames,
-                                                       boolean wildcardImport) {
-        var callee = entry.getCalleeExpression();
-        if (callee == null) {
-            return false;
-        }
-        String text = callee.getText();
-        if (text.startsWith(MYBATIS_ANNOTATIONS_PKG)) {
-            String simple = text.substring(MYBATIS_ANNOTATIONS_PKG.length());
-            return STATEMENT_ANNOTATION_NAMES.contains(simple);
-        }
-        return (wildcardImport && STATEMENT_ANNOTATION_NAMES.contains(text)) || importedSimpleNames.contains(text);
-    }
-
-    private @Nullable String renderKotlinAnnotationValue(KtExpression expr,
-                                                         String baseIndent,
-                                                         JavaIndent javaIndent,
-                                                         SqlFormatterFacade facade,
-                                                         @Nullable Integer adaptiveInsertWidth) {
-        AnnotationSqlStyle style = facade.getConfig().getAnnotationSqlStyle();
-        if (expr instanceof KtStringTemplateExpression str) {
-            String sql = extractKotlinString(str);
-            if (sql == null) {
-                return null;
-            }
-            boolean isTriple = str.getText().startsWith("\"\"\"");
-            if (style != AnnotationSqlStyle.PRESERVE) {
-                return renderWithStyle(sql, style, baseIndent, javaIndent, facade, true, true, adaptiveInsertWidth);
-            }
-            if (isTriple) {
-                Integer effectiveWidth = subtractIndentWidth(adaptiveInsertWidth, baseIndent + javaIndent.indent);
-                List<String> lines = formatSqlLines(sql, facade, effectiveWidth);
-                return lines == null ? null : renderTextBlock(lines, baseIndent + javaIndent.indent);
-            }
-            List<String> lines = formatSqlLines(sql, facade, adaptiveInsertWidth);
-            return lines == null ? null : renderSingleLine(lines);
-        }
-        if (expr instanceof KtCollectionLiteralExpression collection) {
-            List<KtExpression> inner = collection.getInnerExpressions();
-            if (inner.isEmpty()) {
-                return null;
-            }
-            StringBuilder sql = new StringBuilder();
-            for (KtExpression item : inner) {
-                if (!(item instanceof KtStringTemplateExpression str) || str.getText().startsWith("\"\"\"")) {
-                    return null;
-                }
-                String part = extractKotlinString(str);
-                if (part == null) {
-                    return null;
-                }
-                sql.append(part).append(' ');
-            }
-            if (style != AnnotationSqlStyle.PRESERVE) {
-                return renderWithStyle(sql.toString(), style, baseIndent, javaIndent, facade, true, true, adaptiveInsertWidth);
-            }
-            Integer effectiveWidth = subtractIndentWidth(adaptiveInsertWidth, baseIndent + javaIndent.indent);
-            List<String> lines = formatSqlLines(sql.toString(), facade, effectiveWidth);
-            return lines == null ? null : renderArray(lines, baseIndent, baseIndent + javaIndent.indent, true);
-        }
-        if (expr instanceof KtBinaryExpression) {
-            List<KtStringTemplateExpression> parts = new ArrayList<>();
-            if (!collectKotlinPlusParts(expr, parts) || parts.isEmpty()) {
-                return null;
-            }
-            StringBuilder sql = new StringBuilder();
-            boolean hasTriple = false;
-            for (KtStringTemplateExpression part : parts) {
-                String val = extractKotlinString(part);
-                if (val == null) {
-                    return null;
-                }
-                hasTriple |= part.getText().startsWith("\"\"\"");
-                sql.append(val);
-            }
-            if (style != AnnotationSqlStyle.PRESERVE) {
-                return renderWithStyle(sql.toString(), style, baseIndent, javaIndent, facade, true, true, adaptiveInsertWidth);
-            }
-            if (hasTriple) {
-                Integer effectiveWidth = subtractIndentWidth(adaptiveInsertWidth, baseIndent + javaIndent.indent);
-                List<String> lines = formatSqlLines(sql.toString(), facade, effectiveWidth);
-                return lines == null ? null : renderTextBlock(lines, baseIndent + javaIndent.indent);
-            }
-            Integer effectiveWidth = subtractIndentWidth(adaptiveInsertWidth, baseIndent + javaIndent.continuation);
-            List<String> lines = formatSqlLines(sql.toString(), facade, effectiveWidth);
-            return lines == null ? null : renderConcatenation(lines, baseIndent + javaIndent.continuation);
-        }
-        return null;
-    }
-
-    private static boolean collectKotlinPlusParts(KtExpression expr, List<KtStringTemplateExpression> out) {
-        if (expr instanceof KtStringTemplateExpression str) {
-            out.add(str);
-            return true;
-        }
-        if (expr instanceof KtBinaryExpression bin && bin.getOperationToken() == KtTokens.PLUS) {
-            return collectKotlinPlusParts(bin.getLeft(), out) && collectKotlinPlusParts(bin.getRight(), out);
-        }
-        return false;
-    }
-
-    private static @Nullable String extractKotlinString(KtStringTemplateExpression str) {
-        StringBuilder sb = new StringBuilder();
-        for (KtStringTemplateEntry entry : str.getEntries()) {
-            if (entry instanceof KtStringTemplateEntryWithExpression) {
-                return null;
-            }
-            if (entry instanceof KtLiteralStringTemplateEntry) {
-                sb.append(entry.getText());
-            } else if (entry instanceof KtEscapeStringTemplateEntry esc) {
-                sb.append(esc.getUnescapedValue());
-            } else {
-                sb.append(entry.getText());
-            }
-        }
-        String raw = sb.toString();
-        if (str.getText().startsWith("\"\"\"")) {
-            String normalized = raw.replace("\r\n", "\n");
-            if (normalized.startsWith("\n")) {
-                normalized = normalized.substring(1);
-            }
-            return normalized.stripIndent();
-        }
-        return raw;
     }
 
     // ------------------------------------------------------------------ Mapper Java
@@ -550,14 +352,14 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
         return renderWithStyle(sql, style, baseIndent, javaIndent, facade, textBlocksSupported, false, adaptiveInsertWidth);
     }
 
-    private static @Nullable String renderWithStyle(String sql,
-                                                    AnnotationSqlStyle style,
-                                                    String baseIndent,
-                                                    JavaIndent javaIndent,
-                                                    SqlFormatterFacade facade,
-                                                    boolean textBlocksSupported,
-                                                    boolean kotlin,
-                                                    @Nullable Integer adaptiveInsertWidth) {
+    public static @Nullable String renderWithStyle(String sql,
+                                                   AnnotationSqlStyle style,
+                                                   String baseIndent,
+                                                   JavaIndent javaIndent,
+                                                   SqlFormatterFacade facade,
+                                                   boolean textBlocksSupported,
+                                                   boolean kotlin,
+                                                   @Nullable Integer adaptiveInsertWidth) {
         AnnotationSqlStyle effectiveStyle = (style == AnnotationSqlStyle.TEXT_BLOCK && !textBlocksSupported)
             ? AnnotationSqlStyle.STRING_CONCAT
             : style;
@@ -615,7 +417,7 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
             + "}";
     }
 
-    private static @Nullable Integer subtractIndentWidth(@Nullable Integer adaptiveWidth, String indentPrefix) {
+    public static @Nullable Integer subtractIndentWidth(@Nullable Integer adaptiveWidth, String indentPrefix) {
         if (adaptiveWidth == null) {
             return null;
         }
@@ -631,9 +433,9 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
      * Formats the SQL (optionally wrapped by {@code <script>}) and returns non-trailing-blank lines,
      * or {@code null} when formatting is skipped / not applicable.
      */
-    private static @Nullable List<String> formatSqlLines(String sql,
-                                                         SqlFormatterFacade facade,
-                                                         @Nullable Integer adaptiveInsertWidth) {
+    public static @Nullable List<String> formatSqlLines(String sql,
+                                                        SqlFormatterFacade facade,
+                                                        @Nullable Integer adaptiveInsertWidth) {
         if (sql == null || sql.isBlank()) {
             return null;
         }
@@ -676,7 +478,7 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
         return text.substring(0, end);
     }
 
-    private static String renderTextBlock(List<String> lines, String contentIndent) {
+    public static String renderTextBlock(List<String> lines, String contentIndent) {
         StringBuilder sb = new StringBuilder("\"\"\"\n");
         for (String line : lines) {
             if (!line.isEmpty()) {
@@ -688,7 +490,7 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
         return sb.toString();
     }
 
-    private static @Nullable String renderSingleLine(List<String> lines) {
+    public static @Nullable String renderSingleLine(List<String> lines) {
         StringBuilder sb = new StringBuilder();
         for (String line : lines) {
             String t = line.trim();
@@ -711,7 +513,7 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
         return renderArray(lines, closingIndent, elementIndent, false);
     }
 
-    private static String renderArray(List<String> lines, String closingIndent, String elementIndent, boolean kotlin) {
+    public static String renderArray(List<String> lines, String closingIndent, String elementIndent, boolean kotlin) {
         StringBuilder sb = new StringBuilder(kotlin ? "[\n" : "{\n");
         List<String> nonEmpty = lines.stream().filter(l -> !l.isBlank()).toList();
         for (int i = 0; i < nonEmpty.size(); i++) {
@@ -725,7 +527,7 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
         return sb.toString();
     }
 
-    private static @Nullable String renderConcatenation(List<String> lines, String continuationIndent) {
+    public static @Nullable String renderConcatenation(List<String> lines, String continuationIndent) {
         List<String> nonEmpty = lines.stream().filter(l -> !l.isBlank()).toList();
         if (nonEmpty.isEmpty()) {
             return null;
@@ -765,11 +567,11 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
         return chars.subSequence(lineStart, i).toString();
     }
 
-    private static final class JavaIndent {
-        final String indent;
-        final String continuation;
+    public static final class JavaIndent {
+        public final String indent;
+        public final String continuation;
 
-        JavaIndent(CommonCodeStyleSettings.IndentOptions options) {
+        public JavaIndent(CommonCodeStyleSettings.IndentOptions options) {
             if (options == null) {
                 indent = "    ";
                 continuation = "        ";
@@ -784,6 +586,6 @@ public class MybatisSqlPostFormatProcessor implements PostFormatProcessor {
         }
     }
 
-    private record Replacement(TextRange range, String text) {
+    public record Replacement(TextRange range, String text) {
     }
 }
