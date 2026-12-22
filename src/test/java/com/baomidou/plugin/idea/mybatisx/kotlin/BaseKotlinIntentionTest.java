@@ -17,6 +17,7 @@ public abstract class BaseKotlinIntentionTest extends LightJavaCodeInsightFixtur
     protected static final String INTENTION_GENERATE_SQL_ADVANCE = "[MybatisX] Generate Mybatis Sql for Advance";
     protected static final String INTENTION_GENERATE_PARAM = "[MybatisX] Generate @Param";
     protected static final String INTENTION_GENERATE_STATEMENT = "[MybatisX] Generate new statement";
+    protected static final String INTENTION_GENERATE_MAPPER = "[MybatisX] Generate mapper of xml";
 
     @Override
     protected @NotNull LightProjectDescriptor getProjectDescriptor() {

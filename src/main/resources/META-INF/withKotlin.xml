@@ -33,6 +33,11 @@
             <language>kotlin</language>
             <className>com.baomidou.plugin.idea.mybatisx.kotlin.intention.GenerateKotlinStatementIntention</className>
         </intentionAction>
+        <!-- 生成mybatis mapper.xml文件 -->
+        <intentionAction order="first" id="baomidou.KotlinGenerateMapperIntention">
+            <language>kotlin</language>
+            <className>com.baomidou.plugin.idea.mybatisx.kotlin.intention.GenerateKotlinMapperIntention</className>
+        </intentionAction>
         <!-- 根据jpa名字生成方法和xml文件内容 -->
         <intentionAction id="baomidou.KotlinGenerateMapperMethodSmartJpaAction">
             <language>kotlin</language>

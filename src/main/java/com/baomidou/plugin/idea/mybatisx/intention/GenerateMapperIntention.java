@@ -58,7 +58,19 @@ public class GenerateMapperIntention extends GenericIntention {
     public void invoke(@NotNull final Project project, final Editor editor, PsiFile file) throws IncorrectOperationException {
         PsiElement element = file.findElementAt(editor.getCaretModel().getOffset());
         PsiClass clazz = PsiTreeUtil.getParentOfType(element, PsiClass.class);
+        if (clazz != null) {
+            invokeForClass(project, editor, clazz);
+        }
+    }
 
+    /**
+     * Trigger Mapper XML file generation for the given Java or Kotlin light {@link PsiClass}.
+     *
+     * @param project the current project
+     * @param editor  the active editor
+     * @param clazz   the target mapper interface
+     */
+    public static void invokeForClass(@NotNull Project project, Editor editor, @NotNull PsiClass clazz) {
         Collection<PsiDirectory> directories = MapperUtils.findMapperDirectories(project);
         if (CollectionUtils.isEmpty(directories)) {
             handleChooseNewFolder(project, editor, clazz);
@@ -67,10 +79,10 @@ public class GenerateMapperIntention extends GenericIntention {
         }
     }
 
-    private void handleMultiDirectories(Project project,
-                                        final Editor editor,
-                                        final PsiClass clazz,
-                                        Collection<PsiDirectory> directories) {
+    private static void handleMultiDirectories(Project project,
+                                               final Editor editor,
+                                               final PsiClass clazz,
+                                               Collection<PsiDirectory> directories) {
         final Map<String, PsiDirectory> pathMap = getPathMap(directories);
         final ArrayList<String> keys = Lists.newArrayList(pathMap.keySet());
         ListSelectionListener popupListener = new ListSelectionListener() {
@@ -92,7 +104,7 @@ public class GenerateMapperIntention extends GenericIntention {
             getPathTextForShown(project, keys, pathMap));
     }
 
-    private ClickableListener getChooseFolderListener(final Editor editor, final PsiClass clazz) {
+    private static ClickableListener getChooseFolderListener(final Editor editor, final PsiClass clazz) {
         final Project project = clazz.getProject();
         return new ClickableListener() {
             @Override
@@ -107,7 +119,7 @@ public class GenerateMapperIntention extends GenericIntention {
         };
     }
 
-    private void handleChooseNewFolder(Project project, Editor editor, PsiClass clazz) {
+    private static void handleChooseNewFolder(Project project, Editor editor, PsiClass clazz) {
         UiComponentFacade uiComponentFacade = UiComponentFacade.getInstance(project);
         VirtualFile baseDir = ProjectUtil.guessProjectDir(project);
         uiComponentFacade.showSingleFolderSelectionDialog("Select target folder", baseDir, new VirtualFile[]{baseDir}, vf -> {
@@ -124,7 +136,7 @@ public class GenerateMapperIntention extends GenericIntention {
         });
     }
 
-    private String[] getPathTextForShown(Project project, List<String> paths, final Map<String, PsiDirectory> pathMap) {
+    private static String[] getPathTextForShown(Project project, List<String> paths, final Map<String, PsiDirectory> pathMap) {
         Collections.sort(paths);
         final String projectBasePath = project.getBasePath();
 
@@ -135,7 +147,7 @@ public class GenerateMapperIntention extends GenericIntention {
         }).toArray(String[]::new);
     }
 
-    private Map<String, PsiDirectory> getPathMap(Collection<PsiDirectory> directories) {
+    private static Map<String, PsiDirectory> getPathMap(Collection<PsiDirectory> directories) {
         Map<String, PsiDirectory> result = Maps.newHashMap();
         for (PsiDirectory directory : directories) {
             String presentableUrl = directory.getVirtualFile().getPresentableUrl();
@@ -144,7 +156,7 @@ public class GenerateMapperIntention extends GenericIntention {
         return result;
     }
 
-    private void processGenerate(Project project, Editor editor, PsiClass mapperClass, PsiDirectory directory) {
+    private static void processGenerate(Project project, Editor editor, PsiClass mapperClass, PsiDirectory directory) {
         if (null == directory) {
             return;
         }
