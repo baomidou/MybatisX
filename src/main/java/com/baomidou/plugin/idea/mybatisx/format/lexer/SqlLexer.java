@@ -56,15 +56,48 @@ public final class SqlLexer {
         }
     }
 
+    /**
+     * Exact character span emitted by {@link #tokenizeWithSpans(CharSequence, SqlDialect)}.
+     * A {@code null} {@link #type()} represents whitespace.
+     */
+    public record TokenSpan(SqlTokenType type, int start, int end) {
+    }
+
     public LexResult tokenize(String sql, SqlDialect dialect, boolean preservePlaceholders) {
         if (sql == null || sql.isEmpty()) {
             return new LexResult(List.of(), false, List.of());
         }
-        Scanner scanner = new Scanner(sql, dialect, preservePlaceholders);
+        Scanner scanner = new Scanner(sql, dialect, preservePlaceholders, null, null);
         List<SqlToken> raw = scanner.scanAll();
         List<SqlToken> merged = mergeCompoundKeywords(raw, dialect);
         List<SqlToken> resolved = resolveContextualTokens(merged, dialect);
         return new LexResult(resolved, scanner.degraded, scanner.warnings);
+    }
+
+    /**
+     * Tokenizes {@code sql} while preserving exact, contiguous character offsets covering
+     * {@code [0, sql.length())} (including whitespace spans with {@code type == null}).
+     * Intended for IDE syntax highlighting where offset fidelity is required.
+     */
+    public List<TokenSpan> tokenizeWithSpans(CharSequence sql, SqlDialect dialect) {
+        if (sql == null || sql.isEmpty()) {
+            return List.of();
+        }
+        String src = sql.toString();
+        List<TokenSpan> spans = new ArrayList<>();
+        List<Integer> tokenSpanIndexes = new ArrayList<>();
+        Scanner scanner = new Scanner(src, dialect, true, spans, tokenSpanIndexes);
+        List<SqlToken> raw = scanner.scanAll();
+        List<SqlToken> resolved = resolveContextualTokens(raw, dialect);
+        for (int i = 0; i < resolved.size() && i < tokenSpanIndexes.size(); i++) {
+            int spanIdx = tokenSpanIndexes.get(i);
+            TokenSpan prev = spans.get(spanIdx);
+            SqlTokenType resolvedType = resolved.get(i).getType();
+            if (prev.type() != resolvedType) {
+                spans.set(spanIdx, new TokenSpan(resolvedType, prev.start(), prev.end()));
+            }
+        }
+        return spans;
     }
 
     private static List<SqlToken> mergeCompoundKeywords(List<SqlToken> input, SqlDialect dialect) {
@@ -244,35 +277,56 @@ public final class SqlLexer {
         private final int len;
         private final SqlDialect dialect;
         private final boolean preservePlaceholders;
+        private final List<TokenSpan> spans;
+        private final List<Integer> tokenSpanIndexes;
         private int pos;
         private boolean degraded;
         private final List<String> warnings = new ArrayList<>();
 
-        Scanner(String src, SqlDialect dialect, boolean preservePlaceholders) {
+        Scanner(String src,
+                SqlDialect dialect,
+                boolean preservePlaceholders,
+                List<TokenSpan> spans,
+                List<Integer> tokenSpanIndexes) {
             this.src = src;
             this.len = src.length();
             this.dialect = dialect;
             this.preservePlaceholders = preservePlaceholders;
+            this.spans = spans;
+            this.tokenSpanIndexes = tokenSpanIndexes;
+        }
+
+        private void emitToken(List<SqlToken> tokens, SqlToken token, int tokenStart) {
+            tokens.add(token);
+            if (spans != null && tokenSpanIndexes != null) {
+                tokenSpanIndexes.add(spans.size());
+                spans.add(new TokenSpan(token.getType(), tokenStart, pos));
+            }
         }
 
         List<SqlToken> scanAll() {
             List<SqlToken> tokens = new ArrayList<>();
             while (pos < len) {
+                int wsStart = pos;
                 boolean blankLineBefore = skipWhitespaceAndDetectBlankLine();
+                if (spans != null && pos > wsStart) {
+                    spans.add(new TokenSpan(null, wsStart, pos));
+                }
                 if (pos >= len) {
                     break;
                 }
+                int tokStart = pos;
                 char c = src.charAt(pos);
 
                 // Synthetic placeholders injected by MyBatis XML processor
                 if (c == '\u0000' && src.startsWith(MARKER_PREFIX, pos)) {
-                    tokens.add(scanSyntheticMarker(blankLineBefore));
+                    emitToken(tokens, scanSyntheticMarker(blankLineBefore), tokStart);
                     continue;
                 }
 
                 // MyBatis placeholders #{...} and ${...}
                 if ((c == '#' || c == '$') && pos + 1 < len && src.charAt(pos + 1) == '{') {
-                    tokens.add(scanMybatisPlaceholder(blankLineBefore));
+                    emitToken(tokens, scanMybatisPlaceholder(blankLineBefore), tokStart);
                     continue;
                 }
 
@@ -280,25 +334,25 @@ public final class SqlLexer {
                 if (c == '&') {
                     String xmlOp = matchXmlEntityOperator();
                     if (xmlOp != null) {
-                        tokens.add(new SqlToken(SqlTokenType.OPERATOR, xmlOp, blankLineBefore));
                         pos += xmlOp.length();
+                        emitToken(tokens, new SqlToken(SqlTokenType.OPERATOR, xmlOp, blankLineBefore), tokStart);
                         continue;
                     }
                 }
 
                 // Line comments (-- or dialect-specific # )
                 if (c == '-' && pos + 1 < len && src.charAt(pos + 1) == '-') {
-                    tokens.add(scanLineComment(blankLineBefore));
+                    emitToken(tokens, scanLineComment(blankLineBefore), tokStart);
                     continue;
                 }
                 if (c == '#' && dialect.isSupportsHashLineComment()) {
-                    tokens.add(scanLineComment(blankLineBefore));
+                    emitToken(tokens, scanLineComment(blankLineBefore), tokStart);
                     continue;
                 }
 
                 // Block comment /* ... */
                 if (c == '/' && pos + 1 < len && src.charAt(pos + 1) == '*') {
-                    tokens.add(scanBlockComment(blankLineBefore));
+                    emitToken(tokens, scanBlockComment(blankLineBefore), tokStart);
                     continue;
                 }
 
@@ -306,19 +360,19 @@ public final class SqlLexer {
                 if (c == '$' && dialect.isSupportsDollarQuotedStrings()) {
                     String tag = matchDollarTag();
                     if (tag != null) {
-                        tokens.add(scanDollarQuotedString(tag, blankLineBefore));
+                        emitToken(tokens, scanDollarQuotedString(tag, blankLineBefore), tokStart);
                         continue;
                     }
                 }
 
                 // Prefixed strings: N'...', E'...', X'...', B'...', Oracle q'[...]'
                 if ((c == 'q' || c == 'Q') && pos + 2 < len && src.charAt(pos + 1) == '\'') {
-                    tokens.add(scanOracleQQuote(blankLineBefore));
+                    emitToken(tokens, scanOracleQQuote(blankLineBefore), tokStart);
                     continue;
                 }
                 if ((c == 'n' || c == 'N' || c == 'e' || c == 'E' || c == 'x' || c == 'X' || c == 'b' || c == 'B')
                     && pos + 1 < len && dialect.isStringQuote(src.charAt(pos + 1))) {
-                    tokens.add(scanPrefixedStringLiteral(blankLineBefore));
+                    emitToken(tokens, scanPrefixedStringLiteral(blankLineBefore), tokStart);
                     continue;
                 }
 
@@ -326,82 +380,82 @@ public final class SqlLexer {
                 QuotePair idQuote = dialect.findIdentifierQuoteByOpen(c);
                 if (idQuote != null) {
                     if (c == '[' && isLikelyArraySubscript(tokens)) {
-                        tokens.add(new SqlToken(SqlTokenType.LBRACKET, "[", blankLineBefore));
                         pos++;
+                        emitToken(tokens, new SqlToken(SqlTokenType.LBRACKET, "[", blankLineBefore), tokStart);
                         continue;
                     }
-                    tokens.add(scanDelimited(idQuote.getOpen(), idQuote.getClose(), SqlTokenType.QUOTED_IDENTIFIER, blankLineBefore));
+                    emitToken(tokens, scanDelimited(idQuote.getOpen(), idQuote.getClose(), SqlTokenType.QUOTED_IDENTIFIER, blankLineBefore), tokStart);
                     continue;
                 }
 
                 if (dialect.isStringQuote(c)) {
-                    tokens.add(scanStringLiteral(c, blankLineBefore));
+                    emitToken(tokens, scanStringLiteral(c, blankLineBefore), tokStart);
                     continue;
                 }
 
                 if (c == ']') {
-                    tokens.add(new SqlToken(SqlTokenType.RBRACKET, "]", blankLineBefore));
                     pos++;
+                    emitToken(tokens, new SqlToken(SqlTokenType.RBRACKET, "]", blankLineBefore), tokStart);
                     continue;
                 }
                 if (c == '[') {
-                    tokens.add(new SqlToken(SqlTokenType.LBRACKET, "[", blankLineBefore));
                     pos++;
+                    emitToken(tokens, new SqlToken(SqlTokenType.LBRACKET, "[", blankLineBefore), tokStart);
                     continue;
                 }
 
                 // Punctuation
                 if (c == ',') {
-                    tokens.add(new SqlToken(SqlTokenType.COMMA, ",", blankLineBefore));
                     pos++;
+                    emitToken(tokens, new SqlToken(SqlTokenType.COMMA, ",", blankLineBefore), tokStart);
                     continue;
                 }
                 if (c == '.') {
-                    tokens.add(new SqlToken(SqlTokenType.DOT, ".", blankLineBefore));
                     pos++;
+                    emitToken(tokens, new SqlToken(SqlTokenType.DOT, ".", blankLineBefore), tokStart);
                     continue;
                 }
                 if (c == '(') {
-                    tokens.add(new SqlToken(SqlTokenType.LPAREN, "(", blankLineBefore));
                     pos++;
+                    emitToken(tokens, new SqlToken(SqlTokenType.LPAREN, "(", blankLineBefore), tokStart);
                     continue;
                 }
                 if (c == ')') {
-                    tokens.add(new SqlToken(SqlTokenType.RPAREN, ")", blankLineBefore));
                     pos++;
+                    emitToken(tokens, new SqlToken(SqlTokenType.RPAREN, ")", blankLineBefore), tokStart);
                     continue;
                 }
                 if (c == ';') {
-                    tokens.add(new SqlToken(SqlTokenType.SEMICOLON, ";", blankLineBefore));
                     pos++;
+                    emitToken(tokens, new SqlToken(SqlTokenType.SEMICOLON, ";", blankLineBefore), tokStart);
                     continue;
                 }
 
                 // Numbers
                 if (Character.isDigit(c)) {
-                    tokens.add(scanNumber(blankLineBefore));
+                    emitToken(tokens, scanNumber(blankLineBefore), tokStart);
                     continue;
                 }
 
                 // Words / identifiers / keywords (include @var or :namedParam in T-SQL / Oracle)
                 if (isWordStart(c) || ((c == '@' || c == ':') && pos + 1 < len && isWordStart(src.charAt(pos + 1)))) {
                     if (c == ':' && pos + 1 < len && src.charAt(pos + 1) == ':') {
-                        tokens.add(new SqlToken(SqlTokenType.OPERATOR, "::", blankLineBefore));
                         pos += 2;
+                        emitToken(tokens, new SqlToken(SqlTokenType.OPERATOR, "::", blankLineBefore), tokStart);
                         continue;
                     }
                     if (c == ':' && pos + 1 < len && src.charAt(pos + 1) == '=') {
-                        tokens.add(new SqlToken(SqlTokenType.OPERATOR, ":=", blankLineBefore));
                         pos += 2;
+                        emitToken(tokens, new SqlToken(SqlTokenType.OPERATOR, ":=", blankLineBefore), tokStart);
                         continue;
                     }
-                    tokens.add(scanWord(blankLineBefore));
+                    emitToken(tokens, scanWord(blankLineBefore), tokStart);
                     continue;
                 }
 
                 // Multi-char & single-char operators
                 String op = scanOperator();
-                tokens.add(new SqlToken(SqlTokenType.OPERATOR, op, blankLineBefore));
+                emitToken(tokens, new SqlToken(SqlTokenType.OPERATOR, op, blankLineBefore), tokStart);
             }
             return tokens;
         }

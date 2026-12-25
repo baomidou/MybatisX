@@ -17,8 +17,12 @@ import com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SemicolonMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig.ResolvedFormatConfig;
+import com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.StylePreset;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
+import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
+import com.baomidou.plugin.idea.mybatisx.highlight.XmlAndMyBatisSqlEditorHighlighter;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.ui.HelpTutorialButton;
 import java.util.Locale;
@@ -26,8 +30,15 @@ import com.intellij.ide.DataManager;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.WriteAction;
+import com.intellij.openapi.editor.Document;
+import com.intellij.openapi.editor.EditorFactory;
+import com.intellij.openapi.editor.EditorSettings;
+import com.intellij.openapi.editor.ScrollType;
 import com.intellij.openapi.editor.colors.EditorColorsManager;
+import com.intellij.openapi.editor.colors.EditorColorsScheme;
 import com.intellij.openapi.editor.colors.EditorFontType;
+import com.intellij.openapi.editor.ex.EditorEx;
+import com.intellij.openapi.util.text.StringUtilRt;
 import com.intellij.openapi.ide.CopyPasteManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
@@ -199,6 +210,8 @@ public class SqlFormatterSettingsPanel {
     private final JBCheckBox formatDynamicTagsCheckBox = new JBCheckBox();
     private final JBCheckBox formatAnnotationSqlCheckBox = new JBCheckBox();
     private final JBCheckBox reformatStatementAtCaretOnlyCheckBox = new JBCheckBox("", true);
+    private final JBLabel highlightingModeLabel = new JBLabel();
+    private final ComboBox<SqlHighlightingMode> highlightingModeCombo = new ComboBox<>(SqlHighlightingMode.values());
 
     // Advanced Settings table (fine-grained options + custom dialects dialog)
     private final JBLabel advancedHintLabel = new JBLabel();
@@ -230,6 +243,8 @@ public class SqlFormatterSettingsPanel {
         new HelpTutorialButton("tutorial.sqlFormatter.dynamicTags.title", "tutorial.sqlFormatter.dynamicTags.body");
     private final HelpTutorialButton caretStatementHelpButton =
         new HelpTutorialButton("tutorial.sqlFormatter.caretStatement.title", "tutorial.sqlFormatter.caretStatement.body");
+    private final HelpTutorialButton highlightingModeHelpButton =
+        new HelpTutorialButton("tutorial.sqlFormatter.highlightingMode.title", "tutorial.sqlFormatter.highlightingMode.body");
     private final HelpTutorialButton advancedHelpButton =
         new HelpTutorialButton("tutorial.sqlFormatter.advanced.title", "tutorial.sqlFormatter.advanced.body");
     private final HelpTutorialButton customDialectsHelpButton =
@@ -243,6 +258,7 @@ public class SqlFormatterSettingsPanel {
         logicalOperatorHelpButton,
         dynamicTagsHelpButton,
         caretStatementHelpButton,
+        highlightingModeHelpButton,
         advancedHelpButton,
         customDialectsHelpButton
     );
@@ -256,6 +272,8 @@ public class SqlFormatterSettingsPanel {
     private final JBScrollPane previewSourceScroll;
     private final JBTextArea previewArea = new JBTextArea();
     private final JBScrollPane previewScroll;
+    private final @Nullable EditorEx previewSourceEditor;
+    private final @Nullable EditorEx previewEditor;
     private final JPanel previewPanel;
     private final AtomicLong previewGeneration = new AtomicLong();
     private final ExecutorService previewExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -287,21 +305,39 @@ public class SqlFormatterSettingsPanel {
         tabbedPane.addTab("", buildAdvancedPanel());
 
         Font previewFont = resolvePreviewFont();
-        previewSourceArea.setEditable(true);
-        previewSourceArea.setFont(previewFont);
-        previewSourceArea.setRows(16);
-        previewSourceArea.setText(getPreviewSample(PreviewMode.SELECT));
-        previewSourceArea.setCaretPosition(0);
-        previewSourceScroll = new JBScrollPane(previewSourceArea);
-        previewSourceScroll.setPreferredSize(new Dimension(-1, 300));
+        String initialSample = getPreviewSample(PreviewMode.SELECT);
+        JComponent previewSourceComponent;
+        JComponent previewFormattedComponent;
+        if (ApplicationManager.getApplication() != null) {
+            previewSourceEditor = createHighlightedPreviewEditor(false, initialSample);
+            previewEditor = createHighlightedPreviewEditor(true, "");
+            previewSourceComponent = previewSourceEditor.getComponent();
+            previewSourceComponent.setPreferredSize(new Dimension(-1, 300));
+            previewFormattedComponent = previewEditor.getComponent();
+            previewFormattedComponent.setPreferredSize(new Dimension(-1, 300));
+            previewSourceScroll = null;
+            previewScroll = null;
+        } else {
+            previewSourceEditor = null;
+            previewEditor = null;
+            previewSourceArea.setEditable(true);
+            previewSourceArea.setFont(previewFont);
+            previewSourceArea.setRows(16);
+            previewSourceArea.setText(initialSample);
+            previewSourceArea.setCaretPosition(0);
+            previewSourceScroll = new JBScrollPane(previewSourceArea);
+            previewSourceScroll.setPreferredSize(new Dimension(-1, 300));
+            previewSourceComponent = previewSourceScroll;
 
-        previewArea.setEditable(false);
-        previewArea.setFont(previewFont);
-        previewArea.setRows(16);
+            previewArea.setEditable(false);
+            previewArea.setFont(previewFont);
+            previewArea.setRows(16);
+            previewScroll = new JBScrollPane(previewArea);
+            previewScroll.setPreferredSize(new Dimension(-1, 300));
+            previewFormattedComponent = previewScroll;
+        }
         previewDebounceTimer = new Timer(50, e -> dispatchPreviewUpdate());
         previewDebounceTimer.setRepeats(false);
-        previewScroll = new JBScrollPane(previewArea);
-        previewScroll.setPreferredSize(new Dimension(-1, 300));
         JPanel previewHeader = new JPanel(new BorderLayout(8, 0));
         previewHeader.add(livePreviewLabel, BorderLayout.WEST);
         JPanel previewModePanel = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
@@ -311,11 +347,11 @@ public class SqlFormatterSettingsPanel {
 
         JPanel leftPreviewPane = new JPanel(new BorderLayout(0, 2));
         leftPreviewPane.add(previewOriginalLabel, BorderLayout.NORTH);
-        leftPreviewPane.add(previewSourceScroll, BorderLayout.CENTER);
+        leftPreviewPane.add(previewSourceComponent, BorderLayout.CENTER);
 
         JPanel rightPreviewPane = new JPanel(new BorderLayout(0, 2));
         rightPreviewPane.add(previewFormattedLabel, BorderLayout.NORTH);
-        rightPreviewPane.add(previewScroll, BorderLayout.CENTER);
+        rightPreviewPane.add(previewFormattedComponent, BorderLayout.CENTER);
 
         JPanel splitPreviewPanel = new JPanel(new GridLayout(1, 2, 8, 0));
         splitPreviewPanel.add(leftPreviewPane);
@@ -364,6 +400,10 @@ public class SqlFormatterSettingsPanel {
             mode == null ? "" : MybatisXBundle.message("sqlFormatter.enum.previewMode." + mode.name())
         ));
         previewModeCombo.setSelectedItem(PreviewMode.SELECT);
+        highlightingModeCombo.setRenderer(SimpleListCellRenderer.create("", mode ->
+            mode == null ? "" : MybatisXBundle.message("sqlFormatter.highlightingMode." + mode.name())
+        ));
+        highlightingModeCombo.setSelectedItem(SqlHighlightingMode.AUTO);
     }
 
     /**
@@ -400,6 +440,7 @@ public class SqlFormatterSettingsPanel {
         formatAnnotationSqlCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.formatAnnotationSql"));
         reformatStatementAtCaretOnlyCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.reformatStatementAtCaretOnly"));
         reformatStatementAtCaretOnlyCheckBox.setToolTipText(MybatisXBundle.message("sqlFormatter.tooltip.reformatStatementAtCaretOnly"));
+        highlightingModeLabel.setText(MybatisXBundle.message("sqlFormatter.label.highlightingMode"));
 
         advancedHintLabel.setText(MybatisXBundle.message("sqlFormatter.advanced.hint"));
         advancedSearchField.getEmptyText().setText(MybatisXBundle.message("sqlFormatter.advanced.searchPlaceholder"));
@@ -425,6 +466,7 @@ public class SqlFormatterSettingsPanel {
         insertColumnsCombo.repaint();
         logicalOperatorCombo.repaint();
         previewModeCombo.repaint();
+        highlightingModeCombo.repaint();
         advancedSettingsTable.repaint();
 
         rootPanel.revalidate();
@@ -448,6 +490,15 @@ public class SqlFormatterSettingsPanel {
         reformatStatementAtCaretOnlyCheckBox.setSelected(enabled);
     }
 
+    public @NotNull SqlHighlightingMode getSqlHighlightingMode() {
+        Object selected = highlightingModeCombo.getSelectedItem();
+        return selected instanceof SqlHighlightingMode mode ? mode : SqlHighlightingMode.AUTO;
+    }
+
+    public void setSqlHighlightingMode(@Nullable SqlHighlightingMode mode) {
+        highlightingModeCombo.setSelectedItem(mode == null ? SqlHighlightingMode.AUTO : mode);
+    }
+
     private JPanel buildBasicPanel() {
         JPanel presetRow = new JPanel(new BorderLayout(6, 0));
         presetRow.add(presetCombo, BorderLayout.CENTER);
@@ -458,6 +509,7 @@ public class SqlFormatterSettingsPanel {
         selectColumnsLabel.setLabelFor(selectColumnsCombo);
         insertColumnsLabel.setLabelFor(insertColumnsCombo);
         logicalOperatorLabel.setLabelFor(logicalOperatorCombo);
+        highlightingModeLabel.setLabelFor(highlightingModeCombo);
 
         JPanel panel = FormBuilder.createFormBuilder()
             .addComponent(basicGeneralSeparator)
@@ -475,6 +527,7 @@ public class SqlFormatterSettingsPanel {
             .addComponent(HelpTutorialButton.wrap(formatDynamicTagsCheckBox, dynamicTagsHelpButton))
             .addComponent(formatAnnotationSqlCheckBox)
             .addComponent(HelpTutorialButton.wrap(reformatStatementAtCaretOnlyCheckBox, caretStatementHelpButton))
+            .addLabeledComponent(HelpTutorialButton.wrap(highlightingModeLabel, highlightingModeHelpButton), highlightingModeCombo)
             .addComponentFillVertically(new JPanel(), 0)
             .getPanel();
         panel.setBorder(JBUI.Borders.emptyTop(4));
@@ -532,7 +585,12 @@ public class SqlFormatterSettingsPanel {
         };
 
         enableSqlFormatCheckBox.addActionListener(e -> updateFormattingEnabledState());
-        dialectCombo.addActionListener(previewTrigger);
+        dialectCombo.addActionListener(e -> {
+            if (!updatingUi) {
+                refreshPreviewHighlighters();
+                updatePreview();
+            }
+        });
         presetCombo.addActionListener(e -> {
             if (!updatingUi) {
                 applyPresetBaseline((StylePreset) presetCombo.getSelectedItem());
@@ -569,14 +627,25 @@ public class SqlFormatterSettingsPanel {
                 updatePreview();
             }
         });
-        previewSourceArea.getDocument().addDocumentListener(new DocumentAdapter() {
-            @Override
-            protected void textChanged(@NotNull DocumentEvent e) {
-                if (!updatingPreviewSource && !updatingUi) {
-                    updatePreview();
+        if (previewSourceEditor != null) {
+            previewSourceEditor.getDocument().addDocumentListener(new com.intellij.openapi.editor.event.DocumentListener() {
+                @Override
+                public void documentChanged(@NotNull com.intellij.openapi.editor.event.DocumentEvent event) {
+                    if (!updatingPreviewSource && !updatingUi) {
+                        updatePreview();
+                    }
                 }
-            }
-        });
+            });
+        } else {
+            previewSourceArea.getDocument().addDocumentListener(new DocumentAdapter() {
+                @Override
+                protected void textChanged(@NotNull DocumentEvent e) {
+                    if (!updatingPreviewSource && !updatingUi) {
+                        updatePreview();
+                    }
+                }
+            });
+        }
 
         advancedSearchField.getDocument().addDocumentListener(new DocumentAdapter() {
             @Override
@@ -718,6 +787,7 @@ public class SqlFormatterSettingsPanel {
             customDialects.put(name, dialog.toCustomDialectConfig());
             customDialectTableModel.fireTableDataChanged();
             refreshDialectCombo(getSelectedDialect());
+            refreshPreviewHighlighters();
             updatePreview();
         }
     }
@@ -738,6 +808,7 @@ public class SqlFormatterSettingsPanel {
             customDialects.put(newName, dialog.toCustomDialectConfig());
             customDialectTableModel.fireTableDataChanged();
             refreshDialectCombo(getSelectedDialect());
+            refreshPreviewHighlighters();
             updatePreview();
         }
     }
@@ -761,6 +832,7 @@ public class SqlFormatterSettingsPanel {
         customDialects.remove(key);
         customDialectTableModel.fireTableDataChanged();
         refreshDialectCombo(getSelectedDialect());
+        refreshPreviewHighlighters();
         updatePreview();
     }
 
@@ -889,8 +961,7 @@ public class SqlFormatterSettingsPanel {
     private void loadPreviewSample(@Nullable PreviewMode mode) {
         updatingPreviewSource = true;
         try {
-            previewSourceArea.setText(getPreviewSample(mode));
-            previewSourceArea.setCaretPosition(0);
+            setPreviewText(previewSourceEditor, previewSourceArea, getPreviewSample(mode));
         } finally {
             updatingPreviewSource = false;
         }
@@ -903,12 +974,12 @@ public class SqlFormatterSettingsPanel {
         final SqlFormatterConfig cfg;
         final Integer previewAdaptiveWidth;
         final PreviewMode selectedPreviewMode = (PreviewMode) previewModeCombo.getSelectedItem();
-        final String previewSource = previewSourceArea.getText();
+        final String previewSource = getPreviewSourceText();
         try {
             cfg = toSqlFormatterConfig();
             previewAdaptiveWidth = computePreviewAdaptiveColumns();
         } catch (RuntimeException ex) {
-            previewArea.setText(MybatisXBundle.message("sqlFormatter.preview.invalidConfig", ex.getMessage()));
+            setPreviewText(previewEditor, previewArea, MybatisXBundle.message("sqlFormatter.preview.invalidConfig", ex.getMessage()));
             return;
         }
         long generation = previewGeneration.incrementAndGet();
@@ -947,8 +1018,7 @@ public class SqlFormatterSettingsPanel {
             final String textToApply = resultText;
             SwingUtilities.invokeLater(() -> {
                 if (!disposed && generation == previewGeneration.get()) {
-                    previewArea.setText(textToApply);
-                    previewArea.setCaretPosition(0);
+                    setPreviewText(previewEditor, previewArea, textToApply);
                 }
             });
         });
@@ -977,6 +1047,73 @@ public class SqlFormatterSettingsPanel {
         disposed = true;
         previewDebounceTimer.stop();
         previewExecutor.shutdownNow();
+        if (previewSourceEditor != null && !previewSourceEditor.isDisposed()) {
+            EditorFactory.getInstance().releaseEditor(previewSourceEditor);
+        }
+        if (previewEditor != null && !previewEditor.isDisposed()) {
+            EditorFactory.getInstance().releaseEditor(previewEditor);
+        }
+    }
+
+    private @NotNull EditorEx createHighlightedPreviewEditor(boolean readOnly, @NotNull String initialText) {
+        String normalized = StringUtilRt.convertLineSeparators(initialText);
+        Document document = EditorFactory.getInstance().createDocument(normalized);
+        EditorEx editor = readOnly
+            ? (EditorEx) EditorFactory.getInstance().createViewer(document)
+            : (EditorEx) EditorFactory.getInstance().createEditor(document);
+        EditorSettings settings = editor.getSettings();
+        settings.setLineNumbersShown(false);
+        settings.setLineMarkerAreaShown(false);
+        settings.setFoldingOutlineShown(false);
+        settings.setRightMarginShown(false);
+        settings.setIndentGuidesShown(false);
+        settings.setAdditionalLinesCount(0);
+        settings.setAdditionalColumnsCount(1);
+        settings.setVirtualSpace(false);
+        settings.setCaretRowShown(!readOnly);
+        EditorColorsScheme scheme = EditorColorsManager.getInstance().getGlobalScheme();
+        editor.setColorsScheme(scheme);
+        editor.setHighlighter(new XmlAndMyBatisSqlEditorHighlighter(scheme, this::resolvePreviewDialect));
+        editor.setHorizontalScrollbarVisible(true);
+        editor.setVerticalScrollbarVisible(true);
+        return editor;
+    }
+
+    private @NotNull SqlDialect resolvePreviewDialect() {
+        return SqlLanguageResolver.resolveDialect(getSelectedDialect(), customDialects);
+    }
+
+    private void refreshPreviewHighlighters() {
+        if (previewSourceEditor == null && previewEditor == null) {
+            return;
+        }
+        EditorColorsScheme scheme = EditorColorsManager.getInstance().getGlobalScheme();
+        if (previewSourceEditor != null && !previewSourceEditor.isDisposed()) {
+            previewSourceEditor.setHighlighter(new XmlAndMyBatisSqlEditorHighlighter(scheme, this::resolvePreviewDialect));
+        }
+        if (previewEditor != null && !previewEditor.isDisposed()) {
+            previewEditor.setHighlighter(new XmlAndMyBatisSqlEditorHighlighter(scheme, this::resolvePreviewDialect));
+        }
+    }
+
+    private @NotNull String getPreviewSourceText() {
+        if (previewSourceEditor != null && !previewSourceEditor.isDisposed()) {
+            return previewSourceEditor.getDocument().getText();
+        }
+        return previewSourceArea.getText();
+    }
+
+    private static void setPreviewText(@Nullable EditorEx editor, @NotNull JBTextArea fallback, @Nullable String text) {
+        String safe = text == null ? "" : text;
+        if (editor != null && !editor.isDisposed()) {
+            String normalized = StringUtilRt.convertLineSeparators(safe);
+            ApplicationManager.getApplication().runWriteAction(() -> editor.getDocument().setText(normalized));
+            editor.getCaretModel().moveToOffset(0);
+            editor.getScrollingModel().scrollToCaret(ScrollType.RELATIVE);
+            return;
+        }
+        fallback.setText(safe);
+        fallback.setCaretPosition(0);
     }
 
     private static Font resolvePreviewFont() {
@@ -993,6 +1130,22 @@ public class SqlFormatterSettingsPanel {
     }
 
     private Integer computePreviewAdaptiveColumns() {
+        if (previewEditor != null && !previewEditor.isDisposed()) {
+            int viewportWidth = previewEditor.getScrollingModel().getVisibleArea().width;
+            if (viewportWidth <= 0) {
+                viewportWidth = previewEditor.getContentComponent().getWidth();
+            }
+            Insets insets = previewEditor.getContentComponent().getInsets();
+            int horizontalInsets = insets != null ? insets.left + insets.right : 0;
+            int usablePixelWidth = viewportWidth - horizontalInsets;
+            Font font = previewEditor.getColorsScheme().getFont(EditorFontType.PLAIN);
+            FontMetrics fm = previewEditor.getContentComponent().getFontMetrics(font);
+            Graphics graphics = previewEditor.getContentComponent().getGraphics();
+            double sampleWidthPx = graphics != null
+                ? fm.getStringBounds(PREVIEW_CHAR_MEASURE_SAMPLE, graphics).getWidth()
+                : fm.stringWidth(PREVIEW_CHAR_MEASURE_SAMPLE);
+            return computeColumnsFromSampleWidth(usablePixelWidth, sampleWidthPx, PREVIEW_CHAR_MEASURE_SAMPLE.length());
+        }
         if (previewScroll == null) {
             return null;
         }

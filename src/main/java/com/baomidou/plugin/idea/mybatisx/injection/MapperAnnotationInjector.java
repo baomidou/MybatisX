@@ -1,6 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.injection;
 
 import com.baomidou.plugin.idea.mybatisx.annotation.Annotation;
+import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
 import com.intellij.lang.Language;
 import com.intellij.lang.injection.ConcatenationAwareInjector;
 import com.intellij.lang.injection.MultiHostRegistrar;
@@ -61,7 +62,7 @@ public class MapperAnnotationInjector implements ConcatenationAwareInjector {
         if (isScriptContent(fragments)) {
             injectMapperXml(registrar, annotation, fragments);
         } else {
-            Language sqlLanguage = Language.findLanguageByID("SQL");
+            Language sqlLanguage = SqlLanguageResolver.resolveTargetSqlLanguage();
             if (sqlLanguage != null) {
                 injectFragments(registrar, sqlLanguage, null, null, fragments);
             }

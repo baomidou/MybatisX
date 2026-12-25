@@ -51,6 +51,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private Boolean reformatStatementAtCaretOnly;
     /**
+     * MyBatisX 内置 SQL 着色模式（AUTO / ALWAYS / DISABLED，默认 AUTO：无 SQL 插件时自动启用）
+     */
+    private String sqlHighlightingMode;
+    /**
      * SQL 格式化全局配置
      */
     private SqlFormatterSettingsState sqlFormatter;
@@ -103,6 +107,9 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         if (service.reformatStatementAtCaretOnly == null) {
             service.reformatStatementAtCaretOnly = Boolean.TRUE;
         }
+        if (service.sqlHighlightingMode == null) {
+            service.sqlHighlightingMode = com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode.AUTO.name();
+        }
         if (service.sqlFormatter == null) {
             service.sqlFormatter = new SqlFormatterSettingsState();
         }
@@ -113,6 +120,16 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
             service.language = PluginLanguage.FOLLOW_IDE.name();
         }
         return service;
+    }
+
+    public com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode getSqlHighlightingModeOption() {
+        return com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode.fromString(sqlHighlightingMode);
+    }
+
+    public void setSqlHighlightingModeOption(com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode mode) {
+        this.sqlHighlightingMode = (mode == null
+            ? com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode.AUTO
+            : mode).name();
     }
 
     public PluginLanguage getLanguageOption() {

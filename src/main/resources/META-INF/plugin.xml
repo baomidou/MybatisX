@@ -103,6 +103,9 @@
         <completion.contributor id="baomidou.SqlParamCompletionContributor" language="SQL"
                                 implementationClass="com.baomidou.plugin.idea.mybatisx.system.contributor.SqlParamCompletionContributor"
                                 order="first"/>
+        <completion.contributor id="baomidou.MyBatisXSqlParamCompletionContributor" language="MyBatisXSql"
+                                implementationClass="com.baomidou.plugin.idea.mybatisx.system.contributor.SqlParamCompletionContributor"
+                                order="first"/>
         <completion.contributor id="baomidou.XmlSqlParamCompletionContributor" language="XML"
                                 implementationClass="com.baomidou.plugin.idea.mybatisx.system.contributor.SqlParamCompletionContributor"
                                 order="first"/>
@@ -201,10 +204,19 @@
 
         <projectService serviceImplementation="com.baomidou.plugin.idea.mybatisx.alias.AnnotationAliasResolver"/>
 
+        <!-- 轻量内置 MyBatisXSql 语言：社区版无外部 SQL 插件时提供 SQL 着色（不接管独立 .sql 文件） -->
+        <lang.parserDefinition language="MyBatisXSql"
+                               implementationClass="com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlParserDefinition"/>
+        <lang.syntaxHighlighterFactory language="MyBatisXSql"
+                                       implementationClass="com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlSyntaxHighlighterFactory"/>
+        <colorSettingsPage implementation="com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlColorSettingsPage"/>
+
         <!-- Mapper 注解(@Select/@Insert/@Update/@Delete) 多行 SQL / <script> XML 语言注入 -->
         <concatenationAwareInjector id="baomidou.MapperAnnotationInjector"
                                     implementation="com.baomidou.plugin.idea.mybatisx.injection.MapperAnnotationInjector"
                                     order="first"/>
+        <!-- Mapper XML 语句标签内文本节点在无 SQL 插件（或 ALWAYS 模式）时注入 MyBatisXSql 着色 -->
+        <multiHostInjector implementation="com.baomidou.plugin.idea.mybatisx.injection.MapperXmlSqlInjector"/>
 
         <notificationGroup displayType="BALLOON" id="MybatisX Notification" isLogByDefault="true"/>
 
