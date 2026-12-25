@@ -128,7 +128,8 @@ public class SqlFormatCompletionContributor extends CompletionContributor {
             key("logicalOperator", false, "sqlformat.completion.key.style.newlines.logicalOperator"),
             key("subqueryNewline", false, "sqlformat.completion.key.style.newlines.subqueryNewline"),
             key("windowOverWrap", false, "sqlformat.completion.key.style.newlines.windowOverWrap"),
-            key("functionCallWrap", false, "sqlformat.completion.key.style.newlines.functionCallWrap")
+            key("functionCallWrap", false, "sqlformat.completion.key.style.newlines.functionCallWrap"),
+            key("caseWhenWrap", false, "sqlformat.completion.key.style.newlines.caseWhenWrap")
         ));
 
         OBJECT_KEYS.put("style.alignment", List.of(
@@ -185,6 +186,7 @@ public class SqlFormatCompletionContributor extends CompletionContributor {
         VALUE_CHOICES.put("style.newlines.subqueryNewline", BOOLEAN_VALUES);
         VALUE_CHOICES.put("style.newlines.windowOverWrap", WRAP_VALUES);
         VALUE_CHOICES.put("style.newlines.functionCallWrap", WRAP_VALUES);
+        VALUE_CHOICES.put("style.newlines.caseWhenWrap", WRAP_VALUES);
 
         VALUE_CHOICES.put("style.alignment.keywords", List.of(
             val("NONE", "sqlformat.completion.val.kwAlign.NONE"),

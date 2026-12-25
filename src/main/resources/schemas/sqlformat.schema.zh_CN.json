@@ -191,6 +191,10 @@
             "functionCallWrap": {
               "$ref": "#/definitions/wrapMode",
               "description": "控制函数调用（如 CONCAT(...)）内的换行方式，AUTO 仅在整行超出 style.maxLineLength 时换行。"
+            },
+            "caseWhenWrap": {
+              "$ref": "#/definitions/wrapMode",
+              "description": "控制 CASE ... WHEN ... THEN ... ELSE ... END 表达式的换行方式，AUTO 多行展开块且同一 CASE 块内任一普通分支超宽时联动在 THEN 前换行。"
             }
           }
         },

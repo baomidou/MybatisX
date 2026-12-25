@@ -1198,4 +1198,125 @@ public class SqlFormatterEngineTest {
         assertEquals(expectedAlways, alwaysOut);
         assertIdempotent(alwaysFacade, alwaysOut);
     }
+
+    @Test
+    public void testMysqlCaseWhenFormattingAutoLinkedAlwaysAndNever() {
+        String sql = "SELECT u.user_id, u.region, "
+            + "CASE u.vip_level WHEN 1 THEN 'Bronze' WHEN 2 THEN 'Silver' WHEN 3 THEN 'Gold' ELSE 'Normal' END AS vip_title, "
+            + "CASE WHEN o.total_amount >= 1000 AND u.is_active = 1 THEN "
+            + "CASE WHEN o.discount_rate > 0.2 THEN 'High_Value_Discounted' "
+            + "WHEN o.discount_rate > 0 AND o.discount_rate <= 0.2 THEN 'High_Value_Normal' "
+            + "ELSE 'High_Value_FullPrice' END "
+            + "WHEN o.total_amount >= 500 OR (u.vip_level >= 2 AND o.order_count > 5) THEN 'Mid_Value' "
+            + "ELSE 'Low_Value' END AS customer_segment, "
+            + "SUM(CASE WHEN o.status IN ('PAID', 'COMPLETED') AND o.refund_amount = 0 "
+            + "THEN o.total_amount * (1 - COALESCE(o.discount_rate, 0)) "
+            + "WHEN o.status = 'PARTIAL_REFUND' THEN o.total_amount - o.refund_amount "
+            + "ELSE 0 END) AS net_revenue "
+            + "FROM users u LEFT JOIN orders o ON u.user_id = o.user_id AND o.created_at >= '2026-01-01' "
+            + "WHERE o.order_type = CASE WHEN u.region IN ('CN', 'SG', 'JP') THEN 'APAC_DIRECT' ELSE 'GLOBAL_STANDARD' END "
+            + "GROUP BY u.user_id, u.region, CASE WHEN o.total_amount >= 1000 THEN 'Tier1' ELSE 'Tier2' END "
+            + "HAVING SUM(CASE WHEN o.status = 'COMPLETED' THEN 1 ELSE 0 END) >= 3 "
+            + "ORDER BY CASE WHEN customer_segment LIKE 'High_Value%' THEN 1 "
+            + "WHEN customer_segment = 'Mid_Value' THEN 2 ELSE 3 END ASC, net_revenue DESC;";
+
+        SqlFormatterConfig autoCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        autoCfg.getStyle().setMaxLineLength(100);
+        autoCfg.getStyle().getNewlines()
+            .setSelectColumns(SelectColumnsMode.ALWAYS)
+            .setJoinOnNewLine(true)
+            .setCaseWhenWrap(SelectColumnsMode.AUTO);
+        SqlFormatterFacade autoFacade = new SqlFormatterFacade(autoCfg);
+        String autoOut = autoFacade.formatSql(sql).getFormattedText();
+
+        String expectedAuto = ""
+            + "SELECT u.user_id,\n"
+            + "    u.region,\n"
+            + "    CASE u.vip_level\n"
+            + "        WHEN 1 THEN 'Bronze'\n"
+            + "        WHEN 2 THEN 'Silver'\n"
+            + "        WHEN 3 THEN 'Gold'\n"
+            + "        ELSE 'Normal'\n"
+            + "    END AS vip_title,\n"
+            + "    CASE\n"
+            + "        WHEN o.total_amount >= 1000 AND u.is_active = 1 THEN\n"
+            + "            CASE\n"
+            + "                WHEN o.discount_rate > 0.2 THEN 'High_Value_Discounted'\n"
+            + "                WHEN o.discount_rate > 0 AND o.discount_rate <= 0.2 THEN 'High_Value_Normal'\n"
+            + "                ELSE 'High_Value_FullPrice'\n"
+            + "            END\n"
+            + "        WHEN o.total_amount >= 500 OR (u.vip_level >= 2 AND o.order_count > 5) THEN 'Mid_Value'\n"
+            + "        ELSE 'Low_Value'\n"
+            + "    END AS customer_segment,\n"
+            + "    SUM(\n"
+            + "        CASE\n"
+            + "            WHEN o.status IN ('PAID', 'COMPLETED') AND o.refund_amount = 0\n"
+            + "                THEN o.total_amount * (1 - COALESCE(o.discount_rate, 0))\n"
+            + "            WHEN o.status = 'PARTIAL_REFUND'\n"
+            + "                THEN o.total_amount - o.refund_amount\n"
+            + "            ELSE 0\n"
+            + "        END\n"
+            + "    ) AS net_revenue\n"
+            + "FROM users u\n"
+            + "LEFT JOIN orders o\n"
+            + "ON u.user_id = o.user_id\n"
+            + "    AND o.created_at >= '2026-01-01'\n"
+            + "WHERE o.order_type = CASE\n"
+            + "        WHEN u.region IN ('CN', 'SG', 'JP') THEN 'APAC_DIRECT'\n"
+            + "        ELSE 'GLOBAL_STANDARD'\n"
+            + "    END\n"
+            + "GROUP BY u.user_id,\n"
+            + "    u.region,\n"
+            + "    CASE\n"
+            + "        WHEN o.total_amount >= 1000 THEN 'Tier1'\n"
+            + "        ELSE 'Tier2'\n"
+            + "    END\n"
+            + "HAVING SUM(\n"
+            + "    CASE\n"
+            + "        WHEN o.status = 'COMPLETED' THEN 1\n"
+            + "        ELSE 0\n"
+            + "    END\n"
+            + ") >= 3\n"
+            + "ORDER BY CASE\n"
+            + "        WHEN customer_segment LIKE 'High_Value%' THEN 1\n"
+            + "        WHEN customer_segment = 'Mid_Value' THEN 2\n"
+            + "        ELSE 3\n"
+            + "    END ASC,\n"
+            + "    net_revenue DESC;";
+        assertEquals(expectedAuto, autoOut);
+        assertIdempotent(autoFacade, autoOut);
+
+        // Long WHEN condition must NOT be split at AND/OR inside WHEN line
+        String longWhenSql = "SELECT CASE WHEN o.total_amount >= 100000 AND o.discount_rate <= 0.15 AND u.is_active = 1 "
+            + "AND u.region IN ('CN', 'SG', 'JP') THEN 'VIP' ELSE 'NORMAL' END AS tag FROM orders o";
+        String longWhenOut = autoFacade.formatSql(longWhenSql).getFormattedText();
+        assertTrue("Long WHEN condition should stay intact on one line:\n" + longWhenOut,
+            longWhenOut.contains("        WHEN o.total_amount >= 100000 AND o.discount_rate <= 0.15 AND u.is_active = 1 AND u.region IN ('CN', 'SG', 'JP')\n"
+                + "            THEN 'VIP'"));
+        assertIdempotent(autoFacade, longWhenOut);
+
+        // ALWAYS mode: every plain THEN wraps onto its own indented line
+        SqlFormatterConfig alwaysCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        alwaysCfg.getStyle().setMaxLineLength(120);
+        alwaysCfg.getStyle().getNewlines().setCaseWhenWrap(SelectColumnsMode.ALWAYS);
+        SqlFormatterFacade alwaysFacade = new SqlFormatterFacade(alwaysCfg);
+        String alwaysOut = alwaysFacade.formatSql(
+            "SELECT CASE u.vip_level WHEN 1 THEN 'Bronze' ELSE 'Normal' END AS vip_title FROM users u"
+        ).getFormattedText();
+        assertTrue("ALWAYS mode should break before THEN:\n" + alwaysOut,
+            alwaysOut.contains("        WHEN 1\n            THEN 'Bronze'\n        ELSE 'Normal'\n    END AS vip_title"));
+        assertIdempotent(alwaysFacade, alwaysOut);
+
+        // NEVER mode: keeps legacy behavior without expanding CASE block
+        SqlFormatterConfig neverCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        neverCfg.getStyle().setMaxLineLength(120);
+        neverCfg.getStyle().getNewlines().setCaseWhenWrap(SelectColumnsMode.NEVER);
+        SqlFormatterFacade neverFacade = new SqlFormatterFacade(neverCfg);
+        String neverOut = neverFacade.formatSql(
+            "SELECT CASE u.vip_level WHEN 1 THEN 'Bronze' ELSE 'Normal' END AS vip_title FROM users u"
+        ).getFormattedText();
+        assertTrue("NEVER mode should keep short CASE inline:\n" + neverOut,
+            neverOut.contains("CASE u.vip_level WHEN 1 THEN 'Bronze' ELSE 'Normal' END AS vip_title"));
+        assertIdempotent(neverFacade, neverOut);
+    }
 }

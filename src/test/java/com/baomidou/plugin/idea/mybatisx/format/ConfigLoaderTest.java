@@ -242,4 +242,21 @@ public class ConfigLoaderTest {
         assertTrue(exported.contains("functionCallWrap: NEVER"));
         assertFalse(exported.contains("functionCallMaxLength"));
     }
+
+    @Test
+    public void testCaseWhenWrapConfigRoundTrip() {
+        String defaultYaml = "dialect: mysql\n";
+        ConfigLoader.LoadResult defaultRes = ConfigLoader.loadFromYamlWithWarnings(defaultYaml);
+        assertEquals(SelectColumnsMode.AUTO, defaultRes.getConfig().resolve().getCaseWhenWrap());
+
+        String yaml = """
+            style:
+              newlines:
+                caseWhenWrap: always
+            """;
+        ConfigLoader.LoadResult res = ConfigLoader.loadFromYamlWithWarnings(yaml);
+        assertTrue("caseWhenWrap should load without warnings: " + res.getWarnings(), res.getWarnings().isEmpty());
+        assertEquals(SelectColumnsMode.ALWAYS, res.getConfig().resolve().getCaseWhenWrap());
+        assertTrue(res.getConfig().toYaml().contains("caseWhenWrap: ALWAYS"));
+    }
 }

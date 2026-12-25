@@ -142,10 +142,10 @@ public class SqlFormatCompletionTest extends BasePlatformTestCase {
         myFixture.completeBasic();
         List<String> newlineKeys = myFixture.getLookupElementStrings();
         assertNotNull(newlineKeys);
-        assertTrue(newlineKeys.containsAll(List.of(
+        assertTrue("Expected newline keys, got: " + newlineKeys, newlineKeys.containsAll(List.of(
             "majorClauses", "selectColumns", "insertColumns", "commaPosition",
             "joinBreak", "joinOnNewLine", "logicalOperator", "subqueryNewline",
-            "windowOverWrap", "functionCallWrap"
+            "windowOverWrap", "functionCallWrap", "caseWhenWrap"
         )));
         assertFalse(newlineKeys.contains("functionCallMaxLength"));
         assertFalse(newlineKeys.contains("selectWidthMode"));

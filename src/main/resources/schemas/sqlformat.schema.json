@@ -191,6 +191,10 @@
             "functionCallWrap": {
               "$ref": "#/definitions/wrapMode",
               "description": "Controls line wrapping inside function calls (AUTO wraps only when the line exceeds style.maxLineLength)."
+            },
+            "caseWhenWrap": {
+              "$ref": "#/definitions/wrapMode",
+              "description": "Controls line breaking for CASE ... WHEN ... THEN ... ELSE ... END expressions (AUTO expands blocks and breaks THEN lines together when any plain branch exceeds style.maxLineLength)."
             }
           }
         },

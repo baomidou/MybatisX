@@ -21,6 +21,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -184,6 +185,10 @@ public final class SqlFormatterEngine {
         boolean forceBreakAfter;
         boolean blankLineBefore;
         String postCommentSuffix;
+        CaseFrame caseBranchFrame;
+        int caseThenTokenIdx = -1;
+        boolean caseThenIsNestedCase;
+        boolean caseBodyLine;
 
         LogicalLine(ScopeState scope, int baseIndentLevel, int relativeIndentLevel, LineKind kind,
                     ClauseKind clause, String leadingKeyword, String leadingComma) {
@@ -222,6 +227,19 @@ public final class SqlFormatterEngine {
     private record TagIndentFrame(int tagExtra, DynamicTagBodyIndent bodyIndent, boolean withSqlTagAlign) {
     }
 
+    private static final class CaseFrame {
+        final int id;
+        final int baseRelIndent;
+        final int parenDepthAtEntry;
+        boolean inThen;
+
+        CaseFrame(int id, int baseRelIndent, int parenDepthAtEntry) {
+            this.id = id;
+            this.baseRelIndent = baseRelIndent;
+            this.parenDepthAtEntry = parenDepthAtEntry;
+        }
+    }
+
     private static final class ScopeState {
         final int id;
         final ScopeKind kind;
@@ -237,6 +255,7 @@ public final class SqlFormatterEngine {
         boolean selectExpandColumns;
         boolean betweenPendingAnd;
         int caseDepth;
+        final Deque<CaseFrame> caseStack = new ArrayDeque<>();
         boolean afterJoinOn;
         boolean isFunctionCall;
         final Deque<Integer> foreachIndentStack = new ArrayDeque<>();
@@ -445,6 +464,9 @@ public final class SqlFormatterEngine {
             return "";
         }
         estimateScopeBaseColumns(lines, allScopes, config);
+        if (config.getCaseWhenWrap() == SelectColumnsMode.AUTO && config.getMaxLineLength() > 0) {
+            lines = wrapCaseThenLines(lines, allScopes, config);
+        }
         if (config.getMaxLineLength() > 0 || insertMaxLen > 0 || selectMaxLen > 0) {
             lines = wrapLongLines(lines, allScopes, config, insertMaxLen, selectMaxLen);
         }
@@ -462,6 +484,7 @@ public final class SqlFormatterEngine {
         List<LogicalLine> lines = new ArrayList<>();
         Deque<ScopeState> scopes = new ArrayDeque<>();
         int nextScopeId = 1;
+        int nextCaseId = 1;
         int indentWidth = Math.max(1, config.indentDisplayWidth());
         ScopeState rootScope = new ScopeState(
             nextScopeId++, ScopeKind.ROOT, null, initialIndentLevel, 0, null, -1, -1, false
@@ -752,14 +775,108 @@ public final class SqlFormatterEngine {
             if (tok.getType() == SqlTokenType.KEYWORD) {
                 String casedKw = config.getKeywordCase().apply(tok.getText());
 
-                // CASE ... END depth tracking
+                // CASE ... END depth tracking & structured formatting
+                boolean structuredCase = config.getCaseWhenWrap() != SelectColumnsMode.NEVER;
                 if ("CASE".equals(upper)) {
+                    if (structuredCase) {
+                        CaseFrame parentCase = scope.caseStack.peek();
+                        boolean insideThen = parentCase != null
+                            && parentCase.inThen
+                            && parenDepth == parentCase.parenDepthAtEntry
+                            && prevSql != null
+                            && prevSql.getType() == SqlTokenType.KEYWORD
+                            && "THEN".equals(prevSql.upperText());
+                        int caseBaseRel;
+                        if (insideThen) {
+                            currentLine.caseThenIsNestedCase = true;
+                            caseBaseRel = parentCase.baseRelIndent + 2;
+                            LogicalLine caseLine = new LogicalLine(
+                                scope, scope.baseIndent, caseBaseRel, LineKind.CONTINUATION, scope.currentClause, null, null
+                            );
+                            caseLine.caseBodyLine = true;
+                            currentLine = currentLine.isEmpty() ? replaceEmptyLine(lines, caseLine) : appendLine(lines, caseLine);
+                        } else if (currentLine.isEmpty()) {
+                            caseBaseRel = currentLine.relativeIndentLevel;
+                            currentLine.caseBodyLine = true;
+                        } else if (scope.kind != ScopeKind.PAREN_BLOCK && currentLine.relativeIndentLevel == 0) {
+                            caseBaseRel = 1;
+                        } else {
+                            caseBaseRel = currentLine.relativeIndentLevel;
+                        }
+                        scope.caseStack.push(new CaseFrame(nextCaseId++, caseBaseRel, parenDepth));
+                        scope.caseDepth++;
+                        markFirstSqlLineIfEmpty(scope, currentLine);
+                        currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
+                        continue;
+                    }
                     scope.caseDepth++;
                     markFirstSqlLineIfEmpty(scope, currentLine);
                     currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
                     continue;
                 }
+                if (structuredCase && !scope.caseStack.isEmpty() && parenDepth == scope.caseStack.peek().parenDepthAtEntry) {
+                    CaseFrame frame = scope.caseStack.peek();
+                    if ("WHEN".equals(upper)) {
+                        frame.inThen = false;
+                        LogicalLine whenLine = new LogicalLine(
+                            scope, scope.baseIndent, frame.baseRelIndent + 1, LineKind.CONTINUATION, scope.currentClause, null, null
+                        );
+                        whenLine.caseBranchFrame = frame;
+                        whenLine.caseBodyLine = true;
+                        whenLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
+                        currentLine = currentLine.isEmpty() ? replaceEmptyLine(lines, whenLine) : appendLine(lines, whenLine);
+                        markFirstSqlLine(scope, currentLine);
+                        continue;
+                    }
+                    if ("THEN".equals(upper)) {
+                        frame.inThen = true;
+                        SqlToken nextSql = nextNonTriviaToken(tokens, i);
+                        boolean nextIsCase = nextSql != null && nextSql.getType() == SqlTokenType.KEYWORD && "CASE".equals(nextSql.upperText());
+                        if (nextIsCase) {
+                            currentLine.caseThenIsNestedCase = true;
+                            currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
+                        } else if (config.getCaseWhenWrap() == SelectColumnsMode.ALWAYS) {
+                            LogicalLine thenLine = new LogicalLine(
+                                scope, scope.baseIndent, frame.baseRelIndent + 2, LineKind.CONTINUATION, scope.currentClause, null, null
+                            );
+                            thenLine.caseBodyLine = true;
+                            thenLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
+                            currentLine = currentLine.isEmpty() ? replaceEmptyLine(lines, thenLine) : appendLine(lines, thenLine);
+                        } else {
+                            if (currentLine.caseBranchFrame == frame && !currentLine.caseThenIsNestedCase) {
+                                currentLine.caseThenTokenIdx = currentLine.bodyTokens.size();
+                            }
+                            currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
+                        }
+                        continue;
+                    }
+                    if ("ELSE".equals(upper)) {
+                        frame.inThen = false;
+                        LogicalLine elseLine = new LogicalLine(
+                            scope, scope.baseIndent, frame.baseRelIndent + 1, LineKind.CONTINUATION, scope.currentClause, null, null
+                        );
+                        elseLine.caseBodyLine = true;
+                        elseLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
+                        currentLine = currentLine.isEmpty() ? replaceEmptyLine(lines, elseLine) : appendLine(lines, elseLine);
+                        markFirstSqlLine(scope, currentLine);
+                        continue;
+                    }
+                }
                 if ("END".equals(upper)) {
+                    if (structuredCase && !scope.caseStack.isEmpty() && parenDepth == scope.caseStack.peek().parenDepthAtEntry) {
+                        CaseFrame frame = scope.caseStack.pop();
+                        if (scope.caseDepth > 0) {
+                            scope.caseDepth--;
+                        }
+                        LogicalLine endLine = new LogicalLine(
+                            scope, scope.baseIndent, frame.baseRelIndent, LineKind.CONTINUATION, scope.currentClause, null, null
+                        );
+                        endLine.caseBodyLine = true;
+                        endLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
+                        currentLine = currentLine.isEmpty() ? replaceEmptyLine(lines, endLine) : appendLine(lines, endLine);
+                        markFirstSqlLine(scope, currentLine);
+                        continue;
+                    }
                     if (scope.caseDepth > 0) {
                         scope.caseDepth--;
                     }
@@ -1116,6 +1233,7 @@ public final class SqlFormatterEngine {
         final int[] matchRparen;
         final boolean[] hasTagOrLineComment;
         final boolean[] hasSubquery;
+        final boolean[] hasCase;
         final boolean[] hasSplittableAtDepth1;
         final boolean[] hasBinaryOpFallbackAtDepth1;
         final int[] normalizedSpanLen;
@@ -1125,6 +1243,7 @@ public final class SqlFormatterEngine {
             java.util.Arrays.fill(this.matchRparen, -1);
             this.hasTagOrLineComment = new boolean[size];
             this.hasSubquery = new boolean[size];
+            this.hasCase = new boolean[size];
             this.hasSplittableAtDepth1 = new boolean[size];
             this.hasBinaryOpFallbackAtDepth1 = new boolean[size];
             this.normalizedSpanLen = new int[size];
@@ -1135,6 +1254,7 @@ public final class SqlFormatterEngine {
         final int lparenIdx;
         boolean hasTagOrLineComment;
         boolean hasSubquery;
+        boolean hasCase;
         boolean hasSplittable;
         boolean hasBinaryOpFallback;
         boolean pendingBetween;
@@ -1183,6 +1303,7 @@ public final class SqlFormatterEngine {
                 info.matchRparen[openIdx] = i;
                 info.hasTagOrLineComment[openIdx] = closed.hasTagOrLineComment;
                 info.hasSubquery[openIdx] = closed.hasSubquery;
+                info.hasCase[openIdx] = closed.hasCase;
                 info.hasSplittableAtDepth1[openIdx] = closed.hasSplittable;
                 info.hasBinaryOpFallbackAtDepth1[openIdx] = closed.hasBinaryOpFallback;
                 info.normalizedSpanLen[openIdx] = closed.spanLen;
@@ -1190,6 +1311,7 @@ public final class SqlFormatterEngine {
                     ParenScanFrame parent = stack.peek();
                     parent.hasTagOrLineComment |= closed.hasTagOrLineComment;
                     parent.hasSubquery |= closed.hasSubquery;
+                    parent.hasCase |= closed.hasCase;
                     parent.spanLen += closed.spanLen;
                     parent.prevTok = t;
                     parent.prevNonTagTok = t;
@@ -1212,6 +1334,11 @@ public final class SqlFormatterEngine {
                 top.hasSplittable = true;
             } else if (type == SqlTokenType.KEYWORD) {
                 String up = t.upperText();
+                if ("CASE".equals(up)) {
+                    for (ParenScanFrame frame : stack) {
+                        frame.hasCase = true;
+                    }
+                }
                 if ("BETWEEN".equals(up) || "NOT BETWEEN".equals(up)) {
                     top.pendingBetween = true;
                 } else if ("AND".equals(up) && top.pendingBetween) {
@@ -1373,6 +1500,9 @@ public final class SqlFormatterEngine {
             return false;
         }
         if (scanInfo.hasTagOrLineComment[lparenIndex] || scanInfo.hasSubquery[lparenIndex]) {
+            return true;
+        }
+        if (config.getCaseWhenWrap() != SelectColumnsMode.NEVER && scanInfo.hasCase[lparenIndex]) {
             return true;
         }
         if (isWindowOverParen(tokens, lparenIndex)) {
@@ -1757,6 +1887,100 @@ public final class SqlFormatterEngine {
         renderLinesInternal(lines, allScopes, config, false);
     }
 
+    private List<LogicalLine> wrapCaseThenLines(List<LogicalLine> lines,
+                                                List<ScopeState> allScopes,
+                                                ResolvedFormatConfig config) {
+        Map<Integer, Integer> scopeRiverWidth = computeScopeRiverWidths(lines, config);
+        int maxLen = config.getMaxLineLength();
+        Set<Integer> framesToBreak = new HashSet<>();
+        for (LogicalLine line : lines) {
+            if (line.caseBranchFrame == null || line.caseThenIsNestedCase || line.caseThenTokenIdx <= 0) {
+                continue;
+            }
+            int prefixLen = computeRenderedPrefixLength(line, config, scopeRiverWidth);
+            int lineLen = prefixLen + joinBodyTokens(line.bodyTokens).length();
+            if (lineLen > maxLen) {
+                framesToBreak.add(line.caseBranchFrame.id);
+            }
+        }
+        if (framesToBreak.isEmpty()) {
+            return lines;
+        }
+        List<LogicalLine> result = new ArrayList<>(lines.size());
+        for (LogicalLine line : lines) {
+            if (line.caseBranchFrame != null
+                && !line.caseThenIsNestedCase
+                && line.caseThenTokenIdx > 0
+                && line.caseThenTokenIdx < line.bodyTokens.size()
+                && framesToBreak.contains(line.caseBranchFrame.id)) {
+                int splitIdx = line.caseThenTokenIdx;
+                LogicalLine head = new LogicalLine(
+                    line.scope, line.baseIndentLevel, line.relativeIndentLevel, line.kind, line.clause, line.leadingKeyword, line.leadingComma
+                );
+                head.foreachIndentLevel = line.foreachIndentLevel;
+                head.initialParenDepth = line.initialParenDepth;
+                head.attachToOpenParen = line.attachToOpenParen;
+                head.closeScope = line.closeScope;
+                head.caseBranchFrame = line.caseBranchFrame;
+                head.caseBodyLine = true;
+                head.bodyTokens.addAll(line.bodyTokens.subList(0, splitIdx));
+                result.add(head);
+
+                LogicalLine tail = new LogicalLine(
+                    line.scope,
+                    line.baseIndentLevel,
+                    line.caseBranchFrame.baseRelIndent + 2,
+                    LineKind.CONTINUATION,
+                    line.clause,
+                    null,
+                    null
+                );
+                tail.foreachIndentLevel = line.foreachIndentLevel;
+                tail.initialParenDepth = computeParenDepthAt(line.bodyTokens, line.initialParenDepth, splitIdx);
+                tail.caseBodyLine = true;
+                tail.bodyTokens.addAll(line.bodyTokens.subList(splitIdx, line.bodyTokens.size()));
+                result.add(tail);
+
+                relocateScopesOpenedOnLine(allScopes, line, head, tail, splitIdx, config, scopeRiverWidth);
+            } else {
+                result.add(line);
+            }
+        }
+        return result;
+    }
+
+    private static void relocateScopesOpenedOnLine(List<ScopeState> allScopes,
+                                                   LogicalLine original,
+                                                   LogicalLine head,
+                                                   LogicalLine tail,
+                                                   int splitIdx,
+                                                   ResolvedFormatConfig config,
+                                                   Map<Integer, Integer> scopeRiverWidth) {
+        for (ScopeState s : allScopes) {
+            if (s.openLine == original) {
+                if (s.openParenTokenIdx < head.bodyTokens.size()) {
+                    s.openLine = head;
+                } else {
+                    s.openLine = tail;
+                    s.openParenTokenIdx = Math.max(0, s.openParenTokenIdx - splitIdx);
+                    s.openParenOrdinal = countLparens(tail.bodyTokens.subList(0, Math.min(s.openParenTokenIdx, tail.bodyTokens.size())));
+                    int tailPrefix = computeRenderedPrefixLength(tail, config, scopeRiverWidth);
+                    int tokenOffset = findTokenCharOffsetInBody(
+                        tail.bodyTokens, joinBodyTokens(tail.bodyTokens), s.openParenTokenIdx
+                    );
+                    if (tokenOffset >= 0) {
+                        int indentWidth = Math.max(1, config.indentDisplayWidth());
+                        int tailLineStartCol = tail.scope.resolvedBaseVisualCol + tail.relativeIndentLevel * indentWidth;
+                        int updatedOpenCol = tailPrefix + tokenOffset;
+                        s.resolvedBaseVisualCol = computeChildBaseVisualCol(
+                            config.getParenOpenAlignment(), tailLineStartCol, updatedOpenCol, indentWidth
+                        );
+                    }
+                }
+            }
+        }
+    }
+
     private List<LogicalLine> wrapLongLines(List<LogicalLine> lines,
                                             List<ScopeState> allScopes,
                                             ResolvedFormatConfig config,
@@ -1775,6 +1999,10 @@ public final class SqlFormatterEngine {
         List<LogicalLine> result = new ArrayList<>(lines.size());
         for (LogicalLine line : lines) {
             if (line.kind == LineKind.BLOCK_MARKER || line.kind == LineKind.DYNAMIC_TAG || line.bodyTokens.size() <= 1) {
+                result.add(line);
+                continue;
+            }
+            if (line.caseBodyLine && config.getCaseWhenWrap() != SelectColumnsMode.NEVER) {
                 result.add(line);
                 continue;
             }
@@ -1838,29 +2066,7 @@ public final class SqlFormatterEngine {
             tail.initialParenDepth = computeParenDepthAt(line.bodyTokens, line.initialParenDepth, splitIdx);
             tail.bodyTokens.addAll(line.bodyTokens.subList(splitIdx, line.bodyTokens.size()));
 
-            for (ScopeState s : allScopes) {
-                if (s.openLine == line) {
-                    if (s.openParenTokenIdx < head.bodyTokens.size()) {
-                        s.openLine = head;
-                    } else {
-                        s.openLine = tail;
-                        s.openParenTokenIdx = Math.max(0, s.openParenTokenIdx - splitIdx);
-                        s.openParenOrdinal = countLparens(tail.bodyTokens.subList(0, Math.min(s.openParenTokenIdx, tail.bodyTokens.size())));
-                        int tailPrefix = computeRenderedPrefixLength(tail, config, scopeRiverWidth);
-                        int tokenOffset = findTokenCharOffsetInBody(
-                            tail.bodyTokens, joinBodyTokens(tail.bodyTokens), s.openParenTokenIdx
-                        );
-                        if (tokenOffset >= 0) {
-                            int indentWidth = Math.max(1, config.indentDisplayWidth());
-                            int tailLineStartCol = tail.scope.resolvedBaseVisualCol + tail.relativeIndentLevel * indentWidth;
-                            int updatedOpenCol = tailPrefix + tokenOffset;
-                            s.resolvedBaseVisualCol = computeChildBaseVisualCol(
-                                config.getParenOpenAlignment(), tailLineStartCol, updatedOpenCol, indentWidth
-                            );
-                        }
-                    }
-                }
-            }
+            relocateScopesOpenedOnLine(allScopes, line, head, tail, splitIdx, config, scopeRiverWidth);
 
             // Recursively wrap tail if still too long
             result.addAll(wrapLongLinesInternal(List.of(tail), allScopes, config, insertMaxLen, selectMaxLen, scopeRiverWidth));

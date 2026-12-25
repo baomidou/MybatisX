@@ -37,7 +37,7 @@ public final class ConfigLoader {
         "majorClauses", "selectColumns", "selectWidthMode", "selectMaxLineLength",
         "insertColumns", "insertWidthMode", "insertMaxLineLength",
         "commaPosition", "joinBreak", "joinOnNewLine", "logicalOperator", "subqueryNewline", "windowOverWrap",
-        "functionCallWrap"
+        "functionCallWrap", "caseWhenWrap"
     );
     private static final Set<String> ALIGNMENT_KEYS = Set.of(
         "keywords", "aliases", "operators", "parenOpen", "parenClose"
@@ -56,7 +56,7 @@ public final class ConfigLoader {
         "style.newlines.insertWidthMode", "style.newlines.insertMaxLineLength", "style.newlines.commaPosition",
         "style.newlines.joinBreak", "style.newlines.joinOnNewLine", "style.newlines.logicalOperator",
         "style.newlines.subqueryNewline", "style.newlines.windowOverWrap",
-        "style.newlines.functionCallWrap",
+        "style.newlines.functionCallWrap", "style.newlines.caseWhenWrap",
         "style.alignment.keywords", "style.alignment.aliases", "style.alignment.operators",
         "style.alignment.parenOpen", "style.alignment.parenClose",
         "mybatis.preservePlaceholders", "mybatis.formatDynamicTags", "mybatis.dynamicTagAlignment",
@@ -449,6 +449,12 @@ public final class ConfigLoader {
                 asString(map.get("functionCallWrap"), "style.newlines.functionCallWrap"),
                 null,
                 "style.newlines.functionCallWrap"));
+        }
+        if (map.containsKey("caseWhenWrap")) {
+            n.setCaseWhenWrap(SelectColumnsMode.fromString(
+                asString(map.get("caseWhenWrap"), "style.newlines.caseWhenWrap"),
+                null,
+                "style.newlines.caseWhenWrap"));
         }
         if (map.containsKey("functionCallMaxLength")) {
             // Deprecated: functionCallWrap AUTO now uses style.maxLineLength directly; ignore silently for compatibility

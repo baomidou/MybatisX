@@ -54,6 +54,7 @@ public class SqlFormatterSettingsState implements Serializable {
     private Boolean subqueryNewline;
     private String windowOverWrap;
     private String functionCallWrap;
+    private String caseWhenWrap;
     private String keywordAlignment;
     private Boolean alignAliases;
     private Boolean alignOperators;
@@ -265,6 +266,14 @@ public class SqlFormatterSettingsState implements Serializable {
         this.functionCallWrap = functionCallWrap;
     }
 
+    public String getCaseWhenWrap() {
+        return caseWhenWrap;
+    }
+
+    public void setCaseWhenWrap(String caseWhenWrap) {
+        this.caseWhenWrap = caseWhenWrap;
+    }
+
     public String getKeywordAlignment() {
         return keywordAlignment;
     }
@@ -427,6 +436,7 @@ public class SqlFormatterSettingsState implements Serializable {
         newlines.setSubqueryNewline(subqueryNewline);
         newlines.setWindowOverWrap(safeEnum(windowOverWrap, SelectColumnsMode.class));
         newlines.setFunctionCallWrap(safeEnum(functionCallWrap, SelectColumnsMode.class));
+        newlines.setCaseWhenWrap(safeEnum(caseWhenWrap, SelectColumnsMode.class));
 
         SqlFormatterConfig.AlignmentConfig alignment = style.getAlignment();
         alignment.setKeywords(safeEnum(keywordAlignment, KeywordAlignment.class));
@@ -486,6 +496,7 @@ public class SqlFormatterSettingsState implements Serializable {
         this.subqueryNewline = diff(resolved.isSubqueryNewline(), baseline.isSubqueryNewline());
         this.windowOverWrap = diffEnumName(resolved.getWindowOverWrap(), baseline.getWindowOverWrap());
         this.functionCallWrap = diffEnumName(resolved.getFunctionCallWrap(), baseline.getFunctionCallWrap());
+        this.caseWhenWrap = diffEnumName(resolved.getCaseWhenWrap(), baseline.getCaseWhenWrap());
         this.keywordAlignment = diffEnumName(resolved.getKeywordAlignment(), baseline.getKeywordAlignment());
         this.alignAliases = diff(resolved.isAlignAliases(), baseline.isAlignAliases());
         this.alignOperators = diff(resolved.isAlignOperators(), baseline.isAlignOperators());
@@ -532,6 +543,7 @@ public class SqlFormatterSettingsState implements Serializable {
         copy.subqueryNewline = this.subqueryNewline;
         copy.windowOverWrap = this.windowOverWrap;
         copy.functionCallWrap = this.functionCallWrap;
+        copy.caseWhenWrap = this.caseWhenWrap;
         copy.keywordAlignment = this.keywordAlignment;
         copy.alignAliases = this.alignAliases;
         copy.alignOperators = this.alignOperators;
@@ -650,6 +662,7 @@ public class SqlFormatterSettingsState implements Serializable {
             && Objects.equals(subqueryNewline, that.subqueryNewline)
             && Objects.equals(windowOverWrap, that.windowOverWrap)
             && Objects.equals(functionCallWrap, that.functionCallWrap)
+            && Objects.equals(caseWhenWrap, that.caseWhenWrap)
             && Objects.equals(keywordAlignment, that.keywordAlignment)
             && Objects.equals(alignAliases, that.alignAliases)
             && Objects.equals(alignOperators, that.alignOperators)
@@ -673,7 +686,7 @@ public class SqlFormatterSettingsState implements Serializable {
             dialect, preset, indentSize, useTabs, maxLineLength, preserveBlankLines,
             keywordCase, functionCase, dataTypeCase, identifierCase,
             majorClauses, selectColumns, selectWidthMode, selectMaxLineLength, insertColumns, insertWidthMode, insertMaxLineLength, commaPosition, joinBreak,
-            joinOnNewLine, logicalOperator, subqueryNewline, windowOverWrap, functionCallWrap,
+            joinOnNewLine, logicalOperator, subqueryNewline, windowOverWrap, functionCallWrap, caseWhenWrap,
             keywordAlignment, alignAliases, alignOperators, parenOpenAlignment, parenCloseAlignment, semicolon,
             preservePlaceholders, formatDynamicTags, dynamicTagAlignment, branchTagBodyIndent, containerTagBodyIndent,
             formatAnnotationSql, annotationSqlStyle,

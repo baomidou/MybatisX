@@ -184,6 +184,7 @@ public class SqlFormatterConfig {
         boolean subqueryNewline = pick(n == null ? null : n.getSubqueryNewline(), baseline.subqueryNewline);
         SelectColumnsMode windowOverWrap = pick(n == null ? null : n.getWindowOverWrap(), baseline.windowOverWrap);
         SelectColumnsMode functionCallWrap = pick(n == null ? null : n.getFunctionCallWrap(), baseline.functionCallWrap);
+        SelectColumnsMode caseWhenWrap = pick(n == null ? null : n.getCaseWhenWrap(), baseline.caseWhenWrap);
 
         AlignmentConfig a = effectiveStyle.getAlignment();
         KeywordAlignment keywordAlignment = pick(a == null ? null : a.getKeywords(), baseline.keywordAlignment);
@@ -239,6 +240,7 @@ public class SqlFormatterConfig {
             subqueryNewline,
             windowOverWrap,
             functionCallWrap,
+            caseWhenWrap,
             keywordAlignment,
             alignAliases,
             alignOperators,
@@ -326,6 +328,7 @@ public class SqlFormatterConfig {
         sb.append("    subqueryNewline: ").append(resolved.isSubqueryNewline()).append('\n');
         sb.append("    windowOverWrap: ").append(resolved.getWindowOverWrap().name()).append('\n');
         sb.append("    functionCallWrap: ").append(resolved.getFunctionCallWrap().name()).append('\n');
+        sb.append("    caseWhenWrap: ").append(resolved.getCaseWhenWrap().name()).append('\n');
         sb.append("  alignment:\n");
         sb.append("    keywords: ").append(resolved.getKeywordAlignment().name()).append('\n');
         sb.append("    aliases: ").append(resolved.isAlignAliases()).append('\n');
@@ -448,6 +451,7 @@ public class SqlFormatterConfig {
         final boolean subqueryNewline;
         final SelectColumnsMode windowOverWrap;
         final SelectColumnsMode functionCallWrap;
+        final SelectColumnsMode caseWhenWrap;
         final KeywordAlignment keywordAlignment;
         final boolean alignAliases;
         final boolean alignOperators;
@@ -466,6 +470,7 @@ public class SqlFormatterConfig {
                          boolean joinOnNewLine, OperatorPosition logicalOperator,
                          boolean subqueryNewline, SelectColumnsMode windowOverWrap,
                          SelectColumnsMode functionCallWrap,
+                         SelectColumnsMode caseWhenWrap,
                          KeywordAlignment keywordAlignment,
                          boolean alignAliases, boolean alignOperators,
                          ParenOpenAlignment parenOpenAlignment,
@@ -492,6 +497,7 @@ public class SqlFormatterConfig {
             this.subqueryNewline = subqueryNewline;
             this.windowOverWrap = windowOverWrap;
             this.functionCallWrap = functionCallWrap;
+            this.caseWhenWrap = caseWhenWrap;
             this.keywordAlignment = keywordAlignment;
             this.alignAliases = alignAliases;
             this.alignOperators = alignOperators;
@@ -507,7 +513,7 @@ public class SqlFormatterConfig {
                     CaseOption.UPPER, CaseOption.UPPER, CaseOption.UPPER, CaseOption.PRESERVE,
                     true, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 120, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 120, CommaPosition.AFTER,
                     true, false, OperatorPosition.AFTER, false, SelectColumnsMode.NEVER,
-                    SelectColumnsMode.AUTO,
+                    SelectColumnsMode.AUTO, SelectColumnsMode.AUTO,
                     KeywordAlignment.NONE, false, false, ParenOpenAlignment.LINE_START_INDENT, ParenCloseAlignment.LINE_START, SemicolonMode.PRESERVE
                 );
                 case ALIGNED -> new Baseline(
@@ -515,7 +521,7 @@ public class SqlFormatterConfig {
                     CaseOption.UPPER, CaseOption.UPPER, CaseOption.UPPER, CaseOption.PRESERVE,
                     true, SelectColumnsMode.ALWAYS, InsertWidthMode.ADAPTIVE, 100, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 100, CommaPosition.BEFORE,
                     true, true, OperatorPosition.BEFORE, true, SelectColumnsMode.NEVER,
-                    SelectColumnsMode.AUTO,
+                    SelectColumnsMode.AUTO, SelectColumnsMode.AUTO,
                     KeywordAlignment.RIGHT, true, true, ParenOpenAlignment.LINE_START_INDENT, ParenCloseAlignment.LINE_START, SemicolonMode.PRESERVE
                 );
                 case STANDARD -> new Baseline(
@@ -523,7 +529,7 @@ public class SqlFormatterConfig {
                     CaseOption.UPPER, CaseOption.UPPER, CaseOption.UPPER, CaseOption.PRESERVE,
                     true, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 100, SelectColumnsMode.AUTO, InsertWidthMode.ADAPTIVE, 100, CommaPosition.AFTER,
                     true, false, OperatorPosition.BEFORE, true, SelectColumnsMode.NEVER,
-                    SelectColumnsMode.AUTO,
+                    SelectColumnsMode.AUTO, SelectColumnsMode.AUTO,
                     KeywordAlignment.NONE, false, false, ParenOpenAlignment.LINE_START_INDENT, ParenCloseAlignment.LINE_START, SemicolonMode.PRESERVE
                 );
             };
@@ -761,6 +767,7 @@ public class SqlFormatterConfig {
         private Boolean subqueryNewline;
         private SelectColumnsMode windowOverWrap;
         private SelectColumnsMode functionCallWrap;
+        private SelectColumnsMode caseWhenWrap;
 
         public Boolean getMajorClauses() {
             return majorClauses;
@@ -888,6 +895,15 @@ public class SqlFormatterConfig {
             return this;
         }
 
+        public SelectColumnsMode getCaseWhenWrap() {
+            return caseWhenWrap;
+        }
+
+        public NewlinesConfig setCaseWhenWrap(SelectColumnsMode caseWhenWrap) {
+            this.caseWhenWrap = caseWhenWrap;
+            return this;
+        }
+
         public void mergeFrom(NewlinesConfig override) {
             if (override == null) return;
             if (override.majorClauses != null) this.majorClauses = override.majorClauses;
@@ -904,6 +920,7 @@ public class SqlFormatterConfig {
             if (override.subqueryNewline != null) this.subqueryNewline = override.subqueryNewline;
             if (override.windowOverWrap != null) this.windowOverWrap = override.windowOverWrap;
             if (override.functionCallWrap != null) this.functionCallWrap = override.functionCallWrap;
+            if (override.caseWhenWrap != null) this.caseWhenWrap = override.caseWhenWrap;
         }
 
         public NewlinesConfig copy() {
@@ -922,6 +939,7 @@ public class SqlFormatterConfig {
             copy.subqueryNewline = this.subqueryNewline;
             copy.windowOverWrap = this.windowOverWrap;
             copy.functionCallWrap = this.functionCallWrap;
+            copy.caseWhenWrap = this.caseWhenWrap;
             return copy;
         }
     }
@@ -1123,6 +1141,7 @@ public class SqlFormatterConfig {
         private final boolean subqueryNewline;
         private final SelectColumnsMode windowOverWrap;
         private final SelectColumnsMode functionCallWrap;
+        private final SelectColumnsMode caseWhenWrap;
         private final KeywordAlignment keywordAlignment;
         private final boolean alignAliases;
         private final boolean alignOperators;
@@ -1162,6 +1181,7 @@ public class SqlFormatterConfig {
                                     boolean subqueryNewline,
                                     SelectColumnsMode windowOverWrap,
                                     SelectColumnsMode functionCallWrap,
+                                    SelectColumnsMode caseWhenWrap,
                                     KeywordAlignment keywordAlignment,
                                     boolean alignAliases,
                                     boolean alignOperators,
@@ -1200,6 +1220,7 @@ public class SqlFormatterConfig {
             this.subqueryNewline = subqueryNewline;
             this.windowOverWrap = windowOverWrap;
             this.functionCallWrap = functionCallWrap;
+            this.caseWhenWrap = caseWhenWrap;
             this.keywordAlignment = keywordAlignment;
             this.alignAliases = alignAliases;
             this.alignOperators = alignOperators;
@@ -1331,6 +1352,10 @@ public class SqlFormatterConfig {
             return functionCallWrap;
         }
 
+        public SelectColumnsMode getCaseWhenWrap() {
+            return caseWhenWrap;
+        }
+
         public KeywordAlignment getKeywordAlignment() {
             return keywordAlignment;
         }
@@ -1401,7 +1426,7 @@ public class SqlFormatterConfig {
                 keywordCase, functionCase, dataTypeCase, identifierCase,
                 majorClauses, selectColumns, selectWidthMode, selectMaxLineLength, insertColumns, insertWidthMode, insertMaxLineLength,
                 commaPosition, joinBreak, joinOnNewLine, logicalOperator, subqueryNewline, windowOverWrap,
-                functionCallWrap,
+                functionCallWrap, caseWhenWrap,
                 keywordAlignment, alignAliases, alignOperators, parenOpenAlignment, parenCloseAlignment,
                 target, preservePlaceholders, formatDynamicTags, dynamicTagAlignment,
                 branchTagBodyIndent, containerTagBodyIndent,
