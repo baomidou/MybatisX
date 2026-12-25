@@ -23,6 +23,8 @@ import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
 import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
 import com.baomidou.plugin.idea.mybatisx.highlight.XmlAndMyBatisSqlEditorHighlighter;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSyntaxError;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSyntaxValidator;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.ui.HelpTutorialButton;
 import java.util.Locale;
@@ -34,10 +36,18 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.editor.EditorSettings;
 import com.intellij.openapi.editor.ScrollType;
+import com.intellij.openapi.editor.colors.CodeInsightColors;
 import com.intellij.openapi.editor.colors.EditorColorsManager;
 import com.intellij.openapi.editor.colors.EditorColorsScheme;
 import com.intellij.openapi.editor.colors.EditorFontType;
 import com.intellij.openapi.editor.ex.EditorEx;
+import com.intellij.openapi.editor.markup.EffectType;
+import com.intellij.openapi.editor.markup.HighlighterLayer;
+import com.intellij.openapi.editor.markup.HighlighterTargetArea;
+import com.intellij.openapi.editor.markup.MarkupModel;
+import com.intellij.openapi.editor.markup.RangeHighlighter;
+import com.intellij.openapi.editor.markup.TextAttributes;
+import com.intellij.ui.JBColor;
 import com.intellij.openapi.util.text.StringUtilRt;
 import com.intellij.openapi.ide.CopyPasteManager;
 import com.intellij.openapi.project.Project;
@@ -278,6 +288,8 @@ public class SqlFormatterSettingsPanel {
     private final JBScrollPane previewScroll;
     private final @Nullable EditorEx previewSourceEditor;
     private final @Nullable EditorEx previewEditor;
+    private final List<RangeHighlighter> previewSourceErrorHighlighters = new ArrayList<>();
+    private final List<RangeHighlighter> previewFormattedErrorHighlighters = new ArrayList<>();
     private final JPanel previewPanel;
     private final AtomicLong previewGeneration = new AtomicLong();
     private final ExecutorService previewExecutor = Executors.newSingleThreadExecutor(r -> {
@@ -511,6 +523,9 @@ public class SqlFormatterSettingsPanel {
 
     public void setSqlSyntaxValidationEnabled(boolean enabled) {
         enableSqlSyntaxValidationCheckBox.setSelected(enabled);
+        if (!updatingUi) {
+            updatePreview();
+        }
     }
 
     private JPanel buildBasicPanel() {
@@ -636,6 +651,7 @@ public class SqlFormatterSettingsPanel {
 
         formatDynamicTagsCheckBox.addActionListener(previewTrigger);
         formatAnnotationSqlCheckBox.addActionListener(previewTrigger);
+        enableSqlSyntaxValidationCheckBox.addActionListener(previewTrigger);
         previewModeCombo.addActionListener(e -> {
             if (!updatingUi) {
                 loadPreviewSample((PreviewMode) previewModeCombo.getSelectedItem());
@@ -990,11 +1006,15 @@ public class SqlFormatterSettingsPanel {
         final Integer previewAdaptiveWidth;
         final PreviewMode selectedPreviewMode = (PreviewMode) previewModeCombo.getSelectedItem();
         final String previewSource = getPreviewSourceText();
+        final boolean syntaxValidationEnabled = enableSqlSyntaxValidationCheckBox.isSelected();
+        final SqlDialect previewDialect = resolvePreviewDialect();
         try {
             cfg = toSqlFormatterConfig();
             previewAdaptiveWidth = computePreviewAdaptiveColumns();
         } catch (RuntimeException ex) {
             setPreviewText(previewEditor, previewArea, MybatisXBundle.message("sqlFormatter.preview.invalidConfig", ex.getMessage()));
+            clearPreviewErrorHighlighters(previewSourceEditor, previewSourceErrorHighlighters);
+            clearPreviewErrorHighlighters(previewEditor, previewFormattedErrorHighlighters);
             return;
         }
         long generation = previewGeneration.incrementAndGet();
@@ -1027,13 +1047,23 @@ public class SqlFormatterSettingsPanel {
             } catch (RuntimeException ex) {
                 resultText = MybatisXBundle.message("sqlFormatter.preview.invalidConfig", ex.getMessage());
             }
+            List<SqlSyntaxError> sourceErrors = List.of();
+            List<SqlSyntaxError> formattedErrors = List.of();
+            if (syntaxValidationEnabled && !disposed && generation == previewGeneration.get()) {
+                sourceErrors = SqlSyntaxValidator.validateDocumentText(previewSource, previewDialect);
+                formattedErrors = SqlSyntaxValidator.validateDocumentText(resultText, previewDialect);
+            }
             if (disposed || generation != previewGeneration.get()) {
                 return;
             }
             final String textToApply = resultText;
+            final List<SqlSyntaxError> finalSourceErrors = sourceErrors;
+            final List<SqlSyntaxError> finalFormattedErrors = formattedErrors;
             SwingUtilities.invokeLater(() -> {
                 if (!disposed && generation == previewGeneration.get()) {
                     setPreviewText(previewEditor, previewArea, textToApply);
+                    applyPreviewErrorHighlighters(previewSourceEditor, previewSourceErrorHighlighters, finalSourceErrors);
+                    applyPreviewErrorHighlighters(previewEditor, previewFormattedErrorHighlighters, finalFormattedErrors);
                 }
             });
         });
@@ -1063,9 +1093,11 @@ public class SqlFormatterSettingsPanel {
         previewDebounceTimer.stop();
         previewExecutor.shutdownNow();
         if (previewSourceEditor != null && !previewSourceEditor.isDisposed()) {
+            clearPreviewErrorHighlighters(previewSourceEditor, previewSourceErrorHighlighters);
             EditorFactory.getInstance().releaseEditor(previewSourceEditor);
         }
         if (previewEditor != null && !previewEditor.isDisposed()) {
+            clearPreviewErrorHighlighters(previewEditor, previewFormattedErrorHighlighters);
             EditorFactory.getInstance().releaseEditor(previewEditor);
         }
     }
@@ -1116,6 +1148,55 @@ public class SqlFormatterSettingsPanel {
             return previewSourceEditor.getDocument().getText();
         }
         return previewSourceArea.getText();
+    }
+
+    private static void clearPreviewErrorHighlighters(@Nullable EditorEx editor,
+                                                      @NotNull List<RangeHighlighter> tracked) {
+        if (editor != null && !editor.isDisposed()) {
+            MarkupModel markup = editor.getMarkupModel();
+            for (RangeHighlighter highlighter : tracked) {
+                if (highlighter.isValid()) {
+                    markup.removeHighlighter(highlighter);
+                }
+            }
+        }
+        tracked.clear();
+    }
+
+    private static void applyPreviewErrorHighlighters(@Nullable EditorEx editor,
+                                                      @NotNull List<RangeHighlighter> tracked,
+                                                      @NotNull List<SqlSyntaxError> errors) {
+        clearPreviewErrorHighlighters(editor, tracked);
+        if (editor == null || editor.isDisposed() || errors.isEmpty()) {
+            return;
+        }
+        Document doc = editor.getDocument();
+        int docLen = doc.getTextLength();
+        if (docLen == 0) {
+            return;
+        }
+        EditorColorsScheme scheme = editor.getColorsScheme();
+        TextAttributes base = scheme.getAttributes(CodeInsightColors.ERRORS_ATTRIBUTES);
+        java.awt.Color errorColor = base != null && base.getEffectColor() != null ? base.getEffectColor() : JBColor.RED;
+        TextAttributes waveAttrs = new TextAttributes();
+        waveAttrs.setEffectType(EffectType.WAVE_UNDERSCORE);
+        waveAttrs.setEffectColor(errorColor);
+        waveAttrs.setErrorStripeColor(errorColor);
+
+        MarkupModel markup = editor.getMarkupModel();
+        for (SqlSyntaxError error : errors) {
+            int start = Math.max(0, Math.min(error.startOffset(), docLen - 1));
+            int end = Math.max(start + 1, Math.min(error.endOffset(), docLen));
+            RangeHighlighter highlighter = markup.addRangeHighlighter(
+                start,
+                end,
+                HighlighterLayer.ERROR,
+                waveAttrs,
+                HighlighterTargetArea.EXACT_RANGE
+            );
+            highlighter.setErrorStripeTooltip(error.message());
+            tracked.add(highlighter);
+        }
     }
 
     private static void setPreviewText(@Nullable EditorEx editor, @NotNull JBTextArea fallback, @Nullable String text) {

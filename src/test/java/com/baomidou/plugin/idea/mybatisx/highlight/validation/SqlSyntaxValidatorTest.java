@@ -103,6 +103,31 @@ public class SqlSyntaxValidatorTest {
     }
 
     @Test
+    public void validatesPreviewMapperXmlAndMapsOffsets() {
+        String mapperXml = """
+            <mapper namespace="com.example.UserMapper">
+                <select id="findUsers" resultType="com.example.User">
+                    SELECT u.1234if1d, u.created_at
+                    FROMx t_user u
+                </select>
+            </mapper>
+            """;
+        List<SqlSyntaxError> errors = SqlSyntaxValidator.validateDocumentText(mapperXml, BuiltInDialects.find("mysql"));
+        assertFalse("Expected syntax error in mapper preview XML", errors.isEmpty());
+        SqlSyntaxError err = errors.get(0);
+        assertTrue(err.startOffset() >= 0 && err.endOffset() <= mapperXml.length());
+        assertTrue(err.endOffset() > err.startOffset());
+
+        String scriptXml = "<script>SELECT * FORM t_user</script>";
+        List<SqlSyntaxError> scriptErrors = SqlSyntaxValidator.validateDocumentText(scriptXml, BuiltInDialects.find("mysql"));
+        assertFalse("Expected syntax error in <script> preview XML", scriptErrors.isEmpty());
+
+        String bareSelect = "<select id=\"q\">SELECT * FORM t_user</select>";
+        List<SqlSyntaxError> bareErrors = SqlSyntaxValidator.validateDocumentText(bareSelect, BuiltInDialects.find("mysql"));
+        assertFalse("Expected syntax error in bare <select> preview XML", bareErrors.isEmpty());
+    }
+
+    @Test
     public void reportsUnclosedMybatisPlaceholder() {
         String unclosedHash = "SELECT * FROM user WHERE id = #{id";
         List<SqlSyntaxError> hashErrors = SqlSyntaxValidator.validateStatement(unclosedHash, BuiltInDialects.ansi());

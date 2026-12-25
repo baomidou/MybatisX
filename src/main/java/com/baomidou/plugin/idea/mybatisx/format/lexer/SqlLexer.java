@@ -772,6 +772,14 @@ public final class SqlLexer {
                     }
                 }
             }
+            // Keep malformed digit-prefixed identifiers (e.g. u.1234if1d) intact instead of
+            // splitting them into NUMBER_LITERAL + IDENTIFIER and inserting a space when formatting.
+            if (pos < len && isWordPart(src.charAt(pos))) {
+                while (pos < len && isWordPart(src.charAt(pos))) {
+                    pos++;
+                }
+                return new SqlToken(SqlTokenType.IDENTIFIER, src.substring(start, pos), blankLineBefore);
+            }
             return new SqlToken(SqlTokenType.NUMBER_LITERAL, src.substring(start, pos), blankLineBefore);
         }
 

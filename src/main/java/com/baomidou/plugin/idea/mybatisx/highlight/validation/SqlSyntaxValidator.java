@@ -95,6 +95,95 @@ public final class SqlSyntaxValidator {
     }
 
     /**
+     * Validates a Mapper XML snippet, {@code <script>...</script>} annotation SQL, bare statement tag,
+     * or plain SQL text and returns errors with offsets mapped back to {@code text}.
+     * Intended for live preview editors that do not have an attached {@code PsiFile}.
+     */
+    public static @NotNull List<SqlSyntaxError> validateDocumentText(@Nullable String text,
+                                                                     @Nullable SqlDialect dialect) {
+        if (text == null || text.isBlank()) {
+            return List.of();
+        }
+        String trimmed = text.trim();
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (lower.contains("<mapper")) {
+            MybatisXmlScanner.ScanResult scan = new MybatisXmlScanner().scanMapperXml(text);
+            if (!scan.isValid()) {
+                return List.of();
+            }
+            return validateStatementNodes(scan.getNodes(), text, 0, dialect);
+        }
+        if (lower.startsWith("<script")) {
+            int openEnd = text.indexOf('>');
+            int closeStart = text.toLowerCase(Locale.ROOT).lastIndexOf("</script");
+            if (openEnd >= 0 && closeStart > openEnd) {
+                int bodyStart = openEnd + 1;
+                String body = text.substring(bodyStart, closeStart);
+                return shiftErrors(validateMybatisXmlStatement(body, dialect), text, bodyStart);
+            }
+            return List.of();
+        }
+        if (lower.startsWith("<select") || lower.startsWith("<insert")
+            || lower.startsWith("<update") || lower.startsWith("<delete")) {
+            String wrapperPrefix = "<mapper>";
+            String wrapped = wrapperPrefix + text + "</mapper>";
+            MybatisXmlScanner.ScanResult scan = new MybatisXmlScanner().scanMapperXml(wrapped);
+            if (!scan.isValid()) {
+                return List.of();
+            }
+            return validateStatementNodes(scan.getNodes(), text, -wrapperPrefix.length(), dialect);
+        }
+        return validateStatement(text, dialect);
+    }
+
+    private static @NotNull List<SqlSyntaxError> validateStatementNodes(@NotNull List<MybatisXmlNode> nodes,
+                                                                        @NotNull String originalText,
+                                                                        int baseShift,
+                                                                        @Nullable SqlDialect dialect) {
+        List<SqlSyntaxError> allErrors = new ArrayList<>();
+        int cursor = 0;
+        for (MybatisXmlNode node : nodes) {
+            if (node.getKind() == MybatisXmlNode.Kind.STATEMENT_ELEMENT && !node.isSelfClosing()) {
+                String tag = node.getTagName() == null ? "" : node.getTagName().toLowerCase(Locale.ROOT);
+                int openLen = node.getOpenTag().length();
+                int bodyLen = 0;
+                for (MybatisXmlNode child : node.getChildren()) {
+                    bodyLen += totalNodeLength(child);
+                }
+                int closeLen = node.getCloseTag() == null ? 0 : node.getCloseTag().length();
+                if ("select".equals(tag) || "insert".equals(tag) || "update".equals(tag) || "delete".equals(tag)) {
+                    int docBodyStart = cursor + openLen + baseShift;
+                    int docBodyEnd = docBodyStart + bodyLen;
+                    if (docBodyStart >= 0 && docBodyEnd <= originalText.length() && docBodyEnd > docBodyStart) {
+                        String body = originalText.substring(docBodyStart, docBodyEnd);
+                        allErrors.addAll(shiftErrors(validateMybatisXmlStatement(body, dialect), originalText, docBodyStart));
+                    }
+                }
+                cursor += openLen + bodyLen + closeLen;
+            } else {
+                cursor += totalNodeLength(node);
+            }
+        }
+        return allErrors;
+    }
+
+    private static @NotNull List<SqlSyntaxError> shiftErrors(@NotNull List<SqlSyntaxError> errors,
+                                                             @NotNull String originalText,
+                                                             int offsetShift) {
+        if (errors.isEmpty() || offsetShift == 0) {
+            return errors;
+        }
+        List<SqlSyntaxError> shifted = new ArrayList<>(errors.size());
+        for (SqlSyntaxError err : errors) {
+            int start = Math.max(0, Math.min(err.startOffset() + offsetShift, originalText.length()));
+            int end = Math.max(start, Math.min(err.endOffset() + offsetShift, originalText.length()));
+            int[] lc = computeLineColumn(originalText, start);
+            shifted.add(new SqlSyntaxError(start, end, lc[0], lc[1], err.message()));
+        }
+        return shifted;
+    }
+
+    /**
      * Maps a {@link SqlDialect} to Druid's corresponding {@link DbType}.
      * Unknown or custom dialects fall back to {@link DbType#mysql} only when explicitly named,
      * otherwise {@link DbType#other} for ANSI-style parsing.

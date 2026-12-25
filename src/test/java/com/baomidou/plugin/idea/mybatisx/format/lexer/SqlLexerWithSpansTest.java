@@ -110,6 +110,18 @@ public class SqlLexerWithSpansTest {
         assertEquals("  ", sql.substring(spans.get(0).start(), spans.get(0).end()));
     }
 
+    @Test
+    public void keepsDigitPrefixedIdentifierIntact() {
+        String sql = "SELECT u.1234if1d FROM t_user u";
+        List<TokenSpan> spans = lexer.tokenizeWithSpans(sql, BuiltInDialects.find("mysql"));
+        assertContiguousAndExact(sql, spans);
+        assertEquals(SqlTokenType.IDENTIFIER, findSpan(sql, spans, "1234if1d").type());
+
+        SqlLexer.LexResult lexResult = lexer.tokenize(sql, BuiltInDialects.find("mysql"), true);
+        assertEquals("1234if1d", lexResult.getTokens().get(3).getText());
+        assertEquals(SqlTokenType.IDENTIFIER, lexResult.getTokens().get(3).getType());
+    }
+
     private static void assertContiguousAndExact(String sql, List<TokenSpan> spans) {
         int cursor = 0;
         StringBuilder rebuilt = new StringBuilder(sql.length());
