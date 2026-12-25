@@ -53,6 +53,7 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
         panel.setSqlFormattingEnabled(settings.isSqlFormatterEnabled());
         panel.setReformatStatementAtCaretOnly(settings.isReformatStatementAtCaretOnly());
         panel.setSqlHighlightingMode(settings.getSqlHighlightingModeOption());
+        panel.setSqlSyntaxValidationEnabled(settings.isSqlSyntaxValidationEnabled());
         return panel.getRootPanel();
     }
 
@@ -64,6 +65,7 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
         return panel.isSqlFormattingEnabled() != settings.isSqlFormatterEnabled()
             || panel.isReformatStatementAtCaretOnly() != settings.isReformatStatementAtCaretOnly()
             || panel.getSqlHighlightingMode() != settings.getSqlHighlightingModeOption()
+            || panel.isSqlSyntaxValidationEnabled() != settings.isSqlSyntaxValidationEnabled()
             || !panel.toSettingsState().normalized().equals(settings.getSqlFormatter().normalized());
     }
 
@@ -80,16 +82,18 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
             String prevDialect = settings.getSqlFormatter().getDialect();
             var prevCustom = settings.getSqlFormatter().getCustomDialects();
             boolean modeChanged = prevMode != nextMode;
+            boolean validationChanged = settings.isSqlSyntaxValidationEnabled() != panel.isSqlSyntaxValidationEnabled();
 
             settings.setEnableSqlFormatter(panel.isSqlFormattingEnabled());
             settings.setReformatStatementAtCaretOnly(panel.isReformatStatementAtCaretOnly());
             settings.setSqlHighlightingModeOption(nextMode);
+            settings.setEnableSqlSyntaxValidation(panel.isSqlSyntaxValidationEnabled());
             settings.getSqlFormatter().applyFrom(cfg);
             settings.getSqlFormatter().setConfigFileOrder(panel.toSettingsState().getConfigFileOrder());
 
             boolean dialectChanged = !Objects.equals(prevDialect, settings.getSqlFormatter().getDialect())
                 || !Objects.equals(prevCustom, settings.getSqlFormatter().getCustomDialects());
-            if (modeChanged || dialectChanged) {
+            if (modeChanged || dialectChanged || validationChanged) {
                 SqlLanguageResolver.invalidateAndRefreshEditors(modeChanged);
             }
         } catch (ConfigValidationException ex) {
@@ -105,6 +109,7 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
             panel.setSqlFormattingEnabled(settings.isSqlFormatterEnabled());
             panel.setReformatStatementAtCaretOnly(settings.isReformatStatementAtCaretOnly());
             panel.setSqlHighlightingMode(settings.getSqlHighlightingModeOption());
+            panel.setSqlSyntaxValidationEnabled(settings.isSqlSyntaxValidationEnabled());
         }
     }
 

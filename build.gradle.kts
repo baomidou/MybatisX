@@ -46,6 +46,7 @@ dependencies {
     implementation("org.mybatis.generator:mybatis-generator-core:1.4.0")
     implementation("org.freemarker:freemarker:2.3.35")
     implementation("com.itranswarp:compiler:1.0")
+    implementation("com.alibaba:druid:1.2.28")
 
     testImplementation("junit:junit:4.13.1")
     testImplementation("commons-io:commons-io:2.22.0")
@@ -93,11 +94,26 @@ val mbgExcludedPrefixes = listOf(
     "META-INF/maven/"
 )
 
+val druidExcludedPrefixes = listOf(
+    "com/alibaba/druid/pool/",
+    "com/alibaba/druid/filter/",
+    "com/alibaba/druid/proxy/",
+    "com/alibaba/druid/stat/",
+    "com/alibaba/druid/support/",
+    "com/alibaba/druid/mock/",
+    "com/alibaba/druid/wall/",
+    "support/",
+    "META-INF/druid/wall/",
+    "tpch/",
+    "META-INF/maven/"
+)
+
 fun excludedPrefixesForNestedJar(entryName: String): List<String> {
     val fileName = entryName.substringAfterLast('/')
     return when {
         fileName.startsWith("freemarker-") -> freemarkerExcludedPrefixes
         fileName.startsWith("mybatis-generator-core-") -> mbgExcludedPrefixes
+        fileName.startsWith("druid-") -> druidExcludedPrefixes
         else -> emptyList()
     }
 }

@@ -78,6 +78,20 @@ public final class SqlLanguageResolver {
     }
 
     /**
+     * Returns {@code true} when Druid-based SQL syntax validation is enabled (default {@code false}).
+     */
+    public static boolean isSqlSyntaxValidationEnabled() {
+        if (ApplicationManager.getApplication() == null) {
+            return false;
+        }
+        try {
+            return MybatisXSettings.getInstance().isSqlSyntaxValidationEnabled();
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    /**
      * Resolves the global {@link SqlDialect} configured in {@link MybatisXSettings} (including custom dialects),
      * cached by value so lexer invocations stay allocation-light and perform zero file I/O.
      */

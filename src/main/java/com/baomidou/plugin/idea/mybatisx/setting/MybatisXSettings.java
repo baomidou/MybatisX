@@ -55,6 +55,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private String sqlHighlightingMode;
     /**
+     * 是否启用 SQL 语法校验（基于 Druid 解析器，默认关闭）
+     */
+    private Boolean enableSqlSyntaxValidation;
+    /**
      * SQL 格式化全局配置
      */
     private SqlFormatterSettingsState sqlFormatter;
@@ -109,6 +113,9 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         }
         if (service.sqlHighlightingMode == null) {
             service.sqlHighlightingMode = com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode.AUTO.name();
+        }
+        if (service.enableSqlSyntaxValidation == null) {
+            service.enableSqlSyntaxValidation = Boolean.FALSE;
         }
         if (service.sqlFormatter == null) {
             service.sqlFormatter = new SqlFormatterSettingsState();
@@ -174,6 +181,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
 
     public boolean isReformatStatementAtCaretOnly() {
         return !Boolean.FALSE.equals(reformatStatementAtCaretOnly);
+    }
+
+    public boolean isSqlSyntaxValidationEnabled() {
+        return Boolean.TRUE.equals(enableSqlSyntaxValidation);
     }
 
     public SqlFormatterSettingsState getSqlFormatter() {

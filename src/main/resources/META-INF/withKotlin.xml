@@ -13,6 +13,8 @@
                         serviceImplementation="com.baomidou.plugin.idea.mybatisx.kotlin.format.KotlinAnnotationSqlFormatterImpl"/>
 
         <multiHostInjector implementation="com.baomidou.plugin.idea.mybatisx.kotlin.injection.KotlinMapperAnnotationInjector"/>
+        <annotator language="kotlin"
+                   implementationClass="com.baomidou.plugin.idea.mybatisx.kotlin.highlight.KotlinMapperAnnotationSqlSyntaxAnnotator"/>
 
         <completion.contributor id="baomidou.KotlinMapperMethodCompletionContributor"
                                 language="kotlin"

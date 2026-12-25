@@ -194,6 +194,11 @@
         <!-- mapper.xml文件 <if test> <foreach collection> 校验 -->
         <annotator language="XML"
                    implementationClass="com.baomidou.plugin.idea.mybatisx.system.annotator.MybatisXmlValidationAnnotator"/>
+        <!-- SQL 语法校验（基于 Druid，默认关闭，在 SQL Formatter 设置中开启） -->
+        <annotator language="XML"
+                   implementationClass="com.baomidou.plugin.idea.mybatisx.highlight.validation.MybatisXmlSqlSyntaxAnnotator"/>
+        <annotator language="JAVA"
+                   implementationClass="com.baomidou.plugin.idea.mybatisx.highlight.validation.MapperJavaAnnotationSqlSyntaxAnnotator"/>
 
         <!-- 应用服务, 必须放在主文件,否则 XmlAndMapperIconProvider 会加载不到-->
         <applicationService id="baomidou.MybatisSetting"

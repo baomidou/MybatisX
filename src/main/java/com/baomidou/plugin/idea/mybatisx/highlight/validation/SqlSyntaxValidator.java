@@ -1,0 +1,633 @@
+package com.baomidou.plugin.idea.mybatisx.highlight.validation;
+
+import com.alibaba.druid.DbType;
+import com.alibaba.druid.sql.ast.SQLStatement;
+import com.alibaba.druid.sql.parser.ParserException;
+import com.alibaba.druid.sql.parser.SQLParserFeature;
+import com.alibaba.druid.sql.parser.SQLParserUtils;
+import com.alibaba.druid.sql.parser.SQLStatementParser;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
+import com.baomidou.plugin.idea.mybatisx.format.mybatis.MybatisXmlNode;
+import com.baomidou.plugin.idea.mybatisx.format.mybatis.MybatisXmlScanner;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Validates complete SQL statements (plain SQL or MyBatis dynamic XML bodies) using Alibaba Druid's
+ * multi-dialect parser and maps reported errors back to original source offsets.
+ * <p>
+ * Pure Java utility (no IntelliJ Platform dependencies) so it can be unit-tested directly.
+ */
+public final class SqlSyntaxValidator {
+
+    private static final String[] WHERE_PREFIX_OVERRIDES = {"AND", "OR"};
+    private static final String[] SET_SUFFIX_OVERRIDES = {","};
+    private static final Set<String> NUMERIC_PARAM_PREV_KEYWORDS = Set.of("LIMIT", "OFFSET", "FETCH");
+
+    private static final Pattern DRUID_POS_PATTERN = Pattern.compile("\\bpos\\s+(\\d+)");
+    private static final Pattern DRUID_LINE_PATTERN = Pattern.compile("\\bline\\s+(\\d+)");
+    private static final Pattern DRUID_COLUMN_PATTERN = Pattern.compile("\\bcolumn\\s+(\\d+)");
+    private static final Pattern XML_ATTR_PATTERN = Pattern.compile("([a-zA-Z_][\\w:-]*)\\s*=\\s*(\"([^\"]*)\"|'([^']*)')");
+
+    private SqlSyntaxValidator() {
+    }
+
+    /**
+     * Validates a plain SQL statement (e.g. from {@code @Select}, {@code @Insert}, {@code @Update}, {@code @Delete}).
+     */
+    public static @NotNull List<SqlSyntaxError> validateStatement(@Nullable String sql, @Nullable SqlDialect dialect) {
+        if (sql == null || sql.isBlank()) {
+            return List.of();
+        }
+        SqlDialect resolved = dialect == null ? BuiltInDialects.ansi() : dialect;
+        MappedSqlBuilder builder = new MappedSqlBuilder(sql.length());
+        List<SqlSyntaxError> errors = new ArrayList<>();
+
+        NormalizeState state = new NormalizeState();
+        normalizeSqlText(sql, 0, false, resolved, builder, errors, state);
+        if (state.skipValidation) {
+            return List.of();
+        }
+        if (!errors.isEmpty()) {
+            return errors;
+        }
+        return parseWithDruid(sql, builder, resolveDbType(resolved));
+    }
+
+    /**
+     * Validates a MyBatis XML statement body (inside {@code <select>}, {@code <insert>}, {@code <update>},
+     * {@code <delete>}, or {@code <script>...</script>}).
+     * <p>
+     * Statements containing {@code <include>} tags are skipped conservatively because the referenced
+     * {@code <sql>} fragment is not expanded here.
+     */
+    public static @NotNull List<SqlSyntaxError> validateMybatisXmlStatement(@Nullable String xmlBody,
+                                                                            @Nullable SqlDialect dialect) {
+        if (xmlBody == null || xmlBody.isBlank()) {
+            return List.of();
+        }
+        MybatisXmlScanner.ScanResult scan = new MybatisXmlScanner().scanSqlFragment(xmlBody);
+        if (!scan.isValid()) {
+            // Malformed XML is already reported by IntelliJ's XML parser; avoid duplicate noisy SQL errors.
+            return List.of();
+        }
+        SqlDialect resolved = dialect == null ? BuiltInDialects.ansi() : dialect;
+        MappedSqlBuilder builder = new MappedSqlBuilder(xmlBody.length());
+        List<SqlSyntaxError> errors = new ArrayList<>();
+        NormalizeState state = new NormalizeState();
+
+        walkXmlNodes(scan.getNodes(), xmlBody, resolved, builder, errors, state);
+        if (state.skipValidation) {
+            return List.of();
+        }
+        if (!errors.isEmpty()) {
+            return errors;
+        }
+        return parseWithDruid(xmlBody, builder, resolveDbType(resolved));
+    }
+
+    /**
+     * Maps a {@link SqlDialect} to Druid's corresponding {@link DbType}.
+     * Unknown or custom dialects fall back to {@link DbType#mysql} only when explicitly named,
+     * otherwise {@link DbType#other} for ANSI-style parsing.
+     */
+    public static @NotNull DbType resolveDbType(@Nullable SqlDialect dialect) {
+        if (dialect == null || dialect.getName() == null || dialect.getName().isBlank()) {
+            return DbType.other;
+        }
+        String canonical = BuiltInDialects.canonicalName(dialect.getName());
+        return switch (canonical) {
+            case "mysql" -> DbType.mysql;
+            case "mariadb" -> DbType.mariadb;
+            case "tidb" -> DbType.tidb;
+            case "postgresql" -> DbType.postgresql;
+            case "sqlserver" -> DbType.sqlserver;
+            case "oracle" -> DbType.oracle;
+            case "sqlite" -> DbType.sqlite;
+            case "bigquery" -> DbType.bigquery;
+            case "snowflake" -> DbType.snowflake;
+            case "clickhouse" -> DbType.clickhouse;
+            case "doris" -> DbType.doris;
+            case "starrocks" -> DbType.starrocks;
+            case "db2" -> DbType.db2;
+            case "h2" -> DbType.h2;
+            case "dm" -> DbType.dm;
+            case "kingbase" -> DbType.kingbase;
+            case "hive" -> DbType.hive;
+            case "presto" -> DbType.presto;
+            case "redshift" -> DbType.redshift;
+            case "gaussdb" -> DbType.gaussdb;
+            default -> {
+                DbType byName = DbType.of(canonical);
+                yield byName != null ? byName : DbType.other;
+            }
+        };
+    }
+
+    private static @NotNull List<SqlSyntaxError> parseWithDruid(@NotNull String originalSource,
+                                                                @NotNull MappedSqlBuilder builder,
+                                                                @NotNull DbType dbType) {
+        String normalized = builder.build();
+        if (normalized.isBlank()) {
+            return List.of();
+        }
+        try {
+            SQLStatementParser parser = SQLParserUtils.createSQLStatementParser(
+                normalized,
+                dbType,
+                SQLParserFeature.KeepComments,
+                SQLParserFeature.EnableSQLBinaryOpExprGroup
+            );
+            List<SQLStatement> statements = parser.parseStatementList();
+            if (statements == null || statements.isEmpty()) {
+                return List.of();
+            }
+            return List.of();
+        } catch (ParserException ex) {
+            String message = ex.getMessage();
+            if (message == null || message.isBlank()) {
+                message = "SQL syntax error";
+            }
+            // Ignore Druid "TODO" exceptions caused by unsupported dialect syntax rather than real user mistakes.
+            if (message.startsWith("TODO")) {
+                return List.of();
+            }
+            return List.of(toSyntaxError(originalSource, builder, normalized, message));
+        } catch (RuntimeException ignored) {
+            // Avoid crashing the IDE daemon on rare internal Druid parser exceptions.
+            return List.of();
+        }
+    }
+
+    private static @NotNull SqlSyntaxError toSyntaxError(@NotNull String originalSource,
+                                                         @NotNull MappedSqlBuilder builder,
+                                                         @NotNull String normalized,
+                                                         @NotNull String rawMessage) {
+        Integer pos = extractInt(DRUID_POS_PATTERN, rawMessage);
+        Integer line = extractInt(DRUID_LINE_PATTERN, rawMessage);
+        Integer column = extractInt(DRUID_COLUMN_PATTERN, rawMessage);
+
+        int normOffset;
+        if (pos != null && pos >= 0 && pos <= normalized.length()) {
+            normOffset = pos;
+        } else if (line != null && column != null) {
+            normOffset = builder.lineColToOffset(line, column);
+        } else {
+            normOffset = Math.max(0, normalized.length() - 1);
+        }
+
+        int[] normSpan = builder.expandTokenSpan(normOffset);
+        int[] origSpan = builder.toOriginalRange(normSpan[0], normSpan[1]);
+        int[] lineCol = computeLineColumn(originalSource, origSpan[0]);
+        String cleanMessage = formatErrorMessage(rawMessage);
+        return new SqlSyntaxError(origSpan[0], origSpan[1], lineCol[0], lineCol[1], cleanMessage);
+    }
+
+    private static @NotNull String formatErrorMessage(@NotNull String rawMessage) {
+        String compact = rawMessage.replace('\r', ' ').replace('\n', ' ').replaceAll("\\s+", " ").trim();
+        if (compact.length() > 220) {
+            return compact.substring(0, 217) + "...";
+        }
+        return compact;
+    }
+
+    private static @Nullable Integer extractInt(@NotNull Pattern pattern, @NotNull String text) {
+        Matcher m = pattern.matcher(text);
+        if (!m.find()) {
+            return null;
+        }
+        try {
+            return Integer.parseInt(m.group(1));
+        } catch (NumberFormatException ignored) {
+            return null;
+        }
+    }
+
+    private static int[] computeLineColumn(@NotNull String source, int offset) {
+        int clamped = Math.max(0, Math.min(offset, source.length()));
+        int line = 1;
+        int col = 1;
+        for (int i = 0; i < clamped; i++) {
+            char c = source.charAt(i);
+            if (c == '\r') {
+                if (i + 1 < clamped && source.charAt(i + 1) == '\n') {
+                    i++;
+                }
+                line++;
+                col = 1;
+            } else if (c == '\n') {
+                line++;
+                col = 1;
+            } else {
+                col++;
+            }
+        }
+        return new int[]{line, col};
+    }
+
+    private static void walkXmlNodes(@NotNull List<MybatisXmlNode> nodes,
+                                     @NotNull String source,
+                                     @NotNull SqlDialect dialect,
+                                     @NotNull MappedSqlBuilder builder,
+                                     @NotNull List<SqlSyntaxError> errors,
+                                     @NotNull NormalizeState state) {
+        for (MybatisXmlNode node : nodes) {
+            if (state.skipValidation) {
+                return;
+            }
+            switch (node.getKind()) {
+                case TEXT, RAW_OUTSIDE -> {
+                    String raw = node.getRawText();
+                    normalizeSqlText(raw, state.cursor, true, dialect, builder, errors, state);
+                    state.cursor += raw.length();
+                }
+                case CDATA_SECTION -> {
+                    String raw = node.getRawText();
+                    int innerStart = raw.startsWith("<![CDATA[") ? 9 : 0;
+                    int innerEnd = raw.endsWith("]]>") ? raw.length() - 3 : raw.length();
+                    if (innerEnd > innerStart) {
+                        String inner = raw.substring(innerStart, innerEnd);
+                        normalizeSqlText(inner, state.cursor + innerStart, false, dialect, builder, errors, state);
+                    }
+                    state.cursor += raw.length();
+                }
+                case XML_COMMENT -> {
+                    String raw = node.getRawText();
+                    builder.ensureWhitespaceSeparator(state.cursor);
+                    state.cursor += raw.length();
+                }
+                case DYNAMIC_ELEMENT, STATEMENT_ELEMENT -> handleXmlElement(node, source, dialect, builder, errors, state);
+            }
+        }
+    }
+
+    private static void handleXmlElement(@NotNull MybatisXmlNode node,
+                                         @NotNull String source,
+                                         @NotNull SqlDialect dialect,
+                                         @NotNull MappedSqlBuilder builder,
+                                         @NotNull List<SqlSyntaxError> errors,
+                                         @NotNull NormalizeState state) {
+        String tag = node.getTagName() == null ? "" : node.getTagName().toLowerCase(Locale.ROOT);
+        int openStart = state.cursor;
+        String openTag = node.getOpenTag();
+        int openEnd = openStart + openTag.length();
+        state.cursor = openEnd;
+
+        if ("include".equals(tag)) {
+            state.skipValidation = true;
+            return;
+        }
+        if ("bind".equals(tag) || "selectkey".equals(tag)) {
+            builder.ensureWhitespaceSeparator(openStart);
+            state.cursor += subtreeLengthWithoutOpen(node);
+            return;
+        }
+
+        if (node.isSelfClosing()) {
+            builder.ensureWhitespaceSeparator(openStart);
+            return;
+        }
+
+        switch (tag) {
+            case "where" -> {
+                builder.ensureWhitespaceSeparator(openStart);
+                int before = builder.length();
+                builder.appendSynthetic("WHERE ", openStart, openEnd);
+                int bodyStart = builder.length();
+                walkXmlNodes(node.getChildren(), source, dialect, builder, errors, state);
+                if (builder.isBlankFrom(bodyStart)) {
+                    // Empty <where> emits nothing at runtime
+                    builder.stripLeadingOverrides(before, new String[]{"WHERE"});
+                } else {
+                    builder.stripLeadingOverrides(bodyStart, WHERE_PREFIX_OVERRIDES);
+                }
+                builder.ensureWhitespaceSeparator(state.cursor);
+            }
+            case "set" -> {
+                builder.ensureWhitespaceSeparator(openStart);
+                int before = builder.length();
+                builder.appendSynthetic("SET ", openStart, openEnd);
+                int bodyStart = builder.length();
+                walkXmlNodes(node.getChildren(), source, dialect, builder, errors, state);
+                if (builder.isBlankFrom(bodyStart)) {
+                    builder.stripLeadingOverrides(before, new String[]{"SET"});
+                } else {
+                    builder.stripTrailingOverrides(bodyStart, SET_SUFFIX_OVERRIDES);
+                }
+                builder.ensureWhitespaceSeparator(state.cursor);
+            }
+            case "trim" -> {
+                String prefix = readXmlAttribute(openTag, "prefix");
+                String suffix = readXmlAttribute(openTag, "suffix");
+                String prefixOverrides = readXmlAttribute(openTag, "prefixOverrides");
+                String suffixOverrides = readXmlAttribute(openTag, "suffixOverrides");
+                builder.ensureWhitespaceSeparator(openStart);
+                int before = builder.length();
+                if (prefix != null && !prefix.isEmpty()) {
+                    builder.appendSynthetic(prefix + " ", openStart, openEnd);
+                }
+                int bodyStart = builder.length();
+                walkXmlNodes(node.getChildren(), source, dialect, builder, errors, state);
+                if (!builder.isBlankFrom(bodyStart)) {
+                    if (prefixOverrides != null && !prefixOverrides.isBlank()) {
+                        builder.stripLeadingOverrides(bodyStart, prefixOverrides.split("\\|"));
+                    }
+                    if (suffixOverrides != null && !suffixOverrides.isBlank()) {
+                        builder.stripTrailingOverrides(bodyStart, suffixOverrides.split("\\|"));
+                    }
+                    if (suffix != null && !suffix.isEmpty()) {
+                        builder.appendSynthetic(" " + suffix, state.cursor, state.cursor + node.getCloseTag().length());
+                    }
+                } else if (prefix != null && !prefix.isEmpty()) {
+                    builder.stripLeadingOverrides(before, new String[]{prefix});
+                }
+                builder.ensureWhitespaceSeparator(state.cursor);
+            }
+            case "choose" -> {
+                // Only emit the first non-empty <when> (or <otherwise>) so mutually exclusive branches
+                // are not concatenated into invalid SQL like "ORDER BY a ORDER BY b".
+                boolean branchEmitted = false;
+                for (MybatisXmlNode child : node.getChildren()) {
+                    String childTag = child.getTagName() == null ? "" : child.getTagName().toLowerCase(Locale.ROOT);
+                    boolean isBranch = child.getKind() == MybatisXmlNode.Kind.DYNAMIC_ELEMENT
+                        && ("when".equals(childTag) || "otherwise".equals(childTag));
+                    if (isBranch && !branchEmitted) {
+                        int before = builder.length();
+                        walkXmlNodes(List.of(child), source, dialect, builder, errors, state);
+                        if (!builder.isBlankFrom(before)) {
+                            branchEmitted = true;
+                        }
+                    } else if (isBranch) {
+                        state.cursor += totalNodeLength(child);
+                    } else {
+                        walkXmlNodes(List.of(child), source, dialect, builder, errors, state);
+                    }
+                }
+            }
+            case "foreach" -> {
+                String open = readXmlAttribute(openTag, "open");
+                String close = readXmlAttribute(openTag, "close");
+                builder.ensureWhitespaceSeparator(openStart);
+                if (open != null && !open.isEmpty()) {
+                    builder.appendSynthetic(open, openStart, openEnd);
+                }
+                walkXmlNodes(node.getChildren(), source, dialect, builder, errors, state);
+                if (close != null && !close.isEmpty()) {
+                    builder.appendSynthetic(close, state.cursor, state.cursor + node.getCloseTag().length());
+                }
+                builder.ensureWhitespaceSeparator(state.cursor);
+            }
+            default -> {
+                builder.ensureWhitespaceSeparator(openStart);
+                walkXmlNodes(node.getChildren(), source, dialect, builder, errors, state);
+                builder.ensureWhitespaceSeparator(state.cursor);
+            }
+        }
+        state.cursor += node.getCloseTag().length();
+    }
+
+    private static int subtreeLengthWithoutOpen(@NotNull MybatisXmlNode node) {
+        int sum = node.getCloseTag() == null ? 0 : node.getCloseTag().length();
+        for (MybatisXmlNode child : node.getChildren()) {
+            sum += totalNodeLength(child);
+        }
+        return sum;
+    }
+
+    private static int totalNodeLength(@NotNull MybatisXmlNode node) {
+        return switch (node.getKind()) {
+            case TEXT, RAW_OUTSIDE, CDATA_SECTION, XML_COMMENT -> node.getRawText().length();
+            case DYNAMIC_ELEMENT, STATEMENT_ELEMENT ->
+                node.getOpenTag().length() + subtreeLengthWithoutOpen(node);
+        };
+    }
+
+    private static @Nullable String readXmlAttribute(@NotNull String openTag, @NotNull String attrName) {
+        Matcher m = XML_ATTR_PATTERN.matcher(openTag);
+        while (m.find()) {
+            if (attrName.equalsIgnoreCase(m.group(1))) {
+                String dq = m.group(3);
+                return dq != null ? dq : m.group(4);
+            }
+        }
+        return null;
+    }
+
+    private static void normalizeSqlText(@NotNull String text,
+                                         int baseOffset,
+                                         boolean decodeXmlEntities,
+                                         @NotNull SqlDialect dialect,
+                                         @NotNull MappedSqlBuilder builder,
+                                         @NotNull List<SqlSyntaxError> errors,
+                                         @NotNull NormalizeState state) {
+        int len = text.length();
+        int i = 0;
+        boolean doubleQuoteIsString = dialect.isStringQuote('"');
+
+        while (i < len) {
+            char c = text.charAt(i);
+
+            // Line comment: -- ...
+            if (c == '-' && i + 1 < len && text.charAt(i + 1) == '-') {
+                int end = i + 2;
+                while (end < len && text.charAt(end) != '\n' && text.charAt(end) != '\r') {
+                    end++;
+                }
+                builder.appendSlice(text, i, end, baseOffset);
+                i = end;
+                continue;
+            }
+
+            // Block comment: /* ... */
+            if (c == '/' && i + 1 < len && text.charAt(i + 1) == '*') {
+                int close = text.indexOf("*/", i + 2);
+                int end = close < 0 ? len : close + 2;
+                builder.appendSlice(text, i, end, baseOffset);
+                i = end;
+                continue;
+            }
+
+            // MyBatis #{...} placeholder (check BEFORE '#' line comment!)
+            if (c == '#' && i + 1 < len && text.charAt(i + 1) == '{') {
+                int close = text.indexOf('}', i + 2);
+                if (close < 0) {
+                    int[] lc = computeLineColumn(text, i);
+                    errors.add(new SqlSyntaxError(baseOffset + i, baseOffset + Math.min(i + 2, len), lc[0], lc[1],
+                        "Unclosed MyBatis placeholder '#{'"));
+                    return;
+                }
+                builder.appendSynthetic("?", baseOffset + i, baseOffset + close + 1);
+                i = close + 1;
+                continue;
+            }
+
+            // Hash line comment (# ...) for MySQL/BigQuery
+            if (c == '#' && dialect.isSupportsHashLineComment()) {
+                int end = i + 1;
+                while (end < len && text.charAt(end) != '\n' && text.charAt(end) != '\r') {
+                    end++;
+                }
+                builder.appendSlice(text, i, end, baseOffset);
+                i = end;
+                continue;
+            }
+
+            // MyBatis ${...} placeholder (check BEFORE PG dollar-quoted strings!)
+            if (c == '$' && i + 1 < len && text.charAt(i + 1) == '{') {
+                int close = text.indexOf('}', i + 2);
+                if (close < 0) {
+                    int[] lc = computeLineColumn(text, i);
+                    errors.add(new SqlSyntaxError(baseOffset + i, baseOffset + Math.min(i + 2, len), lc[0], lc[1],
+                        "Unclosed MyBatis placeholder '${'"));
+                    return;
+                }
+                String expr = text.substring(i + 2, close).trim().toLowerCase(Locale.ROOT);
+                // MyBatis-Plus dynamic SQL segments (e.g. ${ew.customSqlSegment}) inject full clauses at runtime.
+                if (expr.contains("sqlsegment")) {
+                    state.skipValidation = true;
+                    return;
+                }
+                String prevKw = builder.lastWordUpper();
+                String replacement = NUMERIC_PARAM_PREV_KEYWORDS.contains(prevKw) ? "?" : "__mbx_dyn__";
+                builder.appendSynthetic(replacement, baseOffset + i, baseOffset + close + 1);
+                i = close + 1;
+                continue;
+            }
+
+            // PostgreSQL / Snowflake dollar-quoted string: $tag$ ... $tag$
+            if (c == '$' && dialect.isSupportsDollarQuotedStrings()) {
+                int tagEnd = findDollarQuoteTagEnd(text, i);
+                if (tagEnd > i) {
+                    String tag = text.substring(i, tagEnd + 1);
+                    int close = text.indexOf(tag, tagEnd + 1);
+                    int end = close < 0 ? len : close + tag.length();
+                    builder.appendSlice(text, i, end, baseOffset);
+                    i = end;
+                    continue;
+                }
+            }
+
+            // Single-quoted string literal
+            if (c == '\'') {
+                int end = scanQuoted(text, i, '\'', true);
+                builder.appendSlice(text, i, end, baseOffset);
+                i = end;
+                continue;
+            }
+
+            // Double-quoted identifier or string literal
+            if (c == '"') {
+                int end = scanQuoted(text, i, '"', doubleQuoteIsString);
+                builder.appendSlice(text, i, end, baseOffset);
+                i = end;
+                continue;
+            }
+
+            // Backtick-quoted identifier
+            if (c == '`') {
+                int end = scanQuoted(text, i, '`', false);
+                builder.appendSlice(text, i, end, baseOffset);
+                i = end;
+                continue;
+            }
+
+            // XML entity decoding inside XML text nodes (e.g. &lt;=, &gt;=, &amp;)
+            if (decodeXmlEntities && c == '&') {
+                int semi = text.indexOf(';', i + 1);
+                if (semi > i + 1 && semi - i <= 10) {
+                    String entity = text.substring(i, semi + 1);
+                    String decoded = decodeEntity(entity);
+                    if (decoded != null) {
+                        builder.appendSynthetic(decoded, baseOffset + i, baseOffset + semi + 1);
+                        i = semi + 1;
+                        continue;
+                    }
+                }
+            }
+
+            builder.appendChar(c, baseOffset + i, baseOffset + i + 1);
+            i++;
+        }
+    }
+
+    private static int scanQuoted(@NotNull String text, int start, char quote, boolean backslashEscape) {
+        int len = text.length();
+        int i = start + 1;
+        while (i < len) {
+            char ch = text.charAt(i);
+            if (backslashEscape && ch == '\\' && i + 1 < len) {
+                i += 2;
+                continue;
+            }
+            if (ch == quote) {
+                if (i + 1 < len && text.charAt(i + 1) == quote) {
+                    i += 2;
+                    continue;
+                }
+                return i + 1;
+            }
+            i++;
+        }
+        return len;
+    }
+
+    private static int findDollarQuoteTagEnd(@NotNull String text, int start) {
+        int len = text.length();
+        for (int i = start + 1; i < len && i <= start + 32; i++) {
+            char ch = text.charAt(i);
+            if (ch == '$') {
+                return i;
+            }
+            if (i == start + 1) {
+                if (!Character.isLetter(ch) && ch != '_') {
+                    return -1;
+                }
+            } else if (!Character.isLetterOrDigit(ch) && ch != '_') {
+                return -1;
+            }
+        }
+        return -1;
+    }
+
+    private static @Nullable String decodeEntity(@NotNull String entity) {
+        return switch (entity) {
+            case "&lt;" -> "<";
+            case "&gt;" -> ">";
+            case "&amp;" -> "&";
+            case "&quot;" -> "\"";
+            case "&apos;" -> "'";
+            default -> {
+                if (entity.startsWith("&#x") || entity.startsWith("&#X")) {
+                    try {
+                        int cp = Integer.parseInt(entity.substring(3, entity.length() - 1), 16);
+                        yield new String(Character.toChars(cp));
+                    } catch (IllegalArgumentException ignored) {
+                        yield null;
+                    }
+                }
+                if (entity.startsWith("&#")) {
+                    try {
+                        int cp = Integer.parseInt(entity.substring(2, entity.length() - 1), 10);
+                        yield new String(Character.toChars(cp));
+                    } catch (IllegalArgumentException ignored) {
+                        yield null;
+                    }
+                }
+                yield null;
+            }
+        };
+    }
+
+    private static final class NormalizeState {
+        int cursor;
+        boolean skipValidation;
+    }
+}
