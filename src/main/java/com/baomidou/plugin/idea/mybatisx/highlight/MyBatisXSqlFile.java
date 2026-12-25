@@ -2,7 +2,6 @@ package com.baomidou.plugin.idea.mybatisx.highlight;
 
 import com.intellij.extapi.psi.PsiFileBase;
 import com.intellij.openapi.fileTypes.FileType;
-import com.intellij.openapi.fileTypes.PlainTextFileType;
 import com.intellij.psi.FileViewProvider;
 import org.jetbrains.annotations.NotNull;
 
@@ -17,7 +16,7 @@ public class MyBatisXSqlFile extends PsiFileBase {
 
     @Override
     public @NotNull FileType getFileType() {
-        return PlainTextFileType.INSTANCE;
+        return MyBatisXSqlFileType.INSTANCE;
     }
 
     @Override

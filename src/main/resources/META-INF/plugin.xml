@@ -209,7 +209,11 @@
 
         <projectService serviceImplementation="com.baomidou.plugin.idea.mybatisx.alias.AnnotationAliasResolver"/>
 
-        <!-- 轻量内置 MyBatisXSql 语言：社区版无外部 SQL 插件时提供 SQL 着色（不接管独立 .sql 文件） -->
+        <!-- 轻量内置 MyBatisXSql 语言：社区版无外部 SQL 插件时提供 SQL 着色（无扩展名 FileType，不接管独立 .sql 文件） -->
+        <fileType name="MyBatisX SQL"
+                  implementationClass="com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlFileType"
+                  fieldName="INSTANCE"
+                  language="MyBatisXSql"/>
         <lang.parserDefinition language="MyBatisXSql"
                                implementationClass="com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlParserDefinition"/>
         <lang.syntaxHighlighterFactory language="MyBatisXSql"
