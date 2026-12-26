@@ -120,60 +120,6 @@ public class BuiltInResultFormattersTest {
     }
 
     @Test
-    public void testWhereClauseSingleColumnInAndNull() {
-        List<ResultColumnMeta> cols = List.of(
-            new ResultColumnMeta(0, "id", "BIGINT", Types.BIGINT, "users", false, false)
-        );
-        List<List<Object>> rows = new ArrayList<>();
-        rows.add(List.of(1L));
-        rows.add(List.of(2L));
-        rows.add(Arrays.asList((Object) null));
-        ResultSelectionData data = new ResultSelectionData(cols, rows, null, "users", null, "mysql", false, false, false);
-        Assert.assertEquals("(id IN (1, 2) OR id IS NULL)", BuiltInResultFormatters.formatWhereClause(data));
-    }
-
-    @Test
-    public void testWhereClauseMultipleColumns() {
-        List<ResultColumnMeta> cols = List.of(
-            new ResultColumnMeta(0, "k1", "INT", Types.INTEGER, "t", false, false),
-            new ResultColumnMeta(1, "k2", "VARCHAR", Types.VARCHAR, "t", false, false)
-        );
-        List<List<Object>> rows = List.of(
-            List.of(1, "a"),
-            Arrays.asList(2, null)
-        );
-        ResultSelectionData data = new ResultSelectionData(cols, rows, null, "t", null, "mysql", false, false, false);
-        Assert.assertEquals("(k1 = 1 AND k2 = 'a')\n  OR (k1 = 2 AND k2 IS NULL)", BuiltInResultFormatters.formatWhereClause(data));
-    }
-
-    @Test
-    public void testSqlInSingleAndMultiColumn() {
-        List<ResultColumnMeta> singleCol = List.of(
-            new ResultColumnMeta(0, "code", "VARCHAR", Types.VARCHAR, "t", false, false)
-        );
-        List<List<Object>> singleRows = Arrays.asList(
-            List.of("A"),
-            List.of("B"),
-            List.of("A"),
-            Arrays.asList((Object) null)
-        );
-        ResultSelectionData singleData = new ResultSelectionData(singleCol, singleRows, null, "t", null, "mysql", false, false, false);
-        Assert.assertEquals("('A', 'B', NULL)", BuiltInResultFormatters.formatSqlIn(singleData));
-
-        List<ResultColumnMeta> multiCols = List.of(
-            new ResultColumnMeta(0, "k1", "INT", Types.INTEGER, "t", false, false),
-            new ResultColumnMeta(1, "k2", "VARCHAR", Types.VARCHAR, "t", false, false)
-        );
-        List<List<Object>> multiRows = List.of(
-            List.of(1, "x"),
-            List.of(1, "x"),
-            List.of(2, "y")
-        );
-        ResultSelectionData multiData = new ResultSelectionData(multiCols, multiRows, null, "t", null, "mysql", false, false, false);
-        Assert.assertEquals("((1, 'x'), (2, 'y'))", BuiltInResultFormatters.formatSqlIn(multiData));
-    }
-
-    @Test
     public void testSqlInsertMultirowStandardAndOracleAndSparse() {
         List<ResultColumnMeta> cols = List.of(
             new ResultColumnMeta(0, "id", "BIGINT", Types.BIGINT, "users", false, false),
@@ -247,20 +193,40 @@ public class BuiltInResultFormattersTest {
     }
 
     @Test
-    public void testSqlDeleteUsesKeyOrAllSelectedColumns() {
+    public void testSqlDeleteByPrimaryKeyUniqueIndexAndIdFallback() {
         List<ResultColumnMeta> cols = List.of(
-            new ResultColumnMeta(0, "id", "BIGINT", Types.BIGINT, "users", false, false),
-            new ResultColumnMeta(1, "name", "VARCHAR", Types.VARCHAR, "users", false, false)
+            new ResultColumnMeta(0, "tenant_id", "BIGINT", Types.BIGINT, "users", false, false),
+            new ResultColumnMeta(1, "id", "BIGINT", Types.BIGINT, "users", false, false),
+            new ResultColumnMeta(2, "email", "VARCHAR", Types.VARCHAR, "users", false, false),
+            new ResultColumnMeta(3, "name", "VARCHAR", Types.VARCHAR, "users", false, false)
         );
-        List<List<Object>> rows = List.of(List.of(7L, "Alice"));
-        ResultSelectionData withPk = new ResultSelectionData(
-            cols, rows, null, "users", null, "mysql", false, false, false,
-            List.of(new TableKeyInfo("PRIMARY", true, List.of("id")))
+        List<TableKeyInfo> keys = List.of(
+            new TableKeyInfo("PRIMARY", true, List.of("tenant_id", "id")),
+            new TableKeyInfo("uk_email", false, List.of("email"))
         );
-        Assert.assertEquals("DELETE FROM users WHERE id = 7;", BuiltInResultFormatters.formatSqlDelete(withPk));
+        List<List<Object>> rows = List.of(List.of(10L, 7L, "a@example.com", "Alice"));
+        ResultSelectionData withKeys = new ResultSelectionData(
+            cols, rows, null, "users", null, "mysql", false, false, false, keys
+        );
+        Assert.assertEquals(
+            "DELETE FROM users WHERE tenant_id = 10 AND id = 7;",
+            BuiltInResultFormatters.formatSqlDelete(withKeys)
+        );
+        Assert.assertEquals(
+            "DELETE FROM users WHERE tenant_id = 10 AND id = 7;",
+            BuiltInResultFormatters.formatSqlDelete(withKeys, TableKeyInfo.TOKEN_PRIMARY_KEY)
+        );
+        Assert.assertEquals(
+            "DELETE FROM users WHERE email = 'a@example.com';",
+            BuiltInResultFormatters.formatSqlDelete(withKeys, TableKeyInfo.TOKEN_INDEX_PREFIX + "uk_email")
+        );
+        Assert.assertEquals(
+            "DELETE FROM users WHERE tenant_id = 10 AND id = 7;",
+            BuiltInResultFormatters.formatSqlDelete(withKeys, TableKeyInfo.TOKEN_INDEX_PREFIX + "missing_idx")
+        );
 
         ResultSelectionData withoutKeys = new ResultSelectionData(cols, rows, null, "users", null, "mysql", false, false, false);
-        Assert.assertEquals("DELETE FROM users WHERE id = 7 AND name = 'Alice';", BuiltInResultFormatters.formatSqlDelete(withoutKeys));
+        Assert.assertEquals("DELETE FROM users WHERE id = 7;", BuiltInResultFormatters.formatSqlDelete(withoutKeys));
     }
 
     @Test

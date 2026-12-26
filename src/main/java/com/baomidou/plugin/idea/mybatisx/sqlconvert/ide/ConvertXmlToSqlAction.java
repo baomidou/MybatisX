@@ -8,13 +8,18 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
+import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiFile;
+import com.intellij.psi.SmartPsiElementPointer;
 import com.intellij.psi.impl.source.tree.injected.InjectedLanguageEditorUtil;
 import com.intellij.psi.xml.XmlTag;
+import com.intellij.util.concurrency.AppExecutorUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -66,6 +71,43 @@ public class ConvertXmlToSqlAction extends AnAction implements DumbAware {
         }
         SqlStatementSource source = PsiXmlStatementExtractor.extract(project, tag);
         new ConvertXmlToSqlDialog(project, source, topFile.getVirtualFile()).show();
+    }
+
+    /**
+     * Asynchronously extracts the statement pointed to by {@code tagPointer} off the EDT
+     * and opens the interactive XML-to-SQL dialog on the UI thread.
+     */
+    public static void openConvertDialog(@NotNull Project project,
+                                         @NotNull SmartPsiElementPointer<XmlTag> tagPointer) {
+        if (project.isDisposed()) {
+            return;
+        }
+        ReadAction.nonBlocking(() -> extractStatementTarget(project, tagPointer))
+            .expireWith(project)
+            .finishOnUiThread(ModalityState.defaultModalityState(), target -> {
+                if (target != null && !project.isDisposed()) {
+                    new ConvertXmlToSqlDialog(project, target.source(), target.virtualFile()).show();
+                }
+            })
+            .submit(AppExecutorUtil.getAppExecutorService());
+    }
+
+    private static @Nullable StatementTarget extractStatementTarget(@NotNull Project project,
+                                                                    @NotNull SmartPsiElementPointer<XmlTag> tagPointer) {
+        if (project.isDisposed()) {
+            return null;
+        }
+        XmlTag tag = tagPointer.getElement();
+        if (tag == null || !tag.isValid()) {
+            return null;
+        }
+        PsiFile containingFile = tag.getContainingFile();
+        VirtualFile virtualFile = containingFile != null ? containingFile.getVirtualFile() : null;
+        SqlStatementSource source = PsiXmlStatementExtractor.extract(project, tag);
+        return new StatementTarget(source, virtualFile);
+    }
+
+    private record StatementTarget(@NotNull SqlStatementSource source, @Nullable VirtualFile virtualFile) {
     }
 
     static @Nullable XmlTag resolveTargetTag(@NotNull Project project,

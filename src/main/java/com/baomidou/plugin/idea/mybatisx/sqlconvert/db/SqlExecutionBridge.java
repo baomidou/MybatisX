@@ -335,6 +335,15 @@ public interface SqlExecutionBridge {
     @Nullable String suggestFormatterDialect(@NotNull String dataSourceId);
 
     /**
+     * Returns the detected/cached database server version string for {@code dataSourceId}
+     * (e.g. {@code "8.0.36"}, {@code "16.2"}, {@code "Oracle Database 19c ... Release 19.0.0.0.0"})
+     * using in-memory metadata only (zero network I/O), or {@code null} when unavailable.
+     */
+    default @Nullable String getDatabaseVersion(@NotNull String dataSourceId) {
+        return null;
+    }
+
+    /**
      * Executes SQL synchronously against the selected DataSource (call from a background thread).
      * Registers a cancellation callback via {@code cancelHookRegistrar} once the statement is created.
      */

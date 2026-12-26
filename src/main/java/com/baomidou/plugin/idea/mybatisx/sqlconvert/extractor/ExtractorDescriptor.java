@@ -18,11 +18,9 @@ public record ExtractorDescriptor(
     boolean available,
     @Nullable String unavailableReason
 ) {
-    public static final String ID_BUILTIN_SQL_IN = "builtin:sql_in";
     public static final String ID_BUILTIN_SQL_INSERT = "builtin:sql_insert";
     public static final String ID_BUILTIN_SQL_INSERT_MULTIROW = "builtin:sql_insert_multirow";
     public static final String ID_BUILTIN_SQL_UPDATE = "builtin:sql_update";
-    public static final String ID_BUILTIN_WHERE_CLAUSE = "builtin:where_clause";
     public static final String ID_BUILTIN_SQL_DELETE = "builtin:sql_delete";
     public static final String ID_BUILTIN_JSON = "builtin:json";
     public static final String ID_BUILTIN_JSON_LINES = "builtin:json_lines";
@@ -33,11 +31,9 @@ public record ExtractorDescriptor(
     public static final String ID_BUILTIN_ONE_ROW = "builtin:one_row";
 
     public enum Kind {
-        BUILTIN_SQL_IN,
         BUILTIN_SQL_INSERT,
         BUILTIN_SQL_INSERT_MULTIROW,
         BUILTIN_SQL_UPDATE,
-        BUILTIN_WHERE_CLAUSE,
         BUILTIN_SQL_DELETE,
         BUILTIN_JSON,
         BUILTIN_JSON_LINES,
@@ -71,5 +67,31 @@ public record ExtractorDescriptor(
 
     public boolean isCsv() {
         return kind == Kind.CSV_FORMAT;
+    }
+
+    public @Nullable BundledExtractorCatalog.BundledExtractorEntry bundledEntry() {
+        if (scriptPath != null && scriptPath.getFileName() != null) {
+            return BundledExtractorCatalog.findByFileName(scriptPath.getFileName().toString());
+        }
+        return BundledExtractorCatalog.findByLegacyBuiltinId(id);
+    }
+
+    public boolean supportsUpdateKeySelection() {
+        if (kind == Kind.BUILTIN_SQL_UPDATE || kind == Kind.BUILTIN_SQL_DELETE) {
+            return true;
+        }
+        BundledExtractorCatalog.BundledExtractorEntry entry = bundledEntry();
+        return entry != null && entry.supportsUpdateKey();
+    }
+
+    public boolean isSqlGroup() {
+        return switch (kind) {
+            case BUILTIN_SQL_INSERT, BUILTIN_SQL_INSERT_MULTIROW,
+                 BUILTIN_SQL_UPDATE, BUILTIN_SQL_DELETE -> true;
+            default -> {
+                BundledExtractorCatalog.BundledExtractorEntry entry = bundledEntry();
+                yield entry != null && entry.group() == BundledExtractorCatalog.Group.SQL;
+            }
+        };
     }
 }

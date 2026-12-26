@@ -218,6 +218,15 @@ public final class CompositeSqlExecutionBridge implements SqlExecutionBridge, Di
     }
 
     @Override
+    public @Nullable String getDatabaseVersion(@NotNull String dataSourceId) {
+        if (isStandaloneId(dataSourceId)) {
+            return standaloneBridge.getDatabaseVersion(stripStandalonePrefix(dataSourceId));
+        }
+        IdeDatabaseSqlExecutionBridge ide = ideBridge();
+        return ide != null ? ide.getDatabaseVersion(dataSourceId) : null;
+    }
+
+    @Override
     public @NotNull SqlExecutionOutcome executeSql(@NotNull SqlExecutionRequest request,
                                                    @Nullable Consumer<Runnable> cancelHookRegistrar) {
         if (getProviderMode() == DataSourceProviderMode.NONE) {

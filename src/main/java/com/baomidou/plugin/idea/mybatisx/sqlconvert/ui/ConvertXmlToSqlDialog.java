@@ -7,10 +7,13 @@ import com.baomidou.plugin.idea.mybatisx.datasource.ui.DataSourceManagerDialog;
 import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterProjectResolver;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.DbVersion;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.DialectRegistry;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlKeywordVersionRegistry;
 import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlFileType;
 import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlSyntaxHighlighter;
+import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.setting.DataSourceQueryConfigurable;
 import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportConfigurable;
@@ -169,7 +172,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * Interactive dialog for converting MyBatis Mapper XML statements into executable SQL:
  * <ul>
  *   <li>Live variable editor (enable/null toggle, type selector, live keystroke updates, JSON bulk import)</li>
- *   <li>Syntax-highlighted SQL preview with optional MyBatisX formatting and dialect selection</li>
+ *   <li>Syntax-highlighted SQL preview with optional MyBatisX formatting and auto-inferred dialect</li>
  *   <li>IntelliJ IDEA Ultimate (when {@code com.intellij.database} is available): select configured DataSource &amp; Schema,
  *       execute SQL asynchronously with inline ResultSet grid / affected row count / error viewer, or open in Database Console</li>
  *   <li>IntelliJ IDEA Community (without Database plugin): graceful adaptation focusing on one-click SQL copy</li>
@@ -212,7 +215,6 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     private boolean disposed;
     private boolean updatingSqlProgrammatically;
     private boolean manuallyEdited;
-    private boolean userOverrodeDialect;
     private boolean skipDmlConfirmInDialog;
     private boolean sqlRunning;
     private @Nullable SqlConversionResult lastConversionResult;
@@ -249,7 +251,8 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
 
     // SQL preview editor
     private final ComboBox<SqlFormatStyle> formatStyleCombo;
-    private final ComboBox<String> dialectCombo;
+    private String inferredDialectName;
+    private @Nullable String inferredDatabaseVersion;
     private final JButton reformatSqlButton;
     private final JBLabel manualEditBadge;
     private final ActionLink resetSqlLink;
@@ -311,7 +314,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         this.variableTable = createVariableTable();
 
         this.formatStyleCombo = createFormatStyleCombo();
-        this.dialectCombo = createDialectCombo();
+        this.inferredDialectName = resolveDefaultDialectName();
         this.reformatSqlButton = new JButton(MybatisXBundle.message("sqlConvert.button.reformat"), AllIcons.Actions.PrettyPrint);
         this.reformatSqlButton.setToolTipText(MybatisXBundle.message("sqlConvert.tooltip.reformat"));
         this.reformatSqlButton.addActionListener(e -> onReformatSqlClicked());
@@ -330,7 +333,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
 
         this.completionContext = new SqlPreviewCompletionContext(
             this.dbBridge,
-            this::resolveSelectedDialect,
+            this::resolveEffectiveDialect,
             () -> this.formatterConfig.resolve().getKeywordCase()
         );
 
@@ -778,8 +781,6 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         right.setOpaque(false);
         right.add(new JBLabel(MybatisXBundle.message("sqlConvert.label.formatStyle")));
         right.add(formatStyleCombo);
-        right.add(new JBLabel(MybatisXBundle.message("sqlConvert.label.dialect")));
-        right.add(dialectCombo);
         right.add(reformatSqlButton);
         header.add(right, BorderLayout.EAST);
 
@@ -943,38 +944,35 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         return combo;
     }
 
-    private ComboBox<String> createDialectCombo() {
-        List<String> dialects = new ArrayList<>(BuiltInDialects.all().keySet());
-        for (String customName : formatterConfig.resolve().getCustomDialects().keySet()) {
-            if (!dialects.contains(customName)) {
-                dialects.add(customName);
-            }
-        }
-        ComboBox<String> combo = new ComboBox<>(dialects.toArray(new String[0]));
+    private @NotNull String resolveDefaultDialectName() {
         String initialDialect = formatterConfig.resolve().getDialect();
         if (initialDialect == null || initialDialect.isBlank()) {
-            initialDialect = "ansi";
+            return "ansi";
         }
-        String canonical = BuiltInDialects.canonicalName(initialDialect);
-        if (dialects.contains(canonical)) {
-            combo.setSelectedItem(canonical);
-        } else if (dialects.contains(initialDialect)) {
-            combo.setSelectedItem(initialDialect);
-        } else if (!dialects.isEmpty()) {
-            combo.setSelectedIndex(0);
+        return BuiltInDialects.find(initialDialect) != null
+            ? BuiltInDialects.canonicalName(initialDialect)
+            : initialDialect.trim();
+    }
+
+    private void updateInferredDialect(@Nullable String suggestedDialect) {
+        updateInferredDialect(suggestedDialect, null);
+    }
+
+    private void updateInferredDialect(@Nullable String suggestedDialect, @Nullable String detectedVersion) {
+        String next;
+        if (suggestedDialect != null && !suggestedDialect.isBlank()) {
+            next = BuiltInDialects.find(suggestedDialect) != null
+                ? BuiltInDialects.canonicalName(suggestedDialect)
+                : suggestedDialect.trim();
+        } else {
+            next = resolveDefaultDialectName();
         }
-        combo.addActionListener(e -> {
-            if (!updatingDataSourceCombos && !updatingFormatControls) {
-                userOverrodeDialect = true;
-                refreshSqlHighlighter();
-                if (!manuallyEdited) {
-                    regenerateSql(true);
-                } else if (getSelectedFormatStyle().isFormattingEnabled()) {
-                    reformatCurrentSqlInPlace(false);
-                }
-            }
-        });
-        return combo;
+        String normVer = (detectedVersion == null || detectedVersion.isBlank()) ? null : detectedVersion.trim();
+        if (!Objects.equals(inferredDialectName, next) || !Objects.equals(inferredDatabaseVersion, normVer)) {
+            inferredDialectName = next;
+            inferredDatabaseVersion = normVer;
+            refreshSqlHighlighter();
+        }
     }
 
     private @NotNull SqlFormatStyle getSelectedFormatStyle() {
@@ -982,9 +980,10 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         return sel instanceof SqlFormatStyle style ? style : SqlFormatStyle.DEFAULT;
     }
 
-    private @Nullable String getSelectedDialectName() {
-        Object sel = dialectCombo.getSelectedItem();
-        return sel != null ? sel.toString() : null;
+    private @NotNull String getEffectiveDialectName() {
+        return inferredDialectName != null && !inferredDialectName.isBlank()
+            ? inferredDialectName
+            : resolveDefaultDialectName();
     }
 
     private void onReformatSqlClicked() {
@@ -1020,7 +1019,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             currentSql,
             style,
             formatterConfig,
-            getSelectedDialectName()
+            getEffectiveDialectName()
         );
         setSqlEditorText(formatted);
         if (showFeedback) {
@@ -1065,7 +1064,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         EditorColorsScheme scheme = EditorColorsManager.getInstance().getGlobalScheme();
         editor.setColorsScheme(scheme);
         editor.setHighlighter(new LexerEditorHighlighter(
-            new MyBatisXSqlSyntaxHighlighter(this::resolveSelectedDialect),
+            new MyBatisXSqlSyntaxHighlighter(this::resolveEffectiveDialect),
             scheme
         ));
         editor.setHorizontalScrollbarVisible(true);
@@ -1103,7 +1102,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             int caretAfter = event.getOffset() + 1;
             String docText = sqlEditor.getDocument().getText();
             if (SqlCompletionContextAnalyzer.isInsideLiteralOrCommentOrPlaceholder(
-                docText, caretAfter, resolveSelectedDialect()
+                docText, caretAfter, resolveEffectiveDialect()
             )) {
                 return;
             }
@@ -1120,16 +1119,20 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         if (sqlEditor != null && !sqlEditor.isDisposed()) {
             EditorColorsScheme scheme = EditorColorsManager.getInstance().getGlobalScheme();
             sqlEditor.setHighlighter(new LexerEditorHighlighter(
-                new MyBatisXSqlSyntaxHighlighter(this::resolveSelectedDialect),
+                new MyBatisXSqlSyntaxHighlighter(this::resolveEffectiveDialect),
                 scheme
             ));
         }
     }
 
-    private @NotNull SqlDialect resolveSelectedDialect() {
-        Object sel = dialectCombo.getSelectedItem();
-        String name = sel == null ? "ansi" : sel.toString();
-        return dialectRegistry.resolve(name);
+    private @NotNull SqlDialect resolveEffectiveDialect() {
+        SqlLanguageResolver.ensureKeywordVersionProviderRegistered();
+        SqlDialect base = dialectRegistry.resolve(getEffectiveDialectName());
+        DbVersion ver = DbVersion.parse(inferredDatabaseVersion);
+        if (ver == null) {
+            ver = SqlKeywordVersionRegistry.resolveDefaultVersion(base.getName());
+        }
+        return SqlKeywordVersionRegistry.applyVersion(base, ver);
     }
 
     private void scheduleRegenerateSql() {
@@ -1145,7 +1148,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         if (forceImmediate) {
             regenerateDebounceTimer.stop();
         }
-        String dialectName = getSelectedDialectName();
+        String dialectName = getEffectiveDialectName();
         SqlConversionResult result = MybatisXmlSqlConverter.convert(
             source,
             variableSpecs,
@@ -1410,6 +1413,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
                 updatingDataSourceCombos = false;
             }
             completionContext.setTarget(null, null);
+            updateInferredDialect(null);
             if (noDataSourceBanner != null) {
                 noDataSourceBanner.setVisible(false);
             }
@@ -1520,6 +1524,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             onDataSourceSelected(selected, recommendedSchemaKey, false);
         } else {
             completionContext.setTarget(null, null);
+            updateInferredDialect(null);
             schemaCombo.setModel(new DefaultComboBoxModel<>(new SchemaDescriptor[]{
                 new SchemaDescriptor("", MybatisXBundle.message("sqlConvert.schema.default"))
             }));
@@ -1598,20 +1603,9 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             dataSourceSelector.setSelectedSchemaKey(effectiveSchemaKey);
             completionContext.setTarget(selected.id(), effectiveSchemaKey);
 
-            if (!userOverrodeDialect) {
-                String suggestedDialect = ReadAction.compute(() -> dbBridge.suggestFormatterDialect(selected.id()));
-                if (suggestedDialect != null) {
-                    String canonicalSuggested = BuiltInDialects.canonicalName(suggestedDialect);
-                    for (int i = 0; i < dialectCombo.getItemCount(); i++) {
-                        String item = dialectCombo.getItemAt(i);
-                        if (suggestedDialect.equalsIgnoreCase(item) || canonicalSuggested.equalsIgnoreCase(item)) {
-                            dialectCombo.setSelectedIndex(i);
-                            refreshSqlHighlighter();
-                            break;
-                        }
-                    }
-                }
-            }
+            String suggestedDialect = ReadAction.compute(() -> dbBridge.suggestFormatterDialect(selected.id()));
+            String detectedVersion = ReadAction.compute(() -> dbBridge.getDatabaseVersion(selected.id()));
+            updateInferredDialect(suggestedDialect, detectedVersion);
         } finally {
             updatingDataSourceCombos = false;
         }
@@ -2470,7 +2464,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         String executedSql = lastExecutedRequest != null ? lastExecutedRequest.sql() : getCurrentSqlText();
         String dialectId = lastExecutionOutcome != null && lastExecutionOutcome.dialectId() != null
             ? lastExecutionOutcome.dialectId()
-            : getSelectedDialectName();
+            : getEffectiveDialectName();
         String defaultSchema = lastExecutedRequest != null && lastExecutedRequest.schemaKey() != null
             ? lastExecutedRequest.schemaKey()
             : (lastExecutionOutcome != null ? lastExecutionOutcome.inferredSchemaName() : null);

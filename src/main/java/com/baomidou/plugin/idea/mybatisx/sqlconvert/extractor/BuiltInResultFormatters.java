@@ -15,8 +15,8 @@ import java.util.regex.Pattern;
 
 /**
  * Pure-Java formatters for built-in query result copy rules (CSV/TSV/Pipe/Semicolon,
- * SQL IN, SQL Insert, SQL Insert Multirow, SQL Update with PK/unique-index targeting,
- * Where Clause, SQL Delete, JSON, JSON Lines, Markdown, HTML, XML, Pretty, and One-Row).
+ * SQL Insert, SQL Insert Multirow, SQL Update and SQL Delete with PK/unique-index targeting,
+ * JSON, JSON Lines, Markdown, HTML, XML, Pretty, and One-Row).
  */
 public final class BuiltInResultFormatters {
 
@@ -115,48 +115,6 @@ public final class BuiltInResultFormatters {
             escaped = text.replace(quote, quote + quote);
         }
         return quote + escaped + quote;
-    }
-
-    public static @NotNull String formatSqlIn(@NotNull ResultSelectionData rawData) {
-        ResultSelectionData data = rawData.filtered();
-        if (data.isEmpty()) {
-            return "";
-        }
-        String dialect = data.getDialectId();
-        if (data.getColumnCount() == 1) {
-            ResultColumnMeta col = data.getColumns().get(0);
-            Set<String> literals = new LinkedHashSet<>();
-            for (int r = 0; r < data.getRowCount(); r++) {
-                if (!data.isCellSelected(r, 0)) {
-                    continue;
-                }
-                literals.add(formatSqlLiteral(data.getValueAt(r, 0), col, dialect));
-            }
-            if (literals.isEmpty()) {
-                return "";
-            }
-            return "(" + String.join(", ", literals) + ")";
-        }
-
-        Set<String> tuples = new LinkedHashSet<>();
-        for (int r = 0; r < data.getRowCount(); r++) {
-            List<String> vals = new ArrayList<>();
-            for (int c = 0; c < data.getColumnCount(); c++) {
-                if (!data.isCellSelected(r, c)) {
-                    continue;
-                }
-                ResultColumnMeta col = data.getColumns().get(c);
-                vals.add(formatSqlLiteral(data.getValueAt(r, c), col, dialect));
-            }
-            if (vals.isEmpty()) {
-                continue;
-            }
-            tuples.add(vals.size() == 1 ? vals.get(0) : "(" + String.join(", ", vals) + ")");
-        }
-        if (tuples.isEmpty()) {
-            return "";
-        }
-        return "(" + String.join(", ", tuples) + ")";
     }
 
     public static @NotNull String formatSqlInsert(@NotNull ResultSelectionData rawData) {
@@ -355,7 +313,7 @@ public final class BuiltInResultFormatters {
             if (selectedCols.isEmpty()) {
                 continue;
             }
-            List<Integer> keyCols = resolveWhereKeyColumns(data, selectedCols, keyToken, false);
+            List<Integer> keyCols = resolveWhereKeyColumns(data, selectedCols, keyToken, true);
             List<String> whereParts = new ArrayList<>(keyCols.size());
             for (int keyCol : keyCols) {
                 ResultColumnMeta meta = data.getColumns().get(keyCol);
@@ -371,64 +329,6 @@ public final class BuiltInResultFormatters {
                 .append(';');
         }
         return out.toString();
-    }
-
-    public static @NotNull String formatWhereClause(@NotNull ResultSelectionData rawData) {
-        ResultSelectionData data = rawData.filtered();
-        if (data.isEmpty()) {
-            return "";
-        }
-        String dialect = data.getDialectId();
-
-        // Single-column fast path: col = v / col IN (v1, v2, ...)
-        if (data.getColumnCount() == 1) {
-            ResultColumnMeta col = data.getColumns().get(0);
-            String quotedCol = quoteIdentifier(col.name(), dialect);
-            Set<String> nonNullLiterals = new LinkedHashSet<>();
-            boolean hasNull = false;
-            for (int r = 0; r < data.getRowCount(); r++) {
-                if (!data.isCellSelected(r, 0)) {
-                    continue;
-                }
-                Object val = data.getValueAt(r, 0);
-                if (val == null) {
-                    hasNull = true;
-                } else {
-                    nonNullLiterals.add(formatSqlLiteral(val, col, dialect));
-                }
-            }
-            if (nonNullLiterals.isEmpty() && !hasNull) {
-                return "";
-            }
-            if (nonNullLiterals.isEmpty()) {
-                return quotedCol + " IS NULL";
-            }
-            String mainExpr;
-            if (nonNullLiterals.size() == 1) {
-                mainExpr = quotedCol + " = " + nonNullLiterals.iterator().next();
-            } else {
-                mainExpr = quotedCol + " IN (" + String.join(", ", nonNullLiterals) + ")";
-            }
-            return hasNull ? "(" + mainExpr + " OR " + quotedCol + " IS NULL)" : mainExpr;
-        }
-
-        // Multi-column path: (c1 = v1 AND c2 = v2) OR (...)
-        List<String> rowPredicates = new ArrayList<>();
-        for (int r = 0; r < data.getRowCount(); r++) {
-            List<String> parts = new ArrayList<>();
-            for (int c = 0; c < data.getColumnCount(); c++) {
-                if (!data.isCellSelected(r, c)) {
-                    continue;
-                }
-                ResultColumnMeta col = data.getColumns().get(c);
-                parts.add(buildEqualsPredicate(col, data.getValueAt(r, c), dialect));
-            }
-            if (!parts.isEmpty()) {
-                String expr = String.join(" AND ", parts);
-                rowPredicates.add(parts.size() > 1 ? "(" + expr + ")" : expr);
-            }
-        }
-        return String.join("\n  OR ", rowPredicates);
     }
 
     public static @NotNull String formatJson(@NotNull ResultSelectionData rawData) {

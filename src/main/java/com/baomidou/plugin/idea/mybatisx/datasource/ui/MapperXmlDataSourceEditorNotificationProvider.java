@@ -5,10 +5,14 @@ import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSourceService;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSourceService.ResolvedBinding;
+import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSourceService.ResolvedDialectInfo;
+import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSourceService.VersionSource;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlKeywordVersionRegistry;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.injection.IdeaBuiltInSqlInjectionManager;
 import com.baomidou.plugin.idea.mybatisx.setting.DataSourceQueryConfigurable;
 import com.baomidou.plugin.idea.mybatisx.setting.SettingsSessionContext;
+import com.baomidou.plugin.idea.mybatisx.setting.SqlHighlightingConfigurable;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.DataSourceDescriptor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.SchemaDescriptor;
@@ -93,7 +97,8 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
         @Nullable String selectedSchemaKey,
         boolean refreshing,
         int loadedTableCount,
-        boolean ideaBuiltInSqlInjectionEnabled
+        boolean ideaBuiltInSqlInjectionEnabled,
+        @Nullable ResolvedDialectInfo dialectInfo
     ) {
     }
 
@@ -163,6 +168,9 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
             }
 
             boolean ideaBuiltInSqlInjectionEnabled = IdeaBuiltInSqlInjectionManager.hasEnabledMybatisMapperSqlInjection(project);
+            ResolvedDialectInfo dialectInfo = selectedDs != null
+                ? service.resolveEffectiveDialectInfo(file.getPath(), activeStatementId)
+                : null;
 
             BannerSnapshot snapshot = new BannerSnapshot(
                 mode,
@@ -178,7 +186,8 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
                 effectiveSchemaKey,
                 refreshing,
                 loadedTableCount,
-                ideaBuiltInSqlInjectionEnabled
+                ideaBuiltInSqlInjectionEnabled,
+                dialectInfo
             );
             return buildHeaderBar(project, service, snapshot);
         };
@@ -580,6 +589,65 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
             emptyMeta.setForeground(WARN_FG);
             target.add(emptyMeta);
         }
+
+        addVersionBadge(target, project, snapshot);
+    }
+
+    private static void addVersionBadge(@NotNull JPanel target,
+                                        @NotNull Project project,
+                                        @NotNull BannerSnapshot snapshot) {
+        ResolvedDialectInfo info = snapshot.dialectInfo();
+        if (info == null || !SqlKeywordVersionRegistry.isVersionedDialect(info.canonicalDialect())) {
+            return;
+        }
+        String dialectLabel = formatDialectLabel(info.canonicalDialect());
+        if (info.versionSource() == VersionSource.DATASOURCE_DETECTED && info.effectiveVersion() != null) {
+            String shortVer = info.effectiveVersion().toShortString();
+            JBLabel verLabel = new JBLabel(
+                MybatisXBundle.message("xmlDataSource.status.versionDetected", shortVer)
+            );
+            verLabel.setFont(JBUI.Fonts.smallFont());
+            verLabel.setForeground(UIUtil.getContextHelpForeground());
+            String detail = (info.rawDetectedVersion() != null && !info.rawDetectedVersion().isBlank())
+                ? info.rawDetectedVersion()
+                : shortVer;
+            verLabel.setToolTipText(MybatisXBundle.message("xmlDataSource.tooltip.versionDetected", dialectLabel, detail));
+            target.add(verLabel);
+        } else if (info.versionSource() == VersionSource.DEFAULT_FALLBACK && info.effectiveVersion() != null) {
+            String shortVer = info.effectiveVersion().toShortString();
+            ActionLink fallbackLink = new ActionLink(
+                MybatisXBundle.message("xmlDataSource.status.versionDefault", shortVer),
+                (ActionListener) e -> {
+                    if (!project.isDisposed()) {
+                        ShowSettingsUtil.getInstance().showSettingsDialog(project, SqlHighlightingConfigurable.class);
+                    }
+                }
+            );
+            fallbackLink.setFont(JBUI.Fonts.smallFont());
+            fallbackLink.setToolTipText(MybatisXBundle.message("xmlDataSource.tooltip.versionDefault", dialectLabel, shortVer));
+            target.add(fallbackLink);
+        } else {
+            ActionLink genericLink = new ActionLink(
+                MybatisXBundle.message("xmlDataSource.status.versionGenericOnly"),
+                (ActionListener) e -> {
+                    if (!project.isDisposed()) {
+                        ShowSettingsUtil.getInstance().showSettingsDialog(project, SqlHighlightingConfigurable.class);
+                    }
+                }
+            );
+            genericLink.setFont(JBUI.Fonts.smallFont());
+            genericLink.setToolTipText(MybatisXBundle.message("xmlDataSource.tooltip.versionGenericOnly", dialectLabel));
+            target.add(genericLink);
+        }
+    }
+
+    private static @NotNull String formatDialectLabel(@NotNull String canonical) {
+        return switch (canonical) {
+            case "mysql" -> "MySQL";
+            case "postgresql" -> "PostgreSQL";
+            case "oracle" -> "Oracle";
+            default -> canonical.toUpperCase(Locale.ROOT);
+        };
     }
 
     private static @Nullable String resolveInitialSchemaKey(@NotNull Project project,

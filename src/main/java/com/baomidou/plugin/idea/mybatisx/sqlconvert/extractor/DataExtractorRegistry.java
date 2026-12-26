@@ -5,7 +5,9 @@ import com.baomidou.plugin.idea.mybatisx.setting.DataExtractorSettingsState;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.intellij.ide.actions.RevealFileAction;
 import com.intellij.ide.util.PropertiesComponent;
+import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.diagnostic.Logger;
+import com.intellij.openapi.vfs.LocalFileSystem;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -24,14 +26,17 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 /**
- * Resolves available built-in, CSV, and scripted (Groovy/JS) data extractors according to the
- * configured {@link ExtractorConfigMode}:
+ * Resolves available CSV and scripted (Groovy/JS) data extractors backed by concrete files on disk
+ * according to the configured {@link ExtractorConfigMode}:
  * <ul>
- *   <li>{@link ExtractorConfigMode#SHARED_DATAGRIP}: reads DataGrip CSV formats and scripts directly;
- *       never initializes MybatisX's own extractor state.</li>
- *   <li>{@link ExtractorConfigMode#MYBATISX_STANDALONE}: uses MybatisX settings and script directory exclusively.</li>
- *   <li>{@link ExtractorConfigMode#MERGED}: merges scripts by name (MybatisX overrides DataGrip) and
- *       merges CSV formats / active extractor (MybatisX preferred, DataGrip fallback).</li>
+ *   <li>{@link ExtractorConfigMode#SHARED_DATAGRIP}: reads DataGrip {@code options/csv-formats.xml} and
+ *       DataGrip's {@code extensions/com.intellij.database/data/extractors} scripts directly (with
+ *       materialized MybatisX default scripts filling in any canonical formats absent from DataGrip);
+ *       never initializes MybatisX's own XML settings state unless edited.</li>
+ *   <li>{@link ExtractorConfigMode#MYBATISX_STANDALONE}: stores CSV formats ({@code csv-formats.xml})
+ *       and all default/custom scripts ({@code *.groovy} / {@code *.js}) in the MybatisX extractors directory.</li>
+ *   <li>{@link ExtractorConfigMode#MERGED}: merges DataGrip and MybatisX scripts &amp; CSV formats with
+ *       MybatisX taking precedence on conflicts.</li>
  * </ul>
  */
 public final class DataExtractorRegistry {
@@ -41,8 +46,9 @@ public final class DataExtractorRegistry {
     private static final String KEY_SHARED_UPDATE_KEY = "mybatisx.sqlConvert.sharedUpdateKeyToken";
     private static final String KEY_SHARED_SKIP_COMPUTED = "mybatisx.sqlConvert.sharedSkipComputed";
     private static final String KEY_SHARED_SKIP_GENERATED = "mybatisx.sqlConvert.sharedSkipGenerated";
+    private static final String KEY_SEEDED_DEFAULTS_PREFIX = "mybatisx.dataExtractor.seededDefaults.v2:";
     private static final String[] SECONDARY_SCRIPT_EXTS = {
-        ".html", ".csv", ".tsv", ".json", ".md", ".sql", ".xml", ".txt", ".py"
+        ".jsonl", ".ndjson", ".html", ".csv", ".tsv", ".json", ".md", ".sql", ".xml", ".txt", ".py", ".yaml", ".yml", ".java", ".kt"
     };
 
     private DataExtractorRegistry() {
@@ -50,7 +56,7 @@ public final class DataExtractorRegistry {
 
     public static @NotNull ExtractorConfigMode getEffectiveMode() {
         boolean hasDb = DataGripExtractorPaths.isDatabasePluginAvailable();
-        DataExtractorSettingsState state = MybatisXSettings.getInstance().getDataExtractor();
+        DataExtractorSettingsState state = getSettingsStateSafely();
         if (state == null) {
             return hasDb ? ExtractorConfigMode.SHARED_DATAGRIP : ExtractorConfigMode.MYBATISX_STANDALONE;
         }
@@ -58,12 +64,12 @@ public final class DataExtractorRegistry {
     }
 
     public static @Nullable String getConfiguredGroovyPath() {
-        DataExtractorSettingsState state = MybatisXSettings.getInstance().getDataExtractor();
+        DataExtractorSettingsState state = getSettingsStateSafely();
         return state != null ? state.getGroovyRuntimePath() : null;
     }
 
     public static @NotNull Path getMybatisXScriptDir() {
-        DataExtractorSettingsState state = MybatisXSettings.getInstance().getDataExtractor();
+        DataExtractorSettingsState state = getSettingsStateSafely();
         return DataGripExtractorPaths.getMybatisXScriptDir(state != null ? state.getCustomScriptDir() : null);
     }
 
@@ -71,12 +77,58 @@ public final class DataExtractorRegistry {
         return DataGripExtractorPaths.getDataGripScriptDir();
     }
 
+    public static @NotNull Path getActiveCsvFormatsXml() {
+        return getActiveCsvFormatsXml(getEffectiveMode(), getMybatisXScriptDir());
+    }
+
+    public static @NotNull Path getActiveCsvFormatsXml(@NotNull ExtractorConfigMode mode,
+                                                       @NotNull Path mybatisXScriptDir) {
+        if (mode == ExtractorConfigMode.SHARED_DATAGRIP) {
+            return DataGripExtractorPaths.getDataGripCsvFormatsXml();
+        }
+        return DataGripExtractorPaths.getMybatisXCsvFormatsXml(mybatisXScriptDir.toString());
+    }
+
+    /**
+     * Ensures default MybatisX {@code .groovy} extractor scripts and {@code csv-formats.xml} are
+     * materialized into the MybatisX extractors directory once per directory path without overwriting
+     * any existing user files.
+     */
+    public static void ensureMybatisXDefaultsMaterialized() {
+        ensureMybatisXDefaultsMaterialized(getMybatisXScriptDir(), true);
+    }
+
+    public static void ensureMybatisXDefaultsMaterialized(@NotNull Path mybatisXDir) {
+        ensureMybatisXDefaultsMaterialized(mybatisXDir, true);
+    }
+
+    public static void ensureMybatisXDefaultsMaterialized(@NotNull Path mybatisXDir, boolean materializeCsvXml) {
+        if (materializeCsvXml) {
+            Path csvXml = DataGripExtractorPaths.getMybatisXCsvFormatsXml(mybatisXDir.toString());
+            if (!Files.exists(csvXml)) {
+                DataExtractorSettingsState state = getSettingsStateSafely();
+                List<CsvFormatSpec> legacy = state != null ? state.getCsvFormats() : null;
+                DataGripExtractorPaths.ensureMybatisXCsvFormatsFile(csvXml, legacy);
+                refreshVfsPath(csvXml);
+            }
+        }
+        String markerKey = KEY_SEEDED_DEFAULTS_PREFIX + normalizePathKey(mybatisXDir);
+        if (!isSeededMarkerPresent(markerKey, mybatisXDir)) {
+            int migrated = BundledExtractorCatalog.migrateBundledScripts(mybatisXDir);
+            int created = BundledExtractorCatalog.materializeMissingDefaults(mybatisXDir);
+            markSeeded(markerKey);
+            if (migrated > 0 || created > 0) {
+                refreshVfsPath(mybatisXDir);
+            }
+        }
+    }
+
     public static boolean isSkipComputedColumns() {
         ExtractorConfigMode mode = getEffectiveMode();
         if (mode == ExtractorConfigMode.SHARED_DATAGRIP) {
             return PropertiesComponent.getInstance().getBoolean(KEY_SHARED_SKIP_COMPUTED, false);
         }
-        DataExtractorSettingsState state = MybatisXSettings.getInstance().getDataExtractor();
+        DataExtractorSettingsState state = getSettingsStateSafely();
         return state != null && state.isSkipComputedColumnsEnabled();
     }
 
@@ -94,7 +146,7 @@ public final class DataExtractorRegistry {
         if (mode == ExtractorConfigMode.SHARED_DATAGRIP) {
             return PropertiesComponent.getInstance().getBoolean(KEY_SHARED_SKIP_GENERATED, false);
         }
-        DataExtractorSettingsState state = MybatisXSettings.getInstance().getDataExtractor();
+        DataExtractorSettingsState state = getSettingsStateSafely();
         return state != null && state.isSkipGeneratedColumnsEnabled();
     }
 
@@ -113,7 +165,7 @@ public final class DataExtractorRegistry {
         if (mode == ExtractorConfigMode.SHARED_DATAGRIP) {
             raw = PropertiesComponent.getInstance().getValue(KEY_SHARED_UPDATE_KEY);
         } else {
-            DataExtractorSettingsState state = MybatisXSettings.getInstance().getDataExtractor();
+            DataExtractorSettingsState state = getSettingsStateSafely();
             raw = state != null ? state.getUpdateKeyToken() : null;
         }
         return TableKeyInfo.isAutoToken(raw) ? TableKeyInfo.TOKEN_AUTO : raw.trim();
@@ -133,46 +185,44 @@ public final class DataExtractorRegistry {
         MybatisXSettings.getInstance().getOrCreateDataExtractor().setUpdateKeyToken(normalized);
     }
 
-    public static @NotNull List<ExtractorDescriptor> listBuiltInExtractors() {
-        return List.of(
-            builtIn(ExtractorDescriptor.ID_BUILTIN_SQL_IN, "sqlConvert.extractor.builtin.sqlIn", ExtractorDescriptor.Kind.BUILTIN_SQL_IN),
-            builtIn(ExtractorDescriptor.ID_BUILTIN_SQL_INSERT, "sqlConvert.extractor.builtin.sqlInsert", ExtractorDescriptor.Kind.BUILTIN_SQL_INSERT),
-            builtIn(ExtractorDescriptor.ID_BUILTIN_SQL_INSERT_MULTIROW, "sqlConvert.extractor.builtin.sqlInsertMultirow", ExtractorDescriptor.Kind.BUILTIN_SQL_INSERT_MULTIROW),
-            builtIn(ExtractorDescriptor.ID_BUILTIN_SQL_UPDATE, "sqlConvert.extractor.builtin.sqlUpdate", ExtractorDescriptor.Kind.BUILTIN_SQL_UPDATE),
-            builtIn(ExtractorDescriptor.ID_BUILTIN_WHERE_CLAUSE, "sqlConvert.extractor.builtin.whereClause", ExtractorDescriptor.Kind.BUILTIN_WHERE_CLAUSE),
-            builtIn(ExtractorDescriptor.ID_BUILTIN_SQL_DELETE, "sqlConvert.extractor.builtin.sqlDelete", ExtractorDescriptor.Kind.BUILTIN_SQL_DELETE),
-            builtIn(ExtractorDescriptor.ID_BUILTIN_JSON, "sqlConvert.extractor.builtin.json", ExtractorDescriptor.Kind.BUILTIN_JSON),
-            builtIn(ExtractorDescriptor.ID_BUILTIN_JSON_LINES, "sqlConvert.extractor.builtin.jsonLines", ExtractorDescriptor.Kind.BUILTIN_JSON_LINES),
-            builtIn(ExtractorDescriptor.ID_BUILTIN_MARKDOWN, "sqlConvert.extractor.builtin.markdown", ExtractorDescriptor.Kind.BUILTIN_MARKDOWN),
-            builtIn(ExtractorDescriptor.ID_BUILTIN_HTML, "sqlConvert.extractor.builtin.html", ExtractorDescriptor.Kind.BUILTIN_HTML),
-            builtIn(ExtractorDescriptor.ID_BUILTIN_XML, "sqlConvert.extractor.builtin.xml", ExtractorDescriptor.Kind.BUILTIN_XML),
-            builtIn(ExtractorDescriptor.ID_BUILTIN_PRETTY, "sqlConvert.extractor.builtin.pretty", ExtractorDescriptor.Kind.BUILTIN_PRETTY),
-            builtIn(ExtractorDescriptor.ID_BUILTIN_ONE_ROW, "sqlConvert.extractor.builtin.oneRow", ExtractorDescriptor.Kind.BUILTIN_ONE_ROW)
-        );
-    }
-
-    private static @NotNull ExtractorDescriptor builtIn(@NotNull String id,
-                                                        @NotNull String bundleKey,
-                                                        @NotNull ExtractorDescriptor.Kind kind) {
-        return new ExtractorDescriptor(
-            id,
-            MybatisXBundle.message(bundleKey),
-            kind,
-            ExtractorDescriptor.Source.BUILTIN,
-            null, null, true, null
-        );
-    }
-
     public static @NotNull List<CsvFormatSpec> listCsvFormats() {
-        ExtractorConfigMode mode = getEffectiveMode();
-        List<CsvFormatSpec> dataGrip = (mode == ExtractorConfigMode.SHARED_DATAGRIP || mode == ExtractorConfigMode.MERGED)
-            ? DataGripExtractorPaths.readDataGripCsvFormats(DataGripExtractorPaths.getDataGripCsvFormatsXml())
-            : List.of();
-        DataExtractorSettingsState state = MybatisXSettings.getInstance().getDataExtractor();
-        List<CsvFormatSpec> mybatisX = (mode == ExtractorConfigMode.MYBATISX_STANDALONE || mode == ExtractorConfigMode.MERGED)
-            && state != null && state.getCsvFormats() != null
-            ? state.getCsvFormats()
-            : List.of();
+        return listCsvFormats(getEffectiveMode(), getMybatisXScriptDir());
+    }
+
+    public static @NotNull List<CsvFormatSpec> listCsvFormats(@NotNull ExtractorConfigMode mode,
+                                                              @NotNull Path mybatisXDir) {
+        if (mode == ExtractorConfigMode.MYBATISX_STANDALONE) {
+            ensureMybatisXDefaultsMaterialized(mybatisXDir, true);
+            Path mxCsv = DataGripExtractorPaths.getMybatisXCsvFormatsXml(mybatisXDir.toString());
+            List<CsvFormatSpec> disk = DataGripExtractorPaths.readDataGripCsvFormats(mxCsv);
+            if (!disk.isEmpty()) {
+                return disk;
+            }
+            DataExtractorSettingsState state = getSettingsStateSafely();
+            if (state != null && state.getCsvFormats() != null && !state.getCsvFormats().isEmpty()) {
+                return mergeCsvFormats(mode, List.of(), state.getCsvFormats());
+            }
+            return CsvFormatSpec.builtInDefaults();
+        }
+
+        List<CsvFormatSpec> dataGrip = DataGripExtractorPaths.readDataGripCsvFormatsWithFallback(
+            DataGripExtractorPaths.getDataGripCsvFormatsXml(),
+            DataGripExtractorPaths.getDataGripDatabaseSettingsXml()
+        );
+        if (mode == ExtractorConfigMode.SHARED_DATAGRIP) {
+            return mergeCsvFormats(mode, dataGrip, List.of());
+        }
+
+        // MERGED: DataGrip base + MybatisX overrides
+        ensureMybatisXDefaultsMaterialized(mybatisXDir, true);
+        Path mxCsv = DataGripExtractorPaths.getMybatisXCsvFormatsXml(mybatisXDir.toString());
+        List<CsvFormatSpec> mybatisX = DataGripExtractorPaths.readDataGripCsvFormats(mxCsv);
+        if (mybatisX.isEmpty()) {
+            DataExtractorSettingsState state = getSettingsStateSafely();
+            if (state != null && state.getCsvFormats() != null) {
+                mybatisX = state.getCsvFormats();
+            }
+        }
         return mergeCsvFormats(mode, dataGrip, mybatisX);
     }
 
@@ -184,36 +234,54 @@ public final class DataExtractorRegistry {
                                                                @NotNull List<CsvFormatSpec> mybatisXFormats) {
         Map<String, CsvFormatSpec> merged = new LinkedHashMap<>();
         for (CsvFormatSpec spec : CsvFormatSpec.builtInDefaults()) {
-            merged.put(normalizeKey(spec.getName()), spec.copy());
+            merged.put(csvMergeKey(spec), spec.copy());
         }
         if (mode == ExtractorConfigMode.SHARED_DATAGRIP || mode == ExtractorConfigMode.MERGED) {
             for (CsvFormatSpec spec : dataGripFormats) {
-                merged.put(normalizeKey(spec.getName()), spec.copy());
+                merged.put(csvMergeKey(spec), spec.copy());
             }
         }
         if (mode == ExtractorConfigMode.MYBATISX_STANDALONE || mode == ExtractorConfigMode.MERGED) {
             for (CsvFormatSpec spec : mybatisXFormats) {
-                merged.put(normalizeKey(spec.getName()), spec.copy());
+                merged.put(csvMergeKey(spec), spec.copy());
             }
         }
         return new ArrayList<>(merged.values());
     }
 
     public static void saveCsvFormats(@NotNull List<CsvFormatSpec> formats) throws IOException {
-        ExtractorConfigMode mode = getEffectiveMode();
+        saveCsvFormats(getEffectiveMode(), getMybatisXScriptDir(), formats);
+    }
+
+    public static void saveCsvFormats(@NotNull ExtractorConfigMode mode,
+                                      @NotNull Path mybatisXDir,
+                                      @NotNull List<CsvFormatSpec> formats) throws IOException {
         List<CsvFormatSpec> copies = new ArrayList<>(formats.size());
         for (CsvFormatSpec f : formats) {
             copies.add(f.copy());
         }
-        if (mode == ExtractorConfigMode.SHARED_DATAGRIP) {
-            DataGripExtractorPaths.writeDataGripCsvFormats(DataGripExtractorPaths.getDataGripCsvFormatsXml(), copies);
-            return;
+        Path targetXml = getActiveCsvFormatsXml(mode, mybatisXDir);
+        DataGripExtractorPaths.writeDataGripCsvFormats(targetXml, copies);
+        refreshVfsPath(targetXml);
+        if (mode != ExtractorConfigMode.SHARED_DATAGRIP) {
+            DataExtractorSettingsState state = getSettingsStateSafely();
+            if (state != null && state.getCsvFormats() != null) {
+                state.setCsvFormats(null);
+            }
         }
-        MybatisXSettings.getInstance().getOrCreateDataExtractor().setCsvFormats(copies);
     }
 
     public static @NotNull List<ExtractorDescriptor> listCsvExtractors() {
-        List<CsvFormatSpec> formats = listCsvFormats();
+        return listCsvExtractors(getEffectiveMode(), getMybatisXScriptDir());
+    }
+
+    public static @NotNull List<ExtractorDescriptor> listCsvExtractors(@NotNull ExtractorConfigMode mode,
+                                                                       @NotNull Path mybatisXDir) {
+        List<CsvFormatSpec> formats = listCsvFormats(mode, mybatisXDir);
+        ExtractorDescriptor.Source source = mode == ExtractorConfigMode.SHARED_DATAGRIP
+            ? ExtractorDescriptor.Source.DATAGRIP
+            : ExtractorDescriptor.Source.MYBATISX;
+        Path xmlPath = getActiveCsvFormatsXml(mode, mybatisXDir);
         List<ExtractorDescriptor> out = new ArrayList<>(formats.size());
         for (CsvFormatSpec format : formats) {
             String display = localizedCsvDisplayName(format);
@@ -221,32 +289,46 @@ public final class DataExtractorRegistry {
                 ExtractorDescriptor.csvId(format.getId()),
                 display,
                 ExtractorDescriptor.Kind.CSV_FORMAT,
-                ExtractorDescriptor.Source.BUILTIN,
-                format, null, true, null
+                source,
+                format,
+                xmlPath,
+                true,
+                null
             ));
         }
         return out;
     }
 
     public static @NotNull List<ExtractorDescriptor> listScriptExtractors() {
-        ExtractorConfigMode mode = getEffectiveMode();
-        GroovyRuntimeLocator.GroovyRuntimeInfo groovy = GroovyRuntimeLocator.resolveGroovy(getConfiguredGroovyPath());
+        return listScriptExtractors(getEffectiveMode(), getMybatisXScriptDir(), getConfiguredGroovyPath());
+    }
+
+    public static @NotNull List<ExtractorDescriptor> listScriptExtractors(@NotNull ExtractorConfigMode mode,
+                                                                          @NotNull Path mybatisXDir,
+                                                                          @Nullable String configuredGroovyPath) {
+        GroovyRuntimeLocator.GroovyRuntimeInfo groovy = GroovyRuntimeLocator.resolveGroovy(configuredGroovyPath);
         GroovyRuntimeLocator.JsRuntimeInfo js = GroovyRuntimeLocator.detectJavaScriptEngine();
+
+        // Ensure default scripts exist in MybatisX directory (in SHARED_DATAGRIP only .groovy defaults are seeded
+        // as fallback for canonical SQL/JSONL extractors not shipped as .groovy files in DataGrip).
+        ensureMybatisXDefaultsMaterialized(mybatisXDir, mode != ExtractorConfigMode.SHARED_DATAGRIP);
 
         List<Path> dataGripScripts = (mode == ExtractorConfigMode.SHARED_DATAGRIP || mode == ExtractorConfigMode.MERGED)
             ? scanScriptDirectory(DataGripExtractorPaths.getDataGripScriptDir())
             : List.of();
-        List<Path> mybatisXScripts = (mode == ExtractorConfigMode.MYBATISX_STANDALONE || mode == ExtractorConfigMode.MERGED)
-            ? scanScriptDirectory(getMybatisXScriptDir())
-            : List.of();
+        List<Path> mybatisXScripts = scanScriptDirectory(mybatisXDir);
 
         return mergeScriptDescriptors(mode, dataGripScripts, mybatisXScripts, groovy, js);
     }
 
     /**
      * Pure merge helper exposed for unit testing.
-     * In {@link ExtractorConfigMode#MERGED}, scripts with matching lowercase filename resolve in favor
-     * of MybatisX over DataGrip.
+     * <ul>
+     *   <li>{@link ExtractorConfigMode#SHARED_DATAGRIP}: DataGrip scripts always take precedence;
+     *       canonical bundled default scripts from {@code mybatisXScripts} fill in any missing defaults.</li>
+     *   <li>{@link ExtractorConfigMode#MYBATISX_STANDALONE}: uses {@code mybatisXScripts} exclusively.</li>
+     *   <li>{@link ExtractorConfigMode#MERGED}: merges by normalized script key with MybatisX overriding DataGrip.</li>
+     * </ul>
      */
     public static @NotNull List<ExtractorDescriptor> mergeScriptDescriptors(
         @NotNull ExtractorConfigMode mode,
@@ -259,14 +341,33 @@ public final class DataExtractorRegistry {
         }
 
         Map<String, Candidate> byKey = new LinkedHashMap<>();
-        if (mode == ExtractorConfigMode.SHARED_DATAGRIP || mode == ExtractorConfigMode.MERGED) {
+        if (mode == ExtractorConfigMode.SHARED_DATAGRIP) {
+            // Seed missing bundled defaults first (only canonical bundled entries, never standalone custom scripts)
+            for (Path p : mybatisXScripts) {
+                String fn = p.getFileName().toString();
+                if (BundledExtractorCatalog.findByFileName(fn) != null) {
+                    boolean isGroovy = fn.toLowerCase(Locale.ROOT).endsWith(".groovy");
+                    byKey.put(scriptMergeKey(fn), new Candidate(ExtractorDescriptor.Source.MYBATISX, p, fn, isGroovy));
+                }
+            }
+            // DataGrip scripts take strict precedence over defaults
             for (Path p : dataGripScripts) {
                 String fn = p.getFileName().toString();
                 boolean isGroovy = fn.toLowerCase(Locale.ROOT).endsWith(".groovy");
                 byKey.put(scriptMergeKey(fn), new Candidate(ExtractorDescriptor.Source.DATAGRIP, p, fn, isGroovy));
             }
-        }
-        if (mode == ExtractorConfigMode.MYBATISX_STANDALONE || mode == ExtractorConfigMode.MERGED) {
+        } else if (mode == ExtractorConfigMode.MERGED) {
+            for (Path p : dataGripScripts) {
+                String fn = p.getFileName().toString();
+                boolean isGroovy = fn.toLowerCase(Locale.ROOT).endsWith(".groovy");
+                byKey.put(scriptMergeKey(fn), new Candidate(ExtractorDescriptor.Source.DATAGRIP, p, fn, isGroovy));
+            }
+            for (Path p : mybatisXScripts) {
+                String fn = p.getFileName().toString();
+                boolean isGroovy = fn.toLowerCase(Locale.ROOT).endsWith(".groovy");
+                byKey.put(scriptMergeKey(fn), new Candidate(ExtractorDescriptor.Source.MYBATISX, p, fn, isGroovy));
+            }
+        } else {
             for (Path p : mybatisXScripts) {
                 String fn = p.getFileName().toString();
                 boolean isGroovy = fn.toLowerCase(Locale.ROOT).endsWith(".groovy");
@@ -286,13 +387,23 @@ public final class DataExtractorRegistry {
         for (Candidate c : byKey.values()) {
             String base = stripScriptExtensions(c.fileName());
             Set<String> exts = extsByBase.getOrDefault(base.toLowerCase(Locale.ROOT), Set.of());
-            String display = exts.size() > 1
-                ? base + " (" + (c.isGroovy() ? "groovy" : "js") + ")"
-                : base;
+            BundledExtractorCatalog.BundledExtractorEntry bundled = c.isGroovy()
+                ? BundledExtractorCatalog.findByFileName(c.fileName())
+                : null;
+            String display;
+            if (exts.size() > 1) {
+                display = base + " (" + (c.isGroovy() ? "groovy" : "js") + ")";
+            } else if (bundled != null) {
+                display = MybatisXBundle.message(bundled.displayNameKey());
+            } else {
+                display = base;
+            }
             ExtractorDescriptor.Kind kind = c.isGroovy()
                 ? ExtractorDescriptor.Kind.GROOVY_SCRIPT
                 : ExtractorDescriptor.Kind.JS_SCRIPT;
-            boolean available = c.isGroovy() ? groovy.available() : js.available();
+            boolean pureJavaFallback = c.isGroovy() && !groovy.available()
+                && BundledExtractorCatalog.isUnmodifiedBundledScript(c.path());
+            boolean available = c.isGroovy() ? (groovy.available() || pureJavaFallback) : js.available();
             String unavailableReason = available
                 ? null
                 : (c.isGroovy()
@@ -310,13 +421,21 @@ public final class DataExtractorRegistry {
             ));
         }
 
-        out.sort(Comparator.comparing(ExtractorDescriptor::displayName, String.CASE_INSENSITIVE_ORDER));
+        out.sort((a, b) -> {
+            BundledExtractorCatalog.BundledExtractorEntry ba = a.bundledEntry();
+            BundledExtractorCatalog.BundledExtractorEntry bb = b.bundledEntry();
+            int oa = ba != null ? ba.sortOrder() : Integer.MAX_VALUE;
+            int ob = bb != null ? bb.sortOrder() : Integer.MAX_VALUE;
+            if (oa != ob) {
+                return Integer.compare(oa, ob);
+            }
+            return String.CASE_INSENSITIVE_ORDER.compare(a.displayName(), b.displayName());
+        });
         return out;
     }
 
     public static @NotNull List<ExtractorDescriptor> listAllExtractors() {
         List<ExtractorDescriptor> all = new ArrayList<>();
-        all.addAll(listBuiltInExtractors());
         all.addAll(listCsvExtractors());
         all.addAll(listScriptExtractors());
         return all;
@@ -331,19 +450,73 @@ public final class DataExtractorRegistry {
                     return d;
                 }
             }
+            // Migrate legacy builtin:* IDs (e.g. "builtin:sql_insert") seamlessly to their materialized scripts
+            BundledExtractorCatalog.BundledExtractorEntry legacy = BundledExtractorCatalog.findByLegacyBuiltinId(preferredId);
+            if (legacy != null) {
+                for (ExtractorDescriptor d : all) {
+                    if (legacy.equals(d.bundledEntry())) {
+                        return d;
+                    }
+                }
+            }
+            // Also match by script filename when switching between DataGrip / MybatisX sources
+            if (preferredId.startsWith("script:")) {
+                int lastColon = preferredId.lastIndexOf(':');
+                if (lastColon >= 0 && lastColon + 1 < preferredId.length()) {
+                    String targetKey = scriptMergeKey(preferredId.substring(lastColon + 1));
+                    for (ExtractorDescriptor d : all) {
+                        if (d.scriptPath() != null && d.scriptPath().getFileName() != null
+                            && scriptMergeKey(d.scriptPath().getFileName().toString()).equals(targetKey)) {
+                            return d;
+                        }
+                    }
+                }
+            }
+            // Match built-in delimited formats by canonical id (DataGrip may store e.g. "Pipe-separated_id")
+            String csvPrefix = ExtractorDescriptor.csvId("");
+            if (preferredId.startsWith(csvPrefix)) {
+                ExtractorDescriptor csv = findCsvByCanonicalId(all, canonicalCsvAlias(preferredId.substring(csvPrefix.length())));
+                if (csv != null) {
+                    return csv;
+                }
+            }
         }
         // Default to TSV if available, else CSV, else first item
+        ExtractorDescriptor tsv = findCsvByCanonicalId(all, CsvFormatSpec.ID_TSV);
+        if (tsv != null) {
+            return tsv;
+        }
+        ExtractorDescriptor csv = findCsvByCanonicalId(all, CsvFormatSpec.ID_CSV);
+        if (csv != null) {
+            return csv;
+        }
+        if (!all.isEmpty()) {
+            return all.get(0);
+        }
+        CsvFormatSpec fallbackTsv = CsvFormatSpec.defaultTsv();
+        return new ExtractorDescriptor(
+            ExtractorDescriptor.csvId(fallbackTsv.getId()),
+            fallbackTsv.getName(),
+            ExtractorDescriptor.Kind.CSV_FORMAT,
+            ExtractorDescriptor.Source.BUILTIN,
+            fallbackTsv,
+            getActiveCsvFormatsXml(),
+            true,
+            null
+        );
+    }
+
+    private static @Nullable ExtractorDescriptor findCsvByCanonicalId(@NotNull List<ExtractorDescriptor> all,
+                                                                      @Nullable String canonicalId) {
+        if (canonicalId == null) {
+            return null;
+        }
         for (ExtractorDescriptor d : all) {
-            if (d.id().equals(ExtractorDescriptor.csvId(CsvFormatSpec.ID_TSV))) {
+            if (d.csvFormat() != null && canonicalId.equals(canonicalCsvId(d.csvFormat()))) {
                 return d;
             }
         }
-        for (ExtractorDescriptor d : all) {
-            if (d.id().equals(ExtractorDescriptor.csvId(CsvFormatSpec.ID_CSV))) {
-                return d;
-            }
-        }
-        return all.get(0);
+        return null;
     }
 
     public static void setActiveExtractor(@NotNull ExtractorDescriptor descriptor) {
@@ -358,11 +531,11 @@ public final class DataExtractorRegistry {
     private static @Nullable String resolveActiveExtractorId(@NotNull List<ExtractorDescriptor> all) {
         ExtractorConfigMode mode = getEffectiveMode();
         if (mode == ExtractorConfigMode.MYBATISX_STANDALONE) {
-            DataExtractorSettingsState state = MybatisXSettings.getInstance().getDataExtractor();
+            DataExtractorSettingsState state = getSettingsStateSafely();
             return state != null ? state.getActiveExtractorId() : null;
         }
         if (mode == ExtractorConfigMode.MERGED) {
-            DataExtractorSettingsState state = MybatisXSettings.getInstance().getDataExtractor();
+            DataExtractorSettingsState state = getSettingsStateSafely();
             if (state != null && state.getActiveExtractorId() != null && !state.getActiveExtractorId().isBlank()) {
                 return state.getActiveExtractorId();
             }
@@ -390,12 +563,21 @@ public final class DataExtractorRegistry {
             if (d.csvFormat() != null && d.csvFormat().getName().equalsIgnoreCase(name)) {
                 return d.id();
             }
+            if (d.scriptPath() != null && d.scriptPath().getFileName() != null) {
+                String fn = d.scriptPath().getFileName().toString();
+                if (fn.equalsIgnoreCase(name) || stripScriptExtensions(fn).equalsIgnoreCase(name)) {
+                    return d.id();
+                }
+            }
         }
         return null;
     }
 
     public static void openScriptDirectory(@NotNull Path dir) {
         try {
+            if (normalizePathKey(dir).equals(normalizePathKey(getMybatisXScriptDir()))) {
+                ensureMybatisXDefaultsMaterialized(dir, true);
+            }
             if (!Files.exists(dir)) {
                 Files.createDirectories(dir);
             }
@@ -408,6 +590,23 @@ public final class DataExtractorRegistry {
             }
         } catch (Exception ex) {
             LOG.warn("Failed to open extractor script directory: " + dir, ex);
+        }
+    }
+
+    public static void revealFileInDirectory(@NotNull Path file) {
+        try {
+            if (Files.isRegularFile(file)) {
+                if (RevealFileAction.isSupported()) {
+                    RevealFileAction.openFile(file.toFile());
+                    return;
+                }
+            }
+            Path parent = file.getParent();
+            if (parent != null) {
+                openScriptDirectory(parent);
+            }
+        } catch (Exception ex) {
+            LOG.warn("Failed to reveal extractor file: " + file, ex);
         }
     }
 
@@ -430,13 +629,13 @@ public final class DataExtractorRegistry {
         return out;
     }
 
-    static @NotNull String scriptMergeKey(@NotNull String fileName) {
+    public static @NotNull String scriptMergeKey(@NotNull String fileName) {
         String lower = fileName.trim().toLowerCase(Locale.ROOT);
-        String ext = lower.endsWith(".groovy") ? ".groovy" : ".js";
+        String ext = lower.endsWith(".groovy") ? ".groovy" : (lower.endsWith(".js") ? ".js" : "");
         return stripScriptExtensions(lower).toLowerCase(Locale.ROOT) + ext;
     }
 
-    static @NotNull String stripScriptExtensions(@NotNull String fileName) {
+    public static @NotNull String stripScriptExtensions(@NotNull String fileName) {
         String name = fileName;
         String lower = name.toLowerCase(Locale.ROOT);
         if (lower.endsWith(".groovy")) {
@@ -462,15 +661,103 @@ public final class DataExtractorRegistry {
         return name;
     }
 
-    private static @NotNull String localizedCsvDisplayName(@NotNull CsvFormatSpec format) {
-        return switch (format.getId()) {
+    public static @NotNull String localizedCsvDisplayName(@NotNull CsvFormatSpec format) {
+        String canonical = canonicalCsvId(format);
+        return switch (canonical == null ? format.getId() : canonical) {
+            case CsvFormatSpec.ID_CSV -> "CSV";
+            case CsvFormatSpec.ID_TSV -> "TSV";
             case CsvFormatSpec.ID_PIPE -> MybatisXBundle.message("sqlConvert.extractor.csv.pipe");
             case CsvFormatSpec.ID_SEMICOLON -> MybatisXBundle.message("sqlConvert.extractor.csv.semicolon");
             default -> format.getName();
         };
     }
 
+    private static @NotNull String csvMergeKey(@NotNull CsvFormatSpec spec) {
+        String canonical = canonicalCsvId(spec);
+        if (canonical != null) {
+            return "id:" + canonical;
+        }
+        return "name:" + normalizeKey(spec.getName());
+    }
+
+    /**
+     * Maps the four built-in delimited formats to their canonical id regardless of how DataGrip stored them
+     * (e.g. id {@code Pipe-separated_id}, English name {@code Pipe-separated} or localized name {@code \u7ba1\u9053\u5206\u9694}),
+     * so DataGrip and MybatisX copies of the same format merge instead of being listed twice.
+     */
+    static @Nullable String canonicalCsvId(@NotNull CsvFormatSpec spec) {
+        String byId = canonicalCsvAlias(spec.getId());
+        return byId != null ? byId : canonicalCsvAlias(spec.getName());
+    }
+
+    private static @Nullable String canonicalCsvAlias(@Nullable String raw) {
+        if (raw == null) {
+            return null;
+        }
+        String v = raw.trim().toLowerCase(Locale.ROOT);
+        if (v.endsWith("_id")) {
+            v = v.substring(0, v.length() - 3).trim();
+        }
+        return switch (v) {
+            case "csv", "comma-separated (csv)", "comma-separated values (csv)", "comma-separated values" -> CsvFormatSpec.ID_CSV;
+            case "tsv", "tab-separated (tsv)", "tab-separated values (tsv)", "tab-separated values" -> CsvFormatSpec.ID_TSV;
+            case "pipe", "pipe-separated", "\u7ba1\u9053\u5206\u9694", "\u7ba1\u9053\u7b26\u5206\u9694", "\u7ad6\u7ebf\u5206\u9694" -> CsvFormatSpec.ID_PIPE;
+            case "semicolon", "semicolon-separated", "\u4ee5\u5206\u53f7\u5206\u9694", "\u5206\u53f7\u5206\u9694" -> CsvFormatSpec.ID_SEMICOLON;
+            default -> null;
+        };
+    }
+
     private static @NotNull String normalizeKey(@NotNull String name) {
         return name.trim().toLowerCase(Locale.ROOT);
+    }
+
+    private static @NotNull String normalizePathKey(@NotNull Path path) {
+        try {
+            return path.toAbsolutePath().normalize().toString().toLowerCase(Locale.ROOT);
+        } catch (Exception ignored) {
+            return path.toString().toLowerCase(Locale.ROOT);
+        }
+    }
+
+    private static @Nullable DataExtractorSettingsState getSettingsStateSafely() {
+        try {
+            if (ApplicationManager.getApplication() == null) {
+                return null;
+            }
+            return MybatisXSettings.getInstance().getDataExtractor();
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static boolean isSeededMarkerPresent(@NotNull String markerKey, @NotNull Path dir) {
+        try {
+            if (ApplicationManager.getApplication() != null) {
+                return PropertiesComponent.getInstance().getBoolean(markerKey, false);
+            }
+        } catch (Throwable ignored) {
+        }
+        return !scanScriptDirectory(dir).isEmpty();
+    }
+
+    private static void markSeeded(@NotNull String markerKey) {
+        try {
+            if (ApplicationManager.getApplication() != null) {
+                PropertiesComponent.getInstance().setValue(markerKey, true, false);
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    public static void refreshVfsPath(@Nullable Path path) {
+        if (path == null) {
+            return;
+        }
+        try {
+            if (ApplicationManager.getApplication() != null) {
+                LocalFileSystem.getInstance().refreshAndFindFileByIoFile(path.toFile());
+            }
+        } catch (Throwable ignored) {
+        }
     }
 }

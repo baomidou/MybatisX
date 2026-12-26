@@ -187,21 +187,9 @@ public class MapperXmlSqlInlayHintsProvider implements InlayHintsProvider<NoSett
                     }
                 })
             );
-            InlayPresentation separator = factory.smallText(" | ");
-            InlayPresentation copyText = factory.smallText(MybatisXBundle.message("sqlConvert.inlay.copySql"));
-            InlayPresentation copyItem = factory.withTooltip(
-                MybatisXBundle.message("sqlConvert.inlay.copySql.tooltip"),
-                factory.referenceOnHover(copyText, (event, point) -> {
-                    if (SwingUtilities.isLeftMouseButton(event) && !project.isDisposed() && !editor.isDisposed()) {
-                        commitEditorDocument(project, editor);
-                        ConvertXmlToSqlAction.copyConvertedSql(project, tagPointer);
-                    }
-                })
-            );
 
-            InlayPresentation row = factory.seq(convertItem, separator, copyItem);
             int leftIndentPx = computeIndentPixels(project, editor, tagStartOffset);
-            InlayPresentation positioned = factory.inset(row, leftIndentPx, 0, 2, 0);
+            InlayPresentation positioned = factory.inset(convertItem, leftIndentPx, 0, 2, 0);
             sink.addBlockElement(tagStartOffset, true, true, 0, positioned);
             return true;
         }

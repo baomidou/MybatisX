@@ -20,6 +20,7 @@ import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.SearchTextField;
 import com.intellij.ui.SimpleTextAttributes;
+import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.treeStructure.Tree;
 import com.intellij.util.ui.JBUI;
@@ -38,7 +39,9 @@ import javax.swing.tree.TreePath;
 import javax.swing.tree.TreeSelectionModel;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
+import java.awt.FlowLayout;
 import java.awt.Rectangle;
+import java.awt.event.ActionListener;
 import java.awt.event.KeyAdapter;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseAdapter;
@@ -63,6 +66,8 @@ public final class DataSourceTreeSelector extends JPanel {
     private List<DataSourceDescriptor> dataSources = List.of();
     private @Nullable DataSourceDescriptor selectedDataSource;
     private @Nullable String selectedSchemaKey;
+    private @Nullable String unselectedPlaceholderText;
+    private @Nullable Runnable clearHandler;
     private boolean externalEnabled = true;
 
     public DataSourceTreeSelector(@NotNull BiConsumer<DataSourceDescriptor, @Nullable String> onSelectionChanged) {
@@ -111,6 +116,15 @@ public final class DataSourceTreeSelector extends JPanel {
         updateButtonPresentation();
     }
 
+    public void setPlaceholderText(@Nullable String placeholderText) {
+        this.unselectedPlaceholderText = (placeholderText == null || placeholderText.isBlank()) ? null : placeholderText;
+        updateButtonPresentation();
+    }
+
+    public void setClearHandler(@Nullable Runnable clearHandler) {
+        this.clearHandler = clearHandler;
+    }
+
     public @Nullable DataSourceDescriptor getSelectedDataSource() {
         return selectedDataSource;
     }
@@ -130,7 +144,9 @@ public final class DataSourceTreeSelector extends JPanel {
 
     private void updateButtonPresentation() {
         if (selectedDataSource == null) {
-            String noneText = MybatisXBundle.message("sqlConvert.dataSource.none");
+            String noneText = (unselectedPlaceholderText != null && !dataSources.isEmpty())
+                ? unselectedPlaceholderText
+                : MybatisXBundle.message("sqlConvert.dataSource.none");
             presentation.setText(noneText, false);
             presentation.setIcon(null);
             presentation.setDescription((String) null);
@@ -231,6 +247,24 @@ public final class DataSourceTreeSelector extends JPanel {
                 }
             })
             .createPopup();
+
+        if (clearHandler != null && selectedDataSource != null) {
+            JPanel footer = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(8), JBUI.scale(3)));
+            footer.setBorder(JBUI.Borders.customLineTop(JBColor.border()));
+            ActionLink clearLink = new ActionLink(
+                MybatisXBundle.message("xmlDataSource.action.clearSelection"),
+                (ActionListener) e -> {
+                    this.selectedDataSource = null;
+                    this.selectedSchemaKey = null;
+                    updateButtonPresentation();
+                    popup.closeOk(null);
+                    clearHandler.run();
+                }
+            );
+            clearLink.setFont(JBUI.Fonts.smallFont());
+            footer.add(clearLink);
+            popupPanel.add(footer, BorderLayout.SOUTH);
+        }
 
         Runnable activateSelectedNode = () -> {
             TreePath path = tree.getSelectionPath();

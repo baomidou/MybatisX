@@ -25,12 +25,10 @@ public final class DataExtractorEngine {
             return "";
         }
         return switch (extractor.kind()) {
-            case BUILTIN_SQL_IN -> BuiltInResultFormatters.formatSqlIn(selection);
             case BUILTIN_SQL_INSERT -> BuiltInResultFormatters.formatSqlInsert(selection);
             case BUILTIN_SQL_INSERT_MULTIROW -> BuiltInResultFormatters.formatSqlInsertMultirow(selection);
             case BUILTIN_SQL_UPDATE -> BuiltInResultFormatters.formatSqlUpdate(selection, DataExtractorRegistry.getUpdateKeyToken());
-            case BUILTIN_WHERE_CLAUSE -> BuiltInResultFormatters.formatWhereClause(selection);
-            case BUILTIN_SQL_DELETE -> BuiltInResultFormatters.formatSqlDelete(selection, null);
+            case BUILTIN_SQL_DELETE -> BuiltInResultFormatters.formatSqlDelete(selection, DataExtractorRegistry.getUpdateKeyToken());
             case BUILTIN_JSON -> BuiltInResultFormatters.formatJson(selection);
             case BUILTIN_JSON_LINES -> BuiltInResultFormatters.formatJsonLines(selection);
             case BUILTIN_MARKDOWN -> BuiltInResultFormatters.formatMarkdown(selection);
@@ -48,11 +46,21 @@ public final class DataExtractorEngine {
                 if (extractor.scriptPath() == null) {
                     throw new IllegalStateException("Script path is missing for extractor: " + extractor.displayName());
                 }
+                String groovyPath = DataExtractorRegistry.getConfiguredGroovyPath();
+                String updateKeyToken = DataExtractorRegistry.getUpdateKeyToken();
+                GroovyRuntimeLocator.GroovyRuntimeInfo runtime = GroovyRuntimeLocator.resolveGroovy(groovyPath);
+                if (!runtime.available()) {
+                    ExtractorDescriptor.Kind fallback = BundledExtractorCatalog.resolvePureJavaFallbackKind(extractor.scriptPath());
+                    if (fallback != null) {
+                        yield extractBuiltInFallback(fallback, selection, updateKeyToken);
+                    }
+                }
                 yield ScriptExtractorRunner.runGroovyScript(
                     extractor.scriptPath(),
                     selection,
-                    DataExtractorRegistry.getConfiguredGroovyPath(),
-                    project
+                    groovyPath,
+                    project,
+                    updateKeyToken
                 );
             }
             case JS_SCRIPT -> {
@@ -61,6 +69,25 @@ public final class DataExtractorEngine {
                 }
                 yield ScriptExtractorRunner.runJsScript(extractor.scriptPath(), selection, project);
             }
+        };
+    }
+
+    public static @NotNull String extractBuiltInFallback(@NotNull ExtractorDescriptor.Kind kind,
+                                                         @NotNull ResultSelectionData selection,
+                                                         @Nullable String updateKeyToken) {
+        return switch (kind) {
+            case BUILTIN_SQL_INSERT -> BuiltInResultFormatters.formatSqlInsert(selection);
+            case BUILTIN_SQL_INSERT_MULTIROW -> BuiltInResultFormatters.formatSqlInsertMultirow(selection);
+            case BUILTIN_SQL_UPDATE -> BuiltInResultFormatters.formatSqlUpdate(selection, updateKeyToken);
+            case BUILTIN_SQL_DELETE -> BuiltInResultFormatters.formatSqlDelete(selection, updateKeyToken);
+            case BUILTIN_JSON -> BuiltInResultFormatters.formatJson(selection);
+            case BUILTIN_JSON_LINES -> BuiltInResultFormatters.formatJsonLines(selection);
+            case BUILTIN_MARKDOWN -> BuiltInResultFormatters.formatMarkdown(selection);
+            case BUILTIN_HTML -> BuiltInResultFormatters.formatHtml(selection);
+            case BUILTIN_XML -> BuiltInResultFormatters.formatXml(selection);
+            case BUILTIN_PRETTY -> BuiltInResultFormatters.formatPretty(selection);
+            case BUILTIN_ONE_ROW -> BuiltInResultFormatters.formatOneRow(selection);
+            default -> "";
         };
     }
 }

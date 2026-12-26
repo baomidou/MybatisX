@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.sqlconvert.db;
 
+import com.baomidou.plugin.idea.mybatisx.format.dialect.DbVersion;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaMetadata;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.SqlColumnCommentQueryHelper;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.TableKeyInfo;
@@ -51,6 +52,7 @@ import com.intellij.database.util.TreePattern;
 import com.intellij.database.util.TreePatternNode;
 import com.intellij.database.util.TreePatternUtils;
 import com.intellij.database.view.DatabaseView;
+import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
@@ -82,6 +84,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -100,6 +103,7 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
 
     private final Project project;
     private final AtomicBoolean syncingAttachedConsole = new AtomicBoolean(false);
+    private final Map<String, String> detectedVersions = new ConcurrentHashMap<>();
 
     public DatabasePluginSqlExecutionBridge(@NotNull Project project) {
         this.project = project;
@@ -134,6 +138,9 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
 
                     @Override
                     public void connected(@NotNull DatabaseSession session) {
+                        if (!project.isDisposed()) {
+                            scheduleVersionRefreshNotification();
+                        }
                     }
 
                     @Override
@@ -880,6 +887,134 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
         return detectDialectKey(local);
     }
 
+    @Override
+    public @Nullable String getDatabaseVersion(@NotNull String dataSourceId) {
+        if (dataSourceId.isBlank()) {
+            return null;
+        }
+        String cached = detectedVersions.get(dataSourceId);
+        if (cached != null) {
+            return cached;
+        }
+        String detected = ReadAction.compute(() -> {
+            DbDataSource dbDs = findDbDataSource(dataSourceId);
+            if (dbDs == null) {
+                return null;
+            }
+            LocalDataSource local = DbImplUtilCore.getLocalDataSource(dbDs);
+            return probeInMemoryDatabaseVersion(dbDs, local);
+        });
+        if (detected != null) {
+            detectedVersions.put(dataSourceId, detected);
+        }
+        return detected;
+    }
+
+    private static @Nullable String probeInMemoryDatabaseVersion(@NotNull DbDataSource dbDs,
+                                                                 @Nullable LocalDataSource local) {
+        String ver = extractValidVersionFromGetters(
+            dbDs,
+            "getDatabaseVersion", "getDbmsVersion", "getServerVersion", "getVersion"
+        );
+        if (ver != null) {
+            return ver;
+        }
+        if (local != null) {
+            ver = extractValidVersionFromGetters(
+                local,
+                "getDbmsVersion", "getDatabaseVersion", "getServerVersion", "getDatabaseProductVersion", "getVersion"
+            );
+            if (ver != null) {
+                return ver;
+            }
+            Object dbmsInfo = invokeNoArgGetter(local, "getDbmsInfo");
+            if (dbmsInfo != null) {
+                ver = extractValidVersionFromGetters(dbmsInfo, "getVersion", "getDbmsVersion", "getServerVersion");
+                if (ver != null) {
+                    return ver;
+                }
+            }
+        }
+        Object model = invokeNoArgGetter(dbDs, "getModel");
+        if (model != null) {
+            ver = extractValidVersionFromGetters(model, "getDatabaseVersion", "getDbmsVersion", "getVersion");
+            if (ver != null) {
+                return ver;
+            }
+        }
+        return null;
+    }
+
+    private static @Nullable String extractValidVersionFromGetters(@NotNull Object target,
+                                                                   @NotNull String... methodNames) {
+        for (String methodName : methodNames) {
+            Object raw = invokeNoArgGetter(target, methodName);
+            if (raw == null) {
+                continue;
+            }
+            String text = raw.toString();
+            if (text != null && DbVersion.parse(text) != null) {
+                return text.trim();
+            }
+        }
+        return null;
+    }
+
+    private static @Nullable Object invokeNoArgGetter(@NotNull Object target, @NotNull String methodName) {
+        try {
+            return target.getClass().getMethod(methodName).invoke(target);
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private void captureLiveDatabaseVersion(@NotNull String dataSourceId, @Nullable RemoteConnection remoteConn) {
+        if (remoteConn == null || dataSourceId.isBlank()) {
+            return;
+        }
+        try {
+            RemoteDatabaseMetaData dbMeta = remoteConn.getMetaData();
+            if (dbMeta == null) {
+                return;
+            }
+            String productVersion = extractValidVersionFromGetters(dbMeta, "getDatabaseProductVersion");
+            if (productVersion == null) {
+                Object majorObj = invokeNoArgGetter(dbMeta, "getDatabaseMajorVersion");
+                Object minorObj = invokeNoArgGetter(dbMeta, "getDatabaseMinorVersion");
+                int major = majorObj instanceof Number n ? n.intValue() : 0;
+                int minor = minorObj instanceof Number n ? n.intValue() : 0;
+                if (major > 0) {
+                    productVersion = major + "." + Math.max(0, minor);
+                } else {
+                    return;
+                }
+            }
+            String normalized = productVersion.trim();
+            String prev = detectedVersions.put(dataSourceId, normalized);
+            if (!Objects.equals(prev, normalized)) {
+                scheduleVersionRefreshNotification();
+            }
+        } catch (Throwable ignored) {
+        }
+    }
+
+    private void scheduleVersionRefreshNotification() {
+        if (project.isDisposed()) {
+            return;
+        }
+        Runnable task = () -> {
+            if (!project.isDisposed()) {
+                EditorNotifications.getInstance(project).updateAllNotifications();
+                DaemonCodeAnalyzer.getInstance(project).restart();
+            }
+        };
+        if (ApplicationManager.getApplication() == null || ApplicationManager.getApplication().isDispatchThread()) {
+            task.run();
+        } else {
+            ApplicationManager.getApplication().invokeLater(task, ModalityState.nonModal());
+        }
+    }
+
     private static @Nullable String detectDialectKey(@NotNull LocalDataSource local) {
         Dbms dbms = local.getDbms();
         if (dbms != null) {
@@ -1036,6 +1171,7 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
             if (remoteConn == null) {
                 return SqlExecutionOutcome.failure("Remote JDBC connection is unavailable.", elapsedMs(startNs));
             }
+            captureLiveDatabaseVersion(request.dataSourceId(), remoteConn);
             applyExplicitSchemaSwitch(remoteConn, target, request.schemaKey());
             RemoteStatement stmt = remoteConn.createStatement();
             if (cancelHookRegistrar != null) {

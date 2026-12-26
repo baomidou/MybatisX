@@ -4,6 +4,8 @@ import com.baomidou.plugin.idea.mybatisx.datasource.exec.StandaloneConnectionMan
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DbmsType;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.JdbcUrlComposer;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.MybatisXDataSourceConfig;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.DbVersion;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaMetadata;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.ColumnDescriptor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.RoutineDescriptor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.SchemaDescriptor;
@@ -21,6 +23,7 @@ import java.sql.Connection;
 import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.SQLException;
+import java.sql.Statement;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -32,45 +35,106 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * In-memory metadata cache for standalone MyBatisX DataSources.
  * <p>
- * All read methods are strictly non-blocking (zero network I/O) so UI and SQL completion
- * never block the EDT or ReadAction. Background JDBC {@link DatabaseMetaData} introspection
- * populates the cache asynchronously via {@link #refreshAsync}.
+ * All read methods are strictly non-blocking (zero network I/O) so UI, SQL completion,
+ * and Mapper XML table/column validation never block the EDT or ReadAction. Background JDBC
+ * {@link DatabaseMetaData} introspection populates the cache asynchronously via {@link #refreshAsync}.
  */
 public final class StandaloneMetadataCache {
 
     private static final Logger LOG = Logger.getInstance(StandaloneMetadataCache.class);
     private static final int MAX_INTROSPECTED_SCHEMAS = 5;
-    private static final int MAX_TABLES_PER_SCHEMA = 2000;
-    private static final int MAX_ROUTINES_PER_SCHEMA = 300;
+    private static final int MAX_TABLES_PER_SCHEMA = 5000;
+    private static final int MAX_COLUMNS_PER_SCHEMA = 60_000;
+    private static final int MAX_ROUTINES_PER_SCHEMA = 500;
 
     private static final class DsMetadataSnapshot {
         final List<SchemaDescriptor> schemas;
         final Map<String, List<TableDescriptor>> tablesBySchema;
+        final Map<String, Map<String, String>> tableNamesBySchema;
         final Map<String, List<ColumnDescriptor>> columnsBySchemaAndTable;
         final Map<String, List<RoutineDescriptor>> routinesBySchema;
+        final Set<String> introspectedSchemas;
+        final @Nullable String databaseVersion;
         final long loadedAtMs;
 
         DsMetadataSnapshot(@NotNull List<SchemaDescriptor> schemas,
                            @NotNull Map<String, List<TableDescriptor>> tablesBySchema,
                            @NotNull Map<String, List<ColumnDescriptor>> columnsBySchemaAndTable,
-                           @NotNull Map<String, List<RoutineDescriptor>> routinesBySchema) {
-            this.schemas = schemas;
+                           @NotNull Map<String, List<RoutineDescriptor>> routinesBySchema,
+                           @NotNull Set<String> introspectedSchemas,
+                           @Nullable String databaseVersion) {
+            this.schemas = List.copyOf(schemas);
             this.tablesBySchema = tablesBySchema;
             this.columnsBySchemaAndTable = columnsBySchemaAndTable;
             this.routinesBySchema = routinesBySchema;
+            this.introspectedSchemas = Set.copyOf(introspectedSchemas);
+            this.databaseVersion = databaseVersion;
+            this.tableNamesBySchema = buildTableNameMaps(tablesBySchema);
             this.loadedAtMs = System.currentTimeMillis();
+        }
+
+        private static @NotNull Map<String, Map<String, String>> buildTableNameMaps(
+            @NotNull Map<String, List<TableDescriptor>> tablesBySchema
+        ) {
+            Map<String, Map<String, String>> out = new LinkedHashMap<>(tablesBySchema.size());
+            for (Map.Entry<String, List<TableDescriptor>> entry : tablesBySchema.entrySet()) {
+                Map<String, String> names = new LinkedHashMap<>(entry.getValue().size());
+                for (TableDescriptor td : entry.getValue()) {
+                    if (td != null && !td.name().isBlank()) {
+                        names.putIfAbsent(td.name().toLowerCase(Locale.ROOT), td.name());
+                    }
+                }
+                out.put(entry.getKey(), names);
+            }
+            return out;
         }
     }
 
     private final Map<String, DsMetadataSnapshot> cache = new ConcurrentHashMap<>();
+    private final Map<String, String> detectedVersions = new ConcurrentHashMap<>();
     private final Set<String> refreshingIds = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private final Map<String, List<Runnable>> pendingCallbacks = new ConcurrentHashMap<>();
+
+    public @Nullable String getDatabaseVersion(@NotNull String rawDataSourceId) {
+        DsMetadataSnapshot snap = cache.get(rawDataSourceId);
+        if (snap != null && snap.databaseVersion != null && !snap.databaseVersion.isBlank()) {
+            return snap.databaseVersion;
+        }
+        return detectedVersions.get(rawDataSourceId);
+    }
+
+    public void recordDetectedVersion(@NotNull String rawDataSourceId, @Nullable String rawVersion) {
+        if (rawDataSourceId.isBlank() || rawVersion == null || rawVersion.isBlank()) {
+            return;
+        }
+        if (DbVersion.parse(rawVersion) != null) {
+            detectedVersions.put(rawDataSourceId, rawVersion.trim());
+        }
+    }
 
     public boolean hasSnapshot(@NotNull String rawDataSourceId) {
         return cache.containsKey(rawDataSourceId);
+    }
+
+    public boolean isRefreshing(@NotNull String rawDataSourceId) {
+        return refreshingIds.contains(rawDataSourceId);
+    }
+
+    public boolean hasSchemaIntrospected(@NotNull String rawDataSourceId, @Nullable String schemaKey) {
+        DsMetadataSnapshot snap = cache.get(rawDataSourceId);
+        if (snap == null) {
+            return false;
+        }
+        String norm = normalizeSchemaKey(schemaKey);
+        if (!norm.isEmpty()) {
+            return snap.introspectedSchemas.contains(norm);
+        }
+        return !snap.introspectedSchemas.isEmpty();
     }
 
     public @NotNull List<SchemaDescriptor> getSchemas(@NotNull MybatisXDataSourceConfig config) {
@@ -90,11 +154,10 @@ public final class StandaloneMetadataCache {
         if (snap == null) {
             return List.of();
         }
-        if (schemaKey != null && !schemaKey.isBlank()) {
-            List<TableDescriptor> exact = snap.tablesBySchema.get(schemaKey.trim().toLowerCase(Locale.ROOT));
-            if (exact != null) {
-                return exact;
-            }
+        String norm = normalizeSchemaKey(schemaKey);
+        if (!norm.isEmpty()) {
+            List<TableDescriptor> exact = snap.tablesBySchema.get(norm);
+            return exact != null ? exact : List.of();
         }
         List<TableDescriptor> merged = new ArrayList<>();
         for (List<TableDescriptor> tables : snap.tablesBySchema.values()) {
@@ -106,6 +169,23 @@ public final class StandaloneMetadataCache {
         return merged;
     }
 
+    public int getLoadedTableCount(@NotNull String rawDataSourceId, @Nullable String schemaKey) {
+        DsMetadataSnapshot snap = cache.get(rawDataSourceId);
+        if (snap == null) {
+            return 0;
+        }
+        String norm = normalizeSchemaKey(schemaKey);
+        if (!norm.isEmpty()) {
+            List<TableDescriptor> exact = snap.tablesBySchema.get(norm);
+            return exact != null ? exact.size() : 0;
+        }
+        int total = 0;
+        for (List<TableDescriptor> tables : snap.tablesBySchema.values()) {
+            total += tables.size();
+        }
+        return total;
+    }
+
     public @NotNull List<ColumnDescriptor> getColumns(@NotNull String rawDataSourceId,
                                                       @Nullable String schemaKey,
                                                       @NotNull String tableName) {
@@ -114,12 +194,21 @@ public final class StandaloneMetadataCache {
             return List.of();
         }
         String cleanTable = tableName.trim().toLowerCase(Locale.ROOT);
-        if (schemaKey != null && !schemaKey.isBlank()) {
-            String key = schemaKey.trim().toLowerCase(Locale.ROOT) + "|" + cleanTable;
+        String norm = normalizeSchemaKey(schemaKey);
+        if (!norm.isEmpty()) {
+            String key = norm + "|" + cleanTable;
             List<ColumnDescriptor> exact = snap.columnsBySchemaAndTable.get(key);
             if (exact != null) {
                 return exact;
             }
+            // If that schema was already introspected, do not leak columns from another schema
+            if (snap.introspectedSchemas.contains(norm)) {
+                return List.of();
+            }
+        }
+        List<ColumnDescriptor> defaultSchemaCols = snap.columnsBySchemaAndTable.get("|" + cleanTable);
+        if (defaultSchemaCols != null) {
+            return defaultSchemaCols;
         }
         for (Map.Entry<String, List<ColumnDescriptor>> e : snap.columnsBySchemaAndTable.entrySet()) {
             if (e.getKey().endsWith("|" + cleanTable)) {
@@ -134,8 +223,9 @@ public final class StandaloneMetadataCache {
         if (snap == null) {
             return List.of();
         }
-        if (schemaKey != null && !schemaKey.isBlank()) {
-            List<RoutineDescriptor> exact = snap.routinesBySchema.get(schemaKey.trim().toLowerCase(Locale.ROOT));
+        String norm = normalizeSchemaKey(schemaKey);
+        if (!norm.isEmpty()) {
+            List<RoutineDescriptor> exact = snap.routinesBySchema.get(norm);
             if (exact != null) {
                 return exact;
             }
@@ -148,6 +238,98 @@ public final class StandaloneMetadataCache {
             }
         }
         return merged;
+    }
+
+    /**
+     * Returns a non-blocking, O(1) {@link SqlSchemaMetadata} view over the cached snapshot for
+     * {@code rawDataSourceId} and {@code schemaKey}. Never performs network I/O.
+     */
+    public @NotNull SqlSchemaMetadata resolveSchemaMetadata(@NotNull String rawDataSourceId,
+                                                            @Nullable String schemaKey) {
+        DsMetadataSnapshot snap = cache.get(rawDataSourceId);
+        if (snap == null) {
+            return SqlSchemaMetadata.EMPTY;
+        }
+        String defaultNorm = resolveEffectiveSchemaNorm(snap, schemaKey);
+        if (defaultNorm == null) {
+            return SqlSchemaMetadata.EMPTY;
+        }
+        Map<String, String> defaultTables = snap.tableNamesBySchema.get(defaultNorm);
+        if (defaultTables == null || defaultTables.isEmpty()) {
+            return SqlSchemaMetadata.EMPTY;
+        }
+
+        return new SqlSchemaMetadata() {
+            @Override
+            public boolean hasLoadedTables() {
+                return true;
+            }
+
+            @Override
+            public @NotNull TableLookup lookupTable(@Nullable String explicitSchema, @NotNull String tableName) {
+                String lowerTable = tableName.trim().toLowerCase(Locale.ROOT);
+                String targetSchemaNorm = (explicitSchema == null || explicitSchema.isBlank())
+                    ? defaultNorm
+                    : explicitSchema.trim().toLowerCase(Locale.ROOT);
+                if (!snap.introspectedSchemas.contains(targetSchemaNorm)) {
+                    return TableLookup.UNKNOWN;
+                }
+                Map<String, String> tables = snap.tableNamesBySchema.get(targetSchemaNorm);
+                if (tables == null || tables.isEmpty()) {
+                    return TableLookup.UNKNOWN;
+                }
+                return tables.containsKey(lowerTable) ? TableLookup.EXISTS : TableLookup.NOT_FOUND;
+            }
+
+            @Override
+            public @Nullable Collection<String> getTableColumns(@Nullable String explicitSchema, @NotNull String tableName) {
+                String lowerTable = tableName.trim().toLowerCase(Locale.ROOT);
+                String targetSchemaNorm = (explicitSchema == null || explicitSchema.isBlank())
+                    ? defaultNorm
+                    : explicitSchema.trim().toLowerCase(Locale.ROOT);
+                List<ColumnDescriptor> cols = snap.columnsBySchemaAndTable.get(targetSchemaNorm + "|" + lowerTable);
+                if (cols == null || cols.isEmpty()) {
+                    return null;
+                }
+                List<String> names = new ArrayList<>(cols.size());
+                for (ColumnDescriptor cd : cols) {
+                    if (cd != null && !cd.name().isBlank()) {
+                        names.add(cd.name());
+                    }
+                }
+                return names.isEmpty() ? null : names;
+            }
+
+            @Override
+            public @NotNull Collection<String> getAvailableTableNames(@Nullable String explicitSchema) {
+                String targetSchemaNorm = (explicitSchema == null || explicitSchema.isBlank())
+                    ? defaultNorm
+                    : explicitSchema.trim().toLowerCase(Locale.ROOT);
+                Map<String, String> tables = snap.tableNamesBySchema.get(targetSchemaNorm);
+                return tables != null ? tables.values() : List.of();
+            }
+        };
+    }
+
+    private static @Nullable String resolveEffectiveSchemaNorm(@NotNull DsMetadataSnapshot snap,
+                                                               @Nullable String schemaKey) {
+        String norm = normalizeSchemaKey(schemaKey);
+        if (!norm.isEmpty()) {
+            return snap.introspectedSchemas.contains(norm) ? norm : null;
+        }
+        if (snap.introspectedSchemas.contains("")) {
+            return "";
+        }
+        if (snap.introspectedSchemas.size() == 1) {
+            return snap.introspectedSchemas.iterator().next();
+        }
+        for (String key : snap.introspectedSchemas) {
+            Map<String, String> tables = snap.tableNamesBySchema.get(key);
+            if (tables != null && !tables.isEmpty()) {
+                return key;
+            }
+        }
+        return null;
     }
 
     public @NotNull Map<String, Map<String, Integer>> matchTablesByDataSource(@NotNull Collection<String> tableNames,
@@ -195,11 +377,13 @@ public final class StandaloneMetadataCache {
     public void invalidate(@Nullable String rawDataSourceId) {
         if (rawDataSourceId != null) {
             cache.remove(rawDataSourceId);
+            detectedVersions.remove(rawDataSourceId);
         }
     }
 
     public void invalidateAll() {
         cache.clear();
+        detectedVersions.clear();
     }
 
     /**
@@ -209,14 +393,56 @@ public final class StandaloneMetadataCache {
     public void refreshAsync(@Nullable Project project,
                              @NotNull MybatisXDataSourceConfig config,
                              @Nullable Runnable onComplete) {
+        refreshAsync(project, config, null, true, onComplete);
+    }
+
+    /**
+     * Triggers a non-blocking background introspection prioritizing {@code preferredSchemaKey}.
+     * <ul>
+     *   <li>When {@code forceRefresh} is {@code false} and {@code preferredSchemaKey} is already cached,
+     *       {@code onComplete} runs immediately without network I/O.</li>
+     *   <li>When a snapshot already exists and only {@code preferredSchemaKey} is missing, introspects
+     *       that schema incrementally and merges it into the existing snapshot.</li>
+     * </ul>
+     */
+    public void refreshAsync(@Nullable Project project,
+                             @NotNull MybatisXDataSourceConfig config,
+                             @Nullable String preferredSchemaKey,
+                             boolean forceRefresh,
+                             @Nullable Runnable onComplete) {
         String dsId = config.getId();
+        String normPreferred = normalizeSchemaKey(preferredSchemaKey);
+
+        if (!forceRefresh) {
+            DsMetadataSnapshot existing = cache.get(dsId);
+            if (existing != null) {
+                boolean alreadyCovered = !normPreferred.isEmpty()
+                    ? existing.introspectedSchemas.contains(normPreferred)
+                    : !existing.introspectedSchemas.isEmpty();
+                if (alreadyCovered) {
+                    runCallbackSafely(onComplete);
+                    return;
+                }
+            }
+        }
+
+        if (onComplete != null) {
+            pendingCallbacks.computeIfAbsent(dsId, k -> new CopyOnWriteArrayList<>()).add(onComplete);
+        }
         if (!refreshingIds.add(dsId)) {
             return;
         }
+
         MybatisXDataSourceConfig snapshotCfg = config.copy();
         ApplicationManager.getApplication().executeOnPooledThread(() -> {
             try {
-                DsMetadataSnapshot loaded = introspectSync(project, snapshotCfg);
+                DsMetadataSnapshot existing = forceRefresh ? null : cache.get(dsId);
+                DsMetadataSnapshot loaded;
+                if (existing != null && !normPreferred.isEmpty() && !existing.introspectedSchemas.contains(normPreferred)) {
+                    loaded = introspectSingleSchemaAndMerge(project, snapshotCfg, existing, preferredSchemaKey.trim());
+                } else {
+                    loaded = introspectSync(project, snapshotCfg, preferredSchemaKey);
+                }
                 if (loaded != null) {
                     cache.put(dsId, loaded);
                 }
@@ -224,18 +450,74 @@ public final class StandaloneMetadataCache {
                 LOG.debug("Background metadata introspection skipped for standalone datasource " + snapshotCfg.getName() + ": " + ex.getMessage());
             } finally {
                 refreshingIds.remove(dsId);
-                if (onComplete != null) {
-                    try {
-                        onComplete.run();
-                    } catch (RuntimeException ignored) {
+                List<Runnable> callbacks = pendingCallbacks.remove(dsId);
+                if (callbacks != null) {
+                    for (Runnable cb : callbacks) {
+                        runCallbackSafely(cb);
                     }
                 }
             }
         });
     }
 
+    private static void runCallbackSafely(@Nullable Runnable callback) {
+        if (callback == null) {
+            return;
+        }
+        try {
+            callback.run();
+        } catch (RuntimeException ignored) {
+        }
+    }
+
+    private @Nullable DsMetadataSnapshot introspectSingleSchemaAndMerge(@Nullable Project project,
+                                                                        @NotNull MybatisXDataSourceConfig config,
+                                                                        @NotNull DsMetadataSnapshot existing,
+                                                                        @NotNull String targetSchema) {
+        try (ManagedJdbcConnection managed = StandaloneConnectionManager.openConnection(
+            project, config, null, null, true, false
+        )) {
+            Connection conn = managed.getConnection();
+            DatabaseMetaData meta = conn.getMetaData();
+            if (meta == null) {
+                return existing;
+            }
+            boolean useCatalogs = config.getDbmsTypeOption().usesCatalogAsSchema();
+
+            Map<String, List<TableDescriptor>> tablesBySchema = new LinkedHashMap<>(existing.tablesBySchema);
+            Map<String, List<ColumnDescriptor>> columnsBySchemaAndTable = new LinkedHashMap<>(existing.columnsBySchemaAndTable);
+            Map<String, List<RoutineDescriptor>> routinesBySchema = new LinkedHashMap<>(existing.routinesBySchema);
+            Set<String> introspected = new LinkedHashSet<>(existing.introspectedSchemas);
+
+            introspectOneSchema(meta, useCatalogs, targetSchema, tablesBySchema, columnsBySchemaAndTable, routinesBySchema, introspected);
+
+            List<SchemaDescriptor> schemas = new ArrayList<>(existing.schemas);
+            boolean hasSchemaEntry = false;
+            for (SchemaDescriptor sd : schemas) {
+                if (sd.key().equalsIgnoreCase(targetSchema)) {
+                    hasSchemaEntry = true;
+                    break;
+                }
+            }
+            if (!hasSchemaEntry) {
+                schemas.add(new SchemaDescriptor(targetSchema, targetSchema, AllIcons.Nodes.DataSchema));
+                schemas.sort(Comparator.comparing(SchemaDescriptor::displayName, String.CASE_INSENSITIVE_ORDER));
+            }
+            String detectedVer = detectDatabaseVersion(conn, meta, config.getDbmsTypeOption());
+            String effectiveVer = detectedVer != null ? detectedVer : existing.databaseVersion;
+            if (effectiveVer != null) {
+                detectedVersions.put(config.getId(), effectiveVer);
+            }
+            return new DsMetadataSnapshot(schemas, tablesBySchema, columnsBySchemaAndTable, routinesBySchema, introspected, effectiveVer);
+        } catch (Throwable ex) {
+            LOG.debug("Incremental schema introspection error for " + targetSchema + ": " + ex.getMessage());
+            return existing;
+        }
+    }
+
     private @Nullable DsMetadataSnapshot introspectSync(@Nullable Project project,
-                                                        @NotNull MybatisXDataSourceConfig config) {
+                                                        @NotNull MybatisXDataSourceConfig config,
+                                                        @Nullable String preferredSchemaKey) {
         try (ManagedJdbcConnection managed = StandaloneConnectionManager.openConnection(
             project, config, null, null, true, false
         )) {
@@ -281,110 +563,184 @@ public final class StandaloneMetadataCache {
             }
             schemas.sort(Comparator.comparing(SchemaDescriptor::displayName, String.CASE_INSENSITIVE_ORDER));
 
-            // 2. Pick priority schemas to introspect tables/columns/routines (URL default first, then non-system)
-            List<String> targetSchemas = selectPrioritySchemas(schemaNames, fallback);
+            // 2. Pick priority schemas to introspect (explicit preferredSchemaKey first, then URL fallback, then non-system)
+            List<String> targetSchemas = selectPrioritySchemas(schemaNames, preferredSchemaKey, fallback);
 
             Map<String, List<TableDescriptor>> tablesBySchema = new LinkedHashMap<>();
             Map<String, List<ColumnDescriptor>> columnsBySchemaAndTable = new LinkedHashMap<>();
             Map<String, List<RoutineDescriptor>> routinesBySchema = new LinkedHashMap<>();
+            Set<String> introspected = new LinkedHashSet<>();
 
-            for (String target : targetSchemas) {
-                String normSchema = target.toLowerCase(Locale.ROOT);
-                String catParam = useCatalogs ? target : null;
-                String schParam = useCatalogs ? null : target;
-
-                // Tables & views
-                List<TableDescriptor> tables = new ArrayList<>();
-                try (ResultSet rs = meta.getTables(catParam, schParam, "%", new String[]{"TABLE", "VIEW"})) {
-                    while (rs.next() && tables.size() < MAX_TABLES_PER_SCHEMA) {
-                        String tblName = rs.getString("TABLE_NAME");
-                        String tblType = rs.getString("TABLE_TYPE");
-                        String remarks = safeGetString(rs, "REMARKS");
-                        if (tblName != null && !tblName.isBlank()) {
-                            tables.add(new TableDescriptor(
-                                tblName.trim(),
-                                target,
-                                tblType != null ? tblType.trim() : "TABLE",
-                                trimToNull(remarks)
-                            ));
-                        }
-                    }
-                } catch (SQLException ignored) {
+            if (targetSchemas.isEmpty()) {
+                // Schema-less databases (e.g. SQLite): introspect default namespace ""
+                introspectOneSchema(meta, useCatalogs, null, tablesBySchema, columnsBySchemaAndTable, routinesBySchema, introspected);
+            } else {
+                for (String target : targetSchemas) {
+                    introspectOneSchema(meta, useCatalogs, target, tablesBySchema, columnsBySchemaAndTable, routinesBySchema, introspected);
                 }
-                tables.sort(Comparator.comparing(TableDescriptor::name, String.CASE_INSENSITIVE_ORDER));
-                tablesBySchema.put(normSchema, tables);
-
-                // Columns (single round-trip per priority schema when table count is manageable)
-                if (!tables.isEmpty() && tables.size() <= 500) {
-                    Map<String, List<ColumnDescriptor>> groupedCols = new LinkedHashMap<>();
-                    try (ResultSet rs = meta.getColumns(catParam, schParam, "%", "%")) {
-                        int count = 0;
-                        while (rs.next() && count < 15_000) {
-                            String tbl = rs.getString("TABLE_NAME");
-                            String col = rs.getString("COLUMN_NAME");
-                            if (tbl == null || tbl.isBlank() || col == null || col.isBlank()) {
-                                continue;
-                            }
-                            String typeName = safeGetString(rs, "TYPE_NAME");
-                            int colSize = safeGetInt(rs, "COLUMN_SIZE");
-                            int decimalDigits = safeGetInt(rs, "DECIMAL_DIGITS");
-                            String fullType = formatColumnType(typeName, colSize, decimalDigits);
-                            boolean nullable = safeGetInt(rs, "NULLABLE") != DatabaseMetaData.columnNoNulls;
-                            boolean autoGen = "YES".equalsIgnoreCase(safeGetString(rs, "IS_AUTOINCREMENT"));
-                            String remarks = trimToNull(safeGetString(rs, "REMARKS"));
-                            String mapKey = normSchema + "|" + tbl.trim().toLowerCase(Locale.ROOT);
-                            groupedCols.computeIfAbsent(mapKey, k -> new ArrayList<>())
-                                .add(new ColumnDescriptor(col.trim(), tbl.trim(), fullType, nullable, false, autoGen, remarks));
-                            count++;
-                        }
-                    } catch (SQLException ignored) {
-                    }
-                    columnsBySchemaAndTable.putAll(groupedCols);
-                }
-
-                // Routines (procedures)
-                List<RoutineDescriptor> routines = new ArrayList<>();
-                try (ResultSet rs = meta.getProcedures(catParam, schParam, "%")) {
-                    while (rs.next() && routines.size() < MAX_ROUTINES_PER_SCHEMA) {
-                        String procName = rs.getString("PROCEDURE_NAME");
-                        if (procName != null && !procName.isBlank()) {
-                            routines.add(new RoutineDescriptor(
-                                procName.trim(),
-                                target,
-                                "PROCEDURE",
-                                trimToNull(safeGetString(rs, "REMARKS"))
-                            ));
-                        }
-                    }
-                } catch (SQLException ignored) {
-                }
-                routines.sort(Comparator.comparing(RoutineDescriptor::name, String.CASE_INSENSITIVE_ORDER));
-                routinesBySchema.put(normSchema, routines);
             }
 
-            return new DsMetadataSnapshot(schemas, tablesBySchema, columnsBySchemaAndTable, routinesBySchema);
+            String detectedVer = detectDatabaseVersion(conn, meta, dbms);
+            if (detectedVer != null) {
+                detectedVersions.put(config.getId(), detectedVer);
+            }
+            return new DsMetadataSnapshot(schemas, tablesBySchema, columnsBySchemaAndTable, routinesBySchema, introspected, detectedVer);
         } catch (Throwable ex) {
             LOG.debug("Metadata introspection error: " + ex.getMessage());
             return null;
         }
     }
 
-    private static @NotNull List<String> selectPrioritySchemas(@NotNull Set<String> allSchemas,
-                                                               @Nullable String fallback) {
-        List<String> selected = new ArrayList<>();
-        if (fallback != null && !fallback.isBlank()) {
-            for (String s : allSchemas) {
-                if (s.equalsIgnoreCase(fallback)) {
-                    selected.add(s);
-                    break;
+    /**
+     * Detects the connected server version safely:
+     * <ol>
+     *   <li>JDBC {@link DatabaseMetaData#getDatabaseProductVersion()} (zero SQL / no extra privilege)</li>
+     *   <li>JDBC {@link DatabaseMetaData#getDatabaseMajorVersion()} / {@code MinorVersion}</li>
+     *   <li>Lightweight dialect version query (gracefully ignored if account lacks privilege)</li>
+     * </ol>
+     */
+    static @Nullable String detectDatabaseVersion(@NotNull Connection conn,
+                                                  @Nullable DatabaseMetaData meta,
+                                                  @NotNull DbmsType dbms) {
+        if (meta != null) {
+            try {
+                String productVer = meta.getDatabaseProductVersion();
+                if (productVer != null && DbVersion.parse(productVer) != null) {
+                    return productVer.trim();
                 }
+            } catch (Throwable ignored) {
+            }
+            try {
+                int major = meta.getDatabaseMajorVersion();
+                int minor = meta.getDatabaseMinorVersion();
+                if (major > 0) {
+                    return major + "." + Math.max(0, minor);
+                }
+            } catch (Throwable ignored) {
             }
         }
+        String[] fallbackQueries = switch (dbms) {
+            case MYSQL, MARIADB, TIDB, OCEANBASE -> new String[]{"SELECT VERSION()"};
+            case POSTGRESQL, KINGBASE -> new String[]{"SELECT current_setting('server_version')", "SELECT version()"};
+            case ORACLE -> new String[]{"SELECT version FROM v$instance", "SELECT banner FROM v$version WHERE ROWNUM = 1"};
+            default -> new String[0];
+        };
+        for (String sql : fallbackQueries) {
+            try (Statement st = conn.createStatement()) {
+                try {
+                    st.setQueryTimeout(5);
+                } catch (Throwable ignored) {
+                }
+                try (ResultSet rs = st.executeQuery(sql)) {
+                    if (rs.next()) {
+                        String val = rs.getString(1);
+                        if (val != null && DbVersion.parse(val) != null) {
+                            return val.trim();
+                        }
+                    }
+                }
+            } catch (Throwable ignored) {
+                // Account may lack privilege (e.g. Oracle v$instance/v$version); fall back to user default version
+            }
+        }
+        return null;
+    }
+
+    private static void introspectOneSchema(@NotNull DatabaseMetaData meta,
+                                            boolean useCatalogs,
+                                            @Nullable String target,
+                                            @NotNull Map<String, List<TableDescriptor>> tablesBySchema,
+                                            @NotNull Map<String, List<ColumnDescriptor>> columnsBySchemaAndTable,
+                                            @NotNull Map<String, List<RoutineDescriptor>> routinesBySchema,
+                                            @NotNull Set<String> introspected) {
+        String normSchema = target == null ? "" : target.trim().toLowerCase(Locale.ROOT);
+        String catParam = useCatalogs ? target : null;
+        String schParam = useCatalogs ? null : target;
+
+        // Tables & views
+        List<TableDescriptor> tables = new ArrayList<>();
+        try (ResultSet rs = meta.getTables(catParam, schParam, "%", new String[]{"TABLE", "VIEW"})) {
+            while (rs.next() && tables.size() < MAX_TABLES_PER_SCHEMA) {
+                String tblName = rs.getString("TABLE_NAME");
+                String tblType = rs.getString("TABLE_TYPE");
+                String remarks = safeGetString(rs, "REMARKS");
+                if (tblName != null && !tblName.isBlank()) {
+                    tables.add(new TableDescriptor(
+                        tblName.trim(),
+                        target,
+                        tblType != null ? tblType.trim() : "TABLE",
+                        trimToNull(remarks)
+                    ));
+                }
+            }
+        } catch (SQLException ignored) {
+        }
+        tables.sort(Comparator.comparing(TableDescriptor::name, String.CASE_INSENSITIVE_ORDER));
+        tablesBySchema.put(normSchema, tables);
+        introspected.add(normSchema);
+
+        // Columns (single round-trip per introspected schema)
+        if (!tables.isEmpty()) {
+            Map<String, List<ColumnDescriptor>> groupedCols = new LinkedHashMap<>();
+            try (ResultSet rs = meta.getColumns(catParam, schParam, "%", "%")) {
+                int count = 0;
+                while (rs.next() && count < MAX_COLUMNS_PER_SCHEMA) {
+                    String tbl = rs.getString("TABLE_NAME");
+                    String col = rs.getString("COLUMN_NAME");
+                    if (tbl == null || tbl.isBlank() || col == null || col.isBlank()) {
+                        continue;
+                    }
+                    String typeName = safeGetString(rs, "TYPE_NAME");
+                    int colSize = safeGetInt(rs, "COLUMN_SIZE");
+                    int decimalDigits = safeGetInt(rs, "DECIMAL_DIGITS");
+                    String fullType = formatColumnType(typeName, colSize, decimalDigits);
+                    boolean nullable = safeGetInt(rs, "NULLABLE") != DatabaseMetaData.columnNoNulls;
+                    boolean autoGen = "YES".equalsIgnoreCase(safeGetString(rs, "IS_AUTOINCREMENT"));
+                    String remarks = trimToNull(safeGetString(rs, "REMARKS"));
+                    String mapKey = normSchema + "|" + tbl.trim().toLowerCase(Locale.ROOT);
+                    groupedCols.computeIfAbsent(mapKey, k -> new ArrayList<>())
+                        .add(new ColumnDescriptor(col.trim(), tbl.trim(), fullType, nullable, false, autoGen, remarks));
+                    count++;
+                }
+            } catch (SQLException ignored) {
+            }
+            columnsBySchemaAndTable.putAll(groupedCols);
+        }
+
+        // Routines (procedures)
+        List<RoutineDescriptor> routines = new ArrayList<>();
+        try (ResultSet rs = meta.getProcedures(catParam, schParam, "%")) {
+            while (rs.next() && routines.size() < MAX_ROUTINES_PER_SCHEMA) {
+                String procName = rs.getString("PROCEDURE_NAME");
+                if (procName != null && !procName.isBlank()) {
+                    routines.add(new RoutineDescriptor(
+                        procName.trim(),
+                        target,
+                        "PROCEDURE",
+                        trimToNull(safeGetString(rs, "REMARKS"))
+                    ));
+                }
+            }
+        } catch (SQLException ignored) {
+        }
+        routines.sort(Comparator.comparing(RoutineDescriptor::name, String.CASE_INSENSITIVE_ORDER));
+        routinesBySchema.put(normSchema, routines);
+    }
+
+    private static @NotNull List<String> selectPrioritySchemas(@NotNull Set<String> allSchemas,
+                                                               @Nullable String preferredSchemaKey,
+                                                               @Nullable String fallback) {
+        List<String> selected = new ArrayList<>();
+        addMatchingSchema(allSchemas, preferredSchemaKey, selected);
+        if (preferredSchemaKey != null && !preferredSchemaKey.isBlank() && selected.isEmpty()) {
+            selected.add(preferredSchemaKey.trim());
+        }
+        addMatchingSchema(allSchemas, fallback, selected);
         for (String s : allSchemas) {
             if (selected.size() >= MAX_INTROSPECTED_SCHEMAS) {
                 break;
             }
-            if (!DataSourceRanker.isSystemSchema(s) && !selected.contains(s)) {
+            if (!DataSourceRanker.isSystemSchema(s) && !containsIgnoreCase(selected, s)) {
                 selected.add(s);
             }
         }
@@ -392,6 +748,33 @@ public final class StandaloneMetadataCache {
             selected.add(allSchemas.iterator().next());
         }
         return selected;
+    }
+
+    private static void addMatchingSchema(@NotNull Set<String> allSchemas,
+                                          @Nullable String candidate,
+                                          @NotNull List<String> target) {
+        if (candidate == null || candidate.isBlank()) {
+            return;
+        }
+        for (String s : allSchemas) {
+            if (s.equalsIgnoreCase(candidate.trim()) && !containsIgnoreCase(target, s)) {
+                target.add(s);
+                return;
+            }
+        }
+    }
+
+    private static boolean containsIgnoreCase(@NotNull List<String> list, @NotNull String value) {
+        for (String s : list) {
+            if (s.equalsIgnoreCase(value)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static @NotNull String normalizeSchemaKey(@Nullable String schemaKey) {
+        return schemaKey == null ? "" : schemaKey.trim().toLowerCase(Locale.ROOT);
     }
 
     private static @Nullable String extractFallbackSchema(@NotNull MybatisXDataSourceConfig config) {

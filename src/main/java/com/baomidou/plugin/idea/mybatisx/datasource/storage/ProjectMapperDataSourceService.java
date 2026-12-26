@@ -3,7 +3,9 @@ package com.baomidou.plugin.idea.mybatisx.datasource.storage;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceBindingScope;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.DbVersion;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlKeywordVersionRegistry;
 import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaMetadata;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
@@ -18,6 +20,7 @@ import com.intellij.openapi.components.PersistentStateComponent;
 import com.intellij.openapi.components.State;
 import com.intellij.openapi.components.Storage;
 import com.intellij.openapi.components.StoragePathMacros;
+import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.EditorNotifications;
@@ -79,6 +82,21 @@ public final class ProjectMapperDataSourceService
         OUT_OF_SYNC,
         TAG_CONFLICT,
         UNAVAILABLE
+    }
+
+    public enum VersionSource {
+        DATASOURCE_DETECTED,
+        DEFAULT_FALLBACK,
+        UNVERSIONED
+    }
+
+    public record ResolvedDialectInfo(
+        @NotNull SqlDialect dialect,
+        @NotNull String canonicalDialect,
+        @Nullable DbVersion effectiveVersion,
+        @Nullable String rawDetectedVersion,
+        @NotNull VersionSource versionSource
+    ) {
     }
 
     public static final class State {
@@ -554,32 +572,62 @@ public final class ProjectMapperDataSourceService
     }
 
     /**
-     * Resolves the effective SQL dialect for Mapper XML statement validation:
-     * prefers the project-selected DataSource's DBMS dialect when available, falling back
-     * to {@link SqlLanguageResolver#resolveGlobalDialect()}.
+     * Resolves the effective SQL dialect (with database version-aware keywords/functions/types)
+     * for Mapper XML highlighting and validation: prefers the bound DataSource's DBMS dialect and
+     * detected server version, falling back to configured default versions and global dialect.
      */
     public @NotNull SqlDialect resolveActiveDialect() {
         return resolveEffectiveDialect(null, null);
     }
 
     public @NotNull SqlDialect resolveEffectiveDialect(@Nullable String filePath, @Nullable String statementId) {
+        return resolveEffectiveDialectInfo(filePath, statementId).dialect();
+    }
+
+    public @NotNull ResolvedDialectInfo resolveEffectiveDialectInfo(@Nullable String filePath,
+                                                                    @Nullable String statementId) {
+        SqlLanguageResolver.ensureKeywordVersionProviderRegistered();
         ResolvedBinding binding = resolveEffectiveBinding(filePath, statementId);
+        SqlDialect baseDialect = null;
+        String rawDetected = null;
         if (binding != null) {
             SqlExecutionBridge bridge = SqlExecutionBridge.getInstance(project);
             if (bridge != null) {
                 try {
                     String suggested = bridge.suggestFormatterDialect(binding.dataSourceId());
                     if (suggested != null && !suggested.isBlank()) {
-                        SqlDialect builtIn = BuiltInDialects.find(suggested);
-                        if (builtIn != null) {
-                            return builtIn;
-                        }
+                        baseDialect = BuiltInDialects.find(suggested);
                     }
+                    rawDetected = bridge.getDatabaseVersion(binding.dataSourceId());
                 } catch (RuntimeException ignored) {
                 }
             }
         }
-        return SqlLanguageResolver.resolveGlobalDialect();
+        if (baseDialect == null) {
+            baseDialect = SqlLanguageResolver.resolveGlobalDialectRaw();
+        }
+        String canonical = BuiltInDialects.canonicalName(baseDialect.getName());
+        DbVersion detected = DbVersion.parse(rawDetected);
+        DbVersion effectiveVersion;
+        VersionSource source;
+        if (detected != null) {
+            effectiveVersion = detected;
+            source = VersionSource.DATASOURCE_DETECTED;
+        } else if (SqlKeywordVersionRegistry.isVersionedDialect(canonical)) {
+            DbVersion fallback = SqlKeywordVersionRegistry.resolveDefaultVersion(canonical);
+            if (fallback != null) {
+                effectiveVersion = fallback;
+                source = VersionSource.DEFAULT_FALLBACK;
+            } else {
+                effectiveVersion = null;
+                source = VersionSource.UNVERSIONED;
+            }
+        } else {
+            effectiveVersion = null;
+            source = VersionSource.UNVERSIONED;
+        }
+        SqlDialect versioned = SqlKeywordVersionRegistry.applyVersion(baseDialect, effectiveVersion);
+        return new ResolvedDialectInfo(versioned, canonical, effectiveVersion, rawDetected, source);
     }
 
     /**
@@ -667,6 +715,9 @@ public final class ProjectMapperDataSourceService
                 return;
             }
             EditorNotifications.getInstance(project).updateAllNotifications();
+            if (ApplicationManager.getApplication() != null) {
+                EditorFactory.getInstance().refreshAllEditors();
+            }
             DaemonCodeAnalyzer.getInstance(project).restart();
         };
         if (ApplicationManager.getApplication() == null || ApplicationManager.getApplication().isDispatchThread()) {

@@ -245,6 +245,148 @@ public class ScriptExtractorRunnerTest {
         }
     }
 
+    @Test
+    public void testAllBundledGroovyExtractorScriptsProduceExpectedOutput() throws Exception {
+        GroovyRuntimeLocator.GroovyRuntimeInfo runtime = GroovyRuntimeLocator.autoDetectGroovy();
+        if (!runtime.available() || runtime.classLoader() == null) {
+            return;
+        }
+
+        List<ResultColumnMeta> cols = List.of(
+            new ResultColumnMeta(0, "id", "BIGINT", Types.BIGINT, "users", false, true),
+            new ResultColumnMeta(1, "name", "VARCHAR", Types.VARCHAR, "users", false, false),
+            new ResultColumnMeta(2, "email", "VARCHAR", Types.VARCHAR, "users", false, false),
+            new ResultColumnMeta(3, "active", "BOOLEAN", Types.BOOLEAN, "users", false, false)
+        );
+        List<List<Object>> rows = List.of(
+            Arrays.asList(1L, "Alice", "a@example.com", Boolean.TRUE),
+            Arrays.asList(2L, "张三", null, Boolean.FALSE)
+        );
+        List<TableKeyInfo> keys = List.of(
+            new TableKeyInfo("PRIMARY", true, List.of("id")),
+            new TableKeyInfo("uk_email", false, List.of("email"))
+        );
+        ResultSelectionData data = new ResultSelectionData(
+            cols, rows, null, "users", "app", "mysql", false, false, false, keys
+        );
+
+        String sqlInsert = ScriptExtractorRunner.runGroovyScriptText(
+            BundledExtractorCatalog.loadBundledContent("SQL-Insert-Statements.sql.groovy"),
+            "SQL-Insert-Statements.sql.groovy", data, runtime, null, null
+        );
+        Assert.assertEquals(
+            "INSERT INTO users (id, name, email, active) VALUES (1, 'Alice', 'a@example.com', true);\n"
+                + "INSERT INTO users (id, name, email, active) VALUES (2, '张三', NULL, false);",
+            sqlInsert
+        );
+
+        String sqlMulti = ScriptExtractorRunner.runGroovyScriptText(
+            BundledExtractorCatalog.loadBundledContent("SQL-Insert-Multirow.sql.groovy"),
+            "SQL-Insert-Multirow.sql.groovy", data, runtime, null, null
+        );
+        Assert.assertEquals(
+            "INSERT INTO users (id, name, email, active)\n"
+                + "VALUES (1, 'Alice', 'a@example.com', true),\n"
+                + "       (2, '张三', NULL, false);",
+            sqlMulti
+        );
+
+        String sqlUpdatePk = ScriptExtractorRunner.runGroovyScriptText(
+            BundledExtractorCatalog.loadBundledContent("SQL-Update-Statements.sql.groovy"),
+            "SQL-Update-Statements.sql.groovy", data, runtime, null, TableKeyInfo.TOKEN_PRIMARY_KEY
+        );
+        Assert.assertEquals(
+            "UPDATE users SET name = 'Alice', email = 'a@example.com', active = true WHERE id = 1;\n"
+                + "UPDATE users SET name = '张三', email = NULL, active = false WHERE id = 2;",
+            sqlUpdatePk
+        );
+
+        String sqlUpdateUk = ScriptExtractorRunner.runGroovyScriptText(
+            BundledExtractorCatalog.loadBundledContent("SQL-Update-Statements.sql.groovy"),
+            "SQL-Update-Statements.sql.groovy", data, runtime, null, TableKeyInfo.TOKEN_INDEX_PREFIX + "uk_email"
+        );
+        Assert.assertEquals(
+            "UPDATE users SET id = 1, name = 'Alice', active = true WHERE email = 'a@example.com';\n"
+                + "UPDATE users SET id = 2, name = '张三', active = false WHERE email IS NULL;",
+            sqlUpdateUk
+        );
+
+        String sqlDeletePk = ScriptExtractorRunner.runGroovyScriptText(
+            BundledExtractorCatalog.loadBundledContent("SQL-Delete-Statements.sql.groovy"),
+            "SQL-Delete-Statements.sql.groovy", data, runtime, null, TableKeyInfo.TOKEN_PRIMARY_KEY
+        );
+        Assert.assertEquals(
+            "DELETE FROM users WHERE id = 1;\nDELETE FROM users WHERE id = 2;",
+            sqlDeletePk
+        );
+
+        String sqlDeleteUk = ScriptExtractorRunner.runGroovyScriptText(
+            BundledExtractorCatalog.loadBundledContent("SQL-Delete-Statements.sql.groovy"),
+            "SQL-Delete-Statements.sql.groovy", data, runtime, null, TableKeyInfo.TOKEN_INDEX_PREFIX + "uk_email"
+        );
+        Assert.assertEquals(
+            "DELETE FROM users WHERE email = 'a@example.com';\nDELETE FROM users WHERE email IS NULL;",
+            sqlDeleteUk
+        );
+
+        ResultSelectionData noKeysData = new ResultSelectionData(
+            cols, rows, null, "users", "app", "mysql", false, false, false
+        );
+        String sqlDeleteFallback = ScriptExtractorRunner.runGroovyScriptText(
+            BundledExtractorCatalog.loadBundledContent("SQL-Delete-Statements.sql.groovy"),
+            "SQL-Delete-Statements.sql.groovy", noKeysData, runtime, null, null
+        );
+        Assert.assertEquals(
+            "DELETE FROM users WHERE id = 1;\nDELETE FROM users WHERE id = 2;",
+            sqlDeleteFallback
+        );
+
+        String json = ScriptExtractorRunner.runGroovyScriptText(
+            BundledExtractorCatalog.loadBundledContent("JSON-Groovy.json.groovy"),
+            "JSON-Groovy.json.groovy", data, runtime, null, null
+        );
+        Assert.assertTrue(json.startsWith("[\n  {"));
+        Assert.assertTrue(json.contains("\"email\": null"));
+
+        String jsonLines = ScriptExtractorRunner.runGroovyScriptText(
+            BundledExtractorCatalog.loadBundledContent("JSON-Lines-Groovy.jsonl.groovy"),
+            "JSON-Lines-Groovy.jsonl.groovy", data, runtime, null, null
+        );
+        Assert.assertEquals(2, jsonLines.split("\n").length);
+
+        String md = ScriptExtractorRunner.runGroovyScriptText(
+            BundledExtractorCatalog.loadBundledContent("Markdown-Groovy.md.groovy"),
+            "Markdown-Groovy.md.groovy", data, runtime, null, null
+        );
+        Assert.assertTrue(md.startsWith("| id | name | email | active |\n| --- | --- | --- | --- |"));
+
+        String html = ScriptExtractorRunner.runGroovyScriptText(
+            BundledExtractorCatalog.loadBundledContent("HTML-Groovy.html.groovy"),
+            "HTML-Groovy.html.groovy", data, runtime, null, null
+        );
+        Assert.assertTrue(html.contains("<th>email</th>"));
+        Assert.assertTrue(html.contains("<td>Alice</td>"));
+
+        String xml = ScriptExtractorRunner.runGroovyScriptText(
+            BundledExtractorCatalog.loadBundledContent("XML-Groovy.xml.groovy"),
+            "XML-Groovy.xml.groovy", data, runtime, null, null
+        );
+        Assert.assertTrue(xml.contains("<email/>"));
+
+        String pretty = ScriptExtractorRunner.runGroovyScriptText(
+            BundledExtractorCatalog.loadBundledContent("Pretty-Groovy.txt.groovy"),
+            "Pretty-Groovy.txt.groovy", data, runtime, null, null
+        );
+        Assert.assertTrue(pretty.contains("<null>"));
+        Assert.assertTrue(pretty.contains("张三"));
+
+        String oneRow = ScriptExtractorRunner.runGroovyScriptText(
+            BundledExtractorCatalog.loadBundledContent("One-Row.sql.groovy"),
+            "One-Row.sql.groovy", data, runtime, null, null
+        );
+        Assert.assertEquals("1, Alice, a@example.com, true, 2, 张三, null, false", oneRow);
+    }
+
     private static boolean isClassPresent(String className) {
         try {
             Class.forName(className, false, ScriptExtractorRunnerTest.class.getClassLoader());

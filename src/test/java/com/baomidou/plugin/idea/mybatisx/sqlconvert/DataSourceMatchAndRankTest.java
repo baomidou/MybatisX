@@ -20,6 +20,7 @@ import java.util.Set;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 public class DataSourceMatchAndRankTest {
@@ -116,6 +117,86 @@ public class DataSourceMatchAndRankTest {
         assertEquals("test_f1_ftw", parsed.jdbcEntries().get(0).parsedUrl().database());
         assertEquals("slave", parsed.jdbcEntries().get(1).configKey());
         assertEquals("test_f1_ftw_ro", parsed.jdbcEntries().get(1).parsedUrl().database());
+    }
+
+    @Test
+    public void testSpringConfigScannerExtractsCredentialsAcrossFormats() {
+        String yaml = """
+            spring:
+              datasource:
+                username: ${DB_USER:base_user}
+                password: ${DB_PASS:base_pass}
+                dynamic:
+                  datasource:
+                    master:
+                      url: jdbc:mysql://192.168.0.89:3306/test_f1_ftw
+                      username: ftw_admin
+                      password: ftw_secret#1
+                    slave:
+                      url: jdbc:mysql://192.168.0.90:3306/test_f1_ftw_ro
+                      username: ro_user
+                      password: ""
+                hikari:
+                  jdbc-url: jdbc:postgresql://10.0.0.2:5432/analytics
+            ---
+            spring:
+              config:
+                activate:
+                  on-profile: dev
+              datasource:
+                url: jdbc:mysql://127.0.0.1:3306/ruoyi_dev
+            """;
+
+        ParsedConfigFile parsedYaml = SpringConfigDataSourceScanner.parseContent("application.yml", yaml);
+        assertEquals(4, parsedYaml.jdbcEntries().size());
+
+        assertEquals("ftw_admin", parsedYaml.jdbcEntries().get(0).username());
+        assertEquals("ftw_secret#1", parsedYaml.jdbcEntries().get(0).password());
+
+        assertEquals("ro_user", parsedYaml.jdbcEntries().get(1).username());
+        assertNull("Explicit empty password should remain null", parsedYaml.jdbcEntries().get(1).password());
+
+        // Hikari jdbc-url falls back to parent spring.datasource.username/password
+        assertEquals("base_user", parsedYaml.jdbcEntries().get(2).username());
+        assertEquals("base_pass", parsedYaml.jdbcEntries().get(2).password());
+
+        // Profiled document inherits base doc username/password when omitted
+        assertEquals("dev", parsedYaml.jdbcEntries().get(3).documentProfile());
+        assertEquals("base_user", parsedYaml.jdbcEntries().get(3).username());
+        assertEquals("base_pass", parsedYaml.jdbcEntries().get(3).password());
+
+        String props = """
+            jdbc.url=jdbc:mysql://127.0.0.1:3306/demo_props?useSSL=false
+            jdbc.username=props_user
+            jdbc.password=props_pwd
+            spring.datasource.url=jdbc:mysql://127.0.0.1:3306/unresolved_env
+            spring.datasource.username=${UNRESOLVED_USER}
+            spring.datasource.password=${UNRESOLVED_PASS}
+            """;
+        ParsedConfigFile parsedProps = SpringConfigDataSourceScanner.parseContent("jdbc.properties", props);
+        assertEquals(2, parsedProps.jdbcEntries().size());
+        assertEquals("props_user", parsedProps.jdbcEntries().get(0).username());
+        assertEquals("props_pwd", parsedProps.jdbcEntries().get(0).password());
+        assertNull(parsedProps.jdbcEntries().get(1).username());
+        assertNull(parsedProps.jdbcEntries().get(1).password());
+
+        String xml = """
+            <configuration>
+              <environments default="dev">
+                <environment id="dev">
+                  <dataSource type="POOLED">
+                    <property name="url" value="jdbc:mysql://localhost:3306/xml_db?useSSL=false"/>
+                    <property name="username" value="xml_user"/>
+                    <property name="password" value="xml_pass&amp;1"/>
+                  </dataSource>
+                </environment>
+              </environments>
+            </configuration>
+            """;
+        ParsedConfigFile parsedXml = SpringConfigDataSourceScanner.parseContent("mybatis-config.xml", xml);
+        assertEquals(1, parsedXml.jdbcEntries().size());
+        assertEquals("xml_user", parsedXml.jdbcEntries().get(0).username());
+        assertEquals("xml_pass&1", parsedXml.jdbcEntries().get(0).password());
     }
 
     @Test

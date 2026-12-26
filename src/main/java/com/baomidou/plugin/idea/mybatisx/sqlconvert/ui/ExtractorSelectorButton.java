@@ -1,30 +1,30 @@
 package com.baomidou.plugin.idea.mybatisx.sqlconvert.ui;
 
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
-import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.CsvFormatSpec;
+import com.baomidou.plugin.idea.mybatisx.setting.DataExtractorConfigurable;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.DataExtractorRegistry;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ExtractorConfigMode;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ExtractorDescriptor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.TableKeyInfo;
 import com.intellij.icons.AllIcons;
+import com.intellij.ide.DataManager;
+import com.intellij.openapi.actionSystem.ActionUpdateThread;
+import com.intellij.openapi.actionSystem.AnAction;
+import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.actionSystem.DefaultActionGroup;
+import com.intellij.openapi.actionSystem.KeepPopupOnPerform;
+import com.intellij.openapi.options.ShowSettingsUtil;
+import com.intellij.openapi.project.DumbAwareToggleAction;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.ui.Messages;
-import com.intellij.ui.JBColor;
-import com.intellij.util.ui.JBFont;
+import com.intellij.openapi.ui.popup.JBPopupFactory;
+import com.intellij.openapi.ui.popup.ListPopup;
 import com.intellij.util.ui.JBUI;
-import com.intellij.util.ui.UIUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JButton;
-import javax.swing.JCheckBoxMenuItem;
-import javax.swing.JLabel;
-import javax.swing.JMenu;
-import javax.swing.JMenuItem;
-import javax.swing.JPopupMenu;
-import javax.swing.JSeparator;
 import javax.swing.SwingConstants;
-import java.io.IOException;
+import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -39,7 +39,7 @@ public class ExtractorSelectorButton extends JButton {
 
     private final @Nullable Project project;
     private @NotNull ExtractorDescriptor activeExtractor;
-    private @Nullable Consumer<ExtractorDescriptor> onExtractorChanged;
+    private final @Nullable Consumer<ExtractorDescriptor> onExtractorChanged;
     private boolean hasComputedOrGeneratedMetadata;
     private @NotNull List<TableKeyInfo> tableKeys = List.of();
     private @NotNull List<String> resultColumnNames = List.of();
@@ -93,7 +93,7 @@ public class ExtractorSelectorButton extends JButton {
     }
 
     private void updateButtonLabel() {
-        if (activeExtractor.kind() == ExtractorDescriptor.Kind.BUILTIN_SQL_UPDATE) {
+        if (activeExtractor.supportsUpdateKeySelection()) {
             String suffix = formatActiveUpdateKeySuffix();
             if (suffix != null && !suffix.isEmpty()) {
                 setText(activeExtractor.displayName() + " (" + suffix + ")");
@@ -123,176 +123,138 @@ public class ExtractorSelectorButton extends JButton {
     }
 
     private void showPopup() {
-        JPopupMenu menu = new JPopupMenu();
-        populateExtractorMenu(menu, true);
-        menu.show(this, Math.max(0, getWidth() - menu.getPreferredSize().width), getHeight());
+        ListPopup popup = JBPopupFactory.getInstance().createActionGroupPopup(
+            MybatisXBundle.message("sqlConvert.extractor.menuTitle"),
+            buildActionGroup(true),
+            DataManager.getInstance().getDataContext(this),
+            JBPopupFactory.ActionSelectionAid.SPEEDSEARCH,
+            true
+        );
+        popup.setAdText(MybatisXBundle.message("sqlConvert.extractor.adText"), SwingConstants.LEFT);
+        popup.showUnderneathOf(this);
     }
 
     /**
-     * Populates a popup menu or submenu with the full DataGrip-style extractor groups.
-     * Reused by {@link ResultTablePanel}'s right-click context menu.
+     * Builds the unified DataGrip-style extractor action group (all backed by concrete files on disk).
+     * Rendered by the platform ListPopup for the button and reused by {@link ResultTablePanel}'s context menu.
      */
-    public void populateExtractorMenu(@NotNull JPopupMenu menu, boolean includeHeaderAndActions) {
-        if (includeHeaderAndActions) {
-            JLabel title = new JLabel(MybatisXBundle.message("sqlConvert.extractor.menuTitle"));
-            title.setFont(JBFont.label().asBold());
-            title.setForeground(UIUtil.getLabelForeground());
-            title.setBorder(JBUI.Borders.empty(4, 12, 4, 12));
-            menu.add(title);
-            menu.add(new JSeparator());
-        }
+    public @NotNull DefaultActionGroup buildActionGroup(boolean includeActions) {
+        DefaultActionGroup group = new DefaultActionGroup();
 
-        // Group 1: Built-in SQL & structured formats
-        addSectionHeader(menu, MybatisXBundle.message("sqlConvert.extractor.group.builtinSql"));
-        boolean addedStructuredHeader = false;
-        for (ExtractorDescriptor d : DataExtractorRegistry.listBuiltInExtractors()) {
-            if (!addedStructuredHeader && isStructuredKind(d.kind())) {
-                menu.add(new JSeparator());
-                addSectionHeader(menu, MybatisXBundle.message("sqlConvert.extractor.group.structured"));
-                addedStructuredHeader = true;
-            }
-            if (d.kind() == ExtractorDescriptor.Kind.BUILTIN_SQL_UPDATE) {
-                menu.add(buildSqlUpdateSubmenu(d));
+        List<ExtractorDescriptor> allScripts = DataExtractorRegistry.listScriptExtractors();
+        List<ExtractorDescriptor> sqlScripts = new ArrayList<>();
+        List<ExtractorDescriptor> otherScripts = new ArrayList<>();
+        for (ExtractorDescriptor d : allScripts) {
+            if (d.isSqlGroup()) {
+                sqlScripts.add(d);
             } else {
-                menu.add(buildExtractorItem(d));
+                otherScripts.add(d);
             }
         }
-        menu.add(new JSeparator());
-        JCheckBoxMenuItem skipComputed = new JCheckBoxMenuItem(
+
+        // Group 1: SQL extractors (materialized .groovy scripts) + column skip toggles
+        if (!sqlScripts.isEmpty()) {
+            group.addSeparator(MybatisXBundle.message("sqlConvert.extractor.group.sql"));
+            for (ExtractorDescriptor d : sqlScripts) {
+                group.add(d.supportsUpdateKeySelection() ? buildSqlUpdateGroup(d) : buildExtractorAction(d));
+            }
+        }
+        group.addSeparator();
+        group.add(UiActions.toggle(
             MybatisXBundle.message("sqlConvert.extractor.skipComputed"),
-            DataExtractorRegistry.isSkipComputedColumns()
-        );
-        skipComputed.setToolTipText(hasComputedOrGeneratedMetadata
-            ? MybatisXBundle.message("sqlConvert.extractor.skipComputed.tooltip")
-            : MybatisXBundle.message("sqlConvert.extractor.metadataUnavailable"));
-        skipComputed.setEnabled(hasComputedOrGeneratedMetadata || skipComputed.isSelected());
-        skipComputed.addActionListener(e -> DataExtractorRegistry.setSkipComputedColumns(skipComputed.isSelected()));
-        menu.add(skipComputed);
-
-        JCheckBoxMenuItem skipGenerated = new JCheckBoxMenuItem(
+            DataExtractorRegistry::isSkipComputedColumns,
+            () -> hasComputedOrGeneratedMetadata || DataExtractorRegistry.isSkipComputedColumns(),
+            () -> hasComputedOrGeneratedMetadata
+                ? MybatisXBundle.message("sqlConvert.extractor.skipComputed.tooltip")
+                : MybatisXBundle.message("sqlConvert.extractor.metadataUnavailable"),
+            DataExtractorRegistry::setSkipComputedColumns
+        ));
+        group.add(UiActions.toggle(
             MybatisXBundle.message("sqlConvert.extractor.skipGenerated"),
-            DataExtractorRegistry.isSkipGeneratedColumns()
-        );
-        skipGenerated.setToolTipText(hasComputedOrGeneratedMetadata
-            ? MybatisXBundle.message("sqlConvert.extractor.skipGenerated.tooltip")
-            : MybatisXBundle.message("sqlConvert.extractor.metadataUnavailable"));
-        skipGenerated.setEnabled(hasComputedOrGeneratedMetadata || skipGenerated.isSelected());
-        skipGenerated.addActionListener(e -> DataExtractorRegistry.setSkipGeneratedColumns(skipGenerated.isSelected()));
-        menu.add(skipGenerated);
+            DataExtractorRegistry::isSkipGeneratedColumns,
+            () -> hasComputedOrGeneratedMetadata || DataExtractorRegistry.isSkipGeneratedColumns(),
+            () -> hasComputedOrGeneratedMetadata
+                ? MybatisXBundle.message("sqlConvert.extractor.skipGenerated.tooltip")
+                : MybatisXBundle.message("sqlConvert.extractor.metadataUnavailable"),
+            DataExtractorRegistry::setSkipGeneratedColumns
+        ));
 
-        // Group 2: CSV
-        menu.add(new JSeparator());
-        addSectionHeader(menu, MybatisXBundle.message("sqlConvert.extractor.group.csv"));
+        // Group 2: CSV / Delimited formats (backed by csv-formats.xml)
+        group.addSeparator(MybatisXBundle.message("sqlConvert.extractor.group.csv"));
         for (ExtractorDescriptor d : DataExtractorRegistry.listCsvExtractors()) {
-            menu.add(buildExtractorItem(d));
+            group.add(buildExtractorAction(d));
         }
-        if (includeHeaderAndActions) {
-            JMenuItem configCsv = new JMenuItem(
-                MybatisXBundle.message("sqlConvert.extractor.configureCsv"),
-                AllIcons.General.Settings
-            );
-            configCsv.addActionListener(e -> openCsvFormatDialog());
-            menu.add(configCsv);
+        if (includeActions) {
+            group.add(UiActions.action(
+                MybatisXBundle.message("sqlConvert.extractor.configureFormats"),
+                AllIcons.General.Settings,
+                this::openExtractorSettings
+            ));
         }
 
-        // Group 3: Scripts
-        menu.add(new JSeparator());
-        addSectionHeader(menu, MybatisXBundle.message("sqlConvert.extractor.group.scripts"));
-        List<ExtractorDescriptor> scripts = DataExtractorRegistry.listScriptExtractors();
-        if (scripts.isEmpty()) {
-            JMenuItem emptyItem = new JMenuItem(MybatisXBundle.message("sqlConvert.extractor.noScripts"));
-            emptyItem.setEnabled(false);
-            menu.add(emptyItem);
+        // Group 3: Structured / Custom Scripts (.groovy / .js)
+        group.addSeparator(MybatisXBundle.message("sqlConvert.extractor.group.scripts"));
+        if (otherScripts.isEmpty()) {
+            group.add(UiActions.action(
+                MybatisXBundle.message("sqlConvert.extractor.noScripts"), null, () -> false, null, () -> { }
+            ));
         } else {
-            for (ExtractorDescriptor d : scripts) {
-                menu.add(buildExtractorItem(d));
+            for (ExtractorDescriptor d : otherScripts) {
+                group.add(buildExtractorAction(d));
             }
         }
 
-        if (includeHeaderAndActions) {
-            menu.add(new JSeparator());
-            JMenuItem refreshItem = new JMenuItem(
+        if (includeActions) {
+            group.add(UiActions.action(
                 MybatisXBundle.message("sqlConvert.extractor.refreshScripts"),
-                AllIcons.Actions.Refresh
-            );
-            refreshItem.addActionListener(e -> refreshFromRegistry());
-            menu.add(refreshItem);
-            addOpenScriptDirEntry(menu);
+                AllIcons.Actions.Refresh,
+                this::refreshFromRegistry
+            ));
+            group.add(buildOpenScriptDirAction());
         }
+        return group;
     }
 
-    public void populateSwitchSubmenu(@NotNull JMenu submenu) {
-        JPopupMenu temp = new JPopupMenu();
-        populateExtractorMenu(temp, false);
-        while (temp.getComponentCount() > 0) {
-            submenu.add(temp.getComponent(0));
-        }
+    private void openExtractorSettings() {
+        ShowSettingsUtil.getInstance().showSettingsDialog(project, DataExtractorConfigurable.class);
+        refreshFromRegistry();
     }
 
-    private void addOpenScriptDirEntry(@NotNull JPopupMenu menu) {
+    private @NotNull AnAction buildOpenScriptDirAction() {
+        String text = MybatisXBundle.message("sqlConvert.extractor.goToScriptDir");
         ExtractorConfigMode mode = DataExtractorRegistry.getEffectiveMode();
         if (mode == ExtractorConfigMode.MERGED) {
-            JMenu dirMenu = new JMenu(MybatisXBundle.message("sqlConvert.extractor.goToScriptDir"));
-            dirMenu.setIcon(AllIcons.Nodes.Folder);
-            JMenuItem dgItem = new JMenuItem(MybatisXBundle.message("sqlConvert.extractor.goToDataGripScriptDir"));
-            dgItem.addActionListener(e -> DataExtractorRegistry.openScriptDirectory(DataExtractorRegistry.getDataGripScriptDir()));
-            JMenuItem mxItem = new JMenuItem(MybatisXBundle.message("sqlConvert.extractor.goToMybatisXScriptDir"));
-            mxItem.addActionListener(e -> DataExtractorRegistry.openScriptDirectory(DataExtractorRegistry.getMybatisXScriptDir()));
-            dirMenu.add(dgItem);
-            dirMenu.add(mxItem);
-            menu.add(dirMenu);
-        } else {
-            JMenuItem dirItem = new JMenuItem(
-                MybatisXBundle.message("sqlConvert.extractor.goToScriptDir"),
-                AllIcons.Nodes.Folder
-            );
-            dirItem.addActionListener(e -> {
-                if (mode == ExtractorConfigMode.SHARED_DATAGRIP) {
-                    DataExtractorRegistry.openScriptDirectory(DataExtractorRegistry.getDataGripScriptDir());
-                } else {
-                    DataExtractorRegistry.openScriptDirectory(DataExtractorRegistry.getMybatisXScriptDir());
-                }
-            });
-            menu.add(dirItem);
+            DefaultActionGroup dirGroup = new DefaultActionGroup(text, true);
+            dirGroup.getTemplatePresentation().setIcon(AllIcons.Nodes.Folder);
+            dirGroup.add(UiActions.action(
+                MybatisXBundle.message("sqlConvert.extractor.goToDataGripScriptDir"), null,
+                () -> DataExtractorRegistry.openScriptDirectory(DataExtractorRegistry.getDataGripScriptDir())
+            ));
+            dirGroup.add(UiActions.action(
+                MybatisXBundle.message("sqlConvert.extractor.goToMybatisXScriptDir"), null,
+                () -> DataExtractorRegistry.openScriptDirectory(DataExtractorRegistry.getMybatisXScriptDir())
+            ));
+            return dirGroup;
         }
+        return UiActions.action(text, AllIcons.Nodes.Folder, () -> DataExtractorRegistry.openScriptDirectory(
+            mode == ExtractorConfigMode.SHARED_DATAGRIP
+                ? DataExtractorRegistry.getDataGripScriptDir()
+                : DataExtractorRegistry.getMybatisXScriptDir()
+        ));
     }
 
-    private void openCsvFormatDialog() {
-        List<CsvFormatSpec> formats = DataExtractorRegistry.listCsvFormats();
-        String currentCsvId = activeExtractor.csvFormat() != null ? activeExtractor.csvFormat().getId() : CsvFormatSpec.ID_CSV;
-        CsvFormatConfigDialog dialog = new CsvFormatConfigDialog(project, formats, currentCsvId);
-        if (!dialog.showAndGet()) {
-            return;
-        }
-        try {
-            DataExtractorRegistry.saveCsvFormats(dialog.getFormats());
-            refreshFromRegistry();
-            String selectedId = dialog.getSelectedFormatId();
-            if (selectedId != null) {
-                for (ExtractorDescriptor d : DataExtractorRegistry.listCsvExtractors()) {
-                    if (d.csvFormat() != null && d.csvFormat().getId().equals(selectedId)) {
-                        setActiveExtractor(d);
-                        break;
-                    }
-                }
+    private @NotNull AnAction buildSqlUpdateGroup(@NotNull ExtractorDescriptor descriptor) {
+        DefaultActionGroup submenu = new DefaultActionGroup(descriptor.displayName(), true) {
+            @Override
+            public void update(@NotNull AnActionEvent e) {
+                e.getPresentation().setIcon(isActive(descriptor) ? AllIcons.Actions.Checked : null);
             }
-        } catch (IOException ex) {
-            Messages.showErrorDialog(
-                project,
-                MybatisXBundle.message("sqlConvert.csvDialog.saveFailed", ex.getMessage()),
-                MybatisXBundle.message("sqlConvert.csvDialog.title")
-            );
-        }
-    }
 
-    private @NotNull JMenu buildSqlUpdateSubmenu(@NotNull ExtractorDescriptor descriptor) {
-        boolean isUpdateActive = descriptor.id().equals(activeExtractor.id());
-        String activeToken = DataExtractorRegistry.getUpdateKeyToken();
-
-        JMenu submenu = new JMenu(descriptor.displayName());
-        if (isUpdateActive) {
-            submenu.setIcon(AllIcons.Actions.Checked);
-        }
+            @Override
+            public @NotNull ActionUpdateThread getActionUpdateThread() {
+                return ActionUpdateThread.EDT;
+            }
+        };
 
         Set<String> availableCols = new LinkedHashSet<>();
         for (String col : resultColumnNames) {
@@ -301,49 +263,49 @@ public class ExtractorSelectorButton extends JButton {
             }
         }
 
-        boolean matchedExplicitKey = false;
         if (tableKeys.isEmpty()) {
-            JMenuItem noKeysItem = new JMenuItem(MybatisXBundle.message("sqlConvert.extractor.updateKey.none"));
-            noKeysItem.setEnabled(false);
-            submenu.add(noKeysItem);
+            submenu.add(UiActions.action(
+                MybatisXBundle.message("sqlConvert.extractor.updateKey.none"), null, () -> false, null, () -> { }
+            ));
         } else {
             for (TableKeyInfo key : tableKeys) {
                 boolean keyColumnsPresent = availableCols.isEmpty() || containsAllColumns(availableCols, key.columnNames());
-                boolean checked = isUpdateActive && tokenMatchesKey(activeToken, key);
-                if (checked) {
-                    matchedExplicitKey = true;
-                }
                 String label = key.primaryKey()
                     ? MybatisXBundle.message("sqlConvert.extractor.updateKey.primaryKey", key.joinedColumns())
                     : MybatisXBundle.message("sqlConvert.extractor.updateKey.uniqueIndex", key.name(), key.joinedColumns());
-                JCheckBoxMenuItem keyItem = new JCheckBoxMenuItem(label, checked);
-                if (!keyColumnsPresent) {
-                    keyItem.setEnabled(false);
-                    keyItem.setToolTipText(MybatisXBundle.message("sqlConvert.extractor.updateKey.missingColumns", key.joinedColumns()));
-                }
-                keyItem.addActionListener(e -> selectSqlUpdateWithKey(descriptor, key.selectionToken()));
-                submenu.add(keyItem);
+                submenu.add(closeOnPerform(UiActions.toggle(
+                    label,
+                    () -> isActive(descriptor) && tokenMatchesKey(DataExtractorRegistry.getUpdateKeyToken(), key),
+                    () -> keyColumnsPresent,
+                    keyColumnsPresent ? null
+                        : () -> MybatisXBundle.message("sqlConvert.extractor.updateKey.missingColumns", key.joinedColumns()),
+                    state -> selectSqlUpdateWithKey(descriptor, key.selectionToken())
+                )));
             }
         }
 
         submenu.addSeparator();
-        boolean autoChecked = isUpdateActive && (TableKeyInfo.isAutoToken(activeToken) || !matchedExplicitKey);
-        JCheckBoxMenuItem autoItem = new JCheckBoxMenuItem(
+        submenu.add(closeOnPerform(UiActions.toggle(
             MybatisXBundle.message("sqlConvert.extractor.updateKey.auto"),
-            autoChecked
-        );
-        autoItem.setToolTipText(MybatisXBundle.message("sqlConvert.extractor.updateKey.autoTooltip"));
-        autoItem.addActionListener(e -> selectSqlUpdateWithKey(descriptor, TableKeyInfo.TOKEN_AUTO));
-        submenu.add(autoItem);
+            () -> isActive(descriptor) && !matchesAnyExplicitKey(DataExtractorRegistry.getUpdateKeyToken()),
+            UiActions.always(),
+            () -> MybatisXBundle.message("sqlConvert.extractor.updateKey.autoTooltip"),
+            state -> selectSqlUpdateWithKey(descriptor, TableKeyInfo.TOKEN_AUTO)
+        )));
         return submenu;
     }
 
-    private static boolean isStructuredKind(@NotNull ExtractorDescriptor.Kind kind) {
-        return switch (kind) {
-            case BUILTIN_JSON, BUILTIN_JSON_LINES, BUILTIN_MARKDOWN,
-                 BUILTIN_HTML, BUILTIN_XML, BUILTIN_PRETTY, BUILTIN_ONE_ROW -> true;
-            default -> false;
-        };
+    private boolean isActive(@NotNull ExtractorDescriptor d) {
+        return d.id().equals(activeExtractor.id());
+    }
+
+    private boolean matchesAnyExplicitKey(@NotNull String token) {
+        for (TableKeyInfo key : tableKeys) {
+            if (tokenMatchesKey(token, key)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean containsAllColumns(@NotNull Set<String> availableLower, @NotNull List<String> required) {
@@ -365,24 +327,27 @@ public class ExtractorSelectorButton extends JButton {
         return activeToken.equalsIgnoreCase(key.selectionToken());
     }
 
-    private @NotNull JMenuItem buildExtractorItem(@NotNull ExtractorDescriptor d) {
-        JCheckBoxMenuItem item = new JCheckBoxMenuItem(d.displayName(), d.id().equals(activeExtractor.id()));
+    private @NotNull AnAction buildExtractorAction(@NotNull ExtractorDescriptor d) {
+        String description;
         if (!d.available()) {
-            item.setEnabled(false);
-            item.setToolTipText(d.unavailableReason());
-        } else if (d.isScript() && DataExtractorRegistry.getEffectiveMode() == ExtractorConfigMode.MERGED) {
+            description = d.unavailableReason();
+        } else if (d.isScript() && d.scriptPath() != null) {
             String srcLabel = d.source() == ExtractorDescriptor.Source.MYBATISX ? "MybatisX" : "DataGrip";
-            item.setToolTipText(srcLabel + " · " + (d.scriptPath() != null ? d.scriptPath().getFileName() : ""));
+            description = srcLabel + " · " + d.scriptPath().getFileName();
+        } else {
+            description = null;
         }
-        item.addActionListener(e -> setActiveExtractor(d));
-        return item;
+        return closeOnPerform(UiActions.toggle(
+            d.displayName(),
+            () -> isActive(d),
+            d::available,
+            description == null ? null : () -> description,
+            state -> setActiveExtractor(d)
+        ));
     }
 
-    private static void addSectionHeader(@NotNull JPopupMenu menu, @NotNull String text) {
-        JLabel label = new JLabel(text);
-        label.setFont(JBUI.Fonts.smallFont());
-        label.setForeground(JBColor.GRAY);
-        label.setBorder(JBUI.Borders.empty(4, 12, 2, 12));
-        menu.add(label);
+    private static @NotNull DumbAwareToggleAction closeOnPerform(@NotNull DumbAwareToggleAction action) {
+        action.getTemplatePresentation().setKeepPopupOnPerform(KeepPopupOnPerform.Never);
+        return action;
     }
 }

@@ -7,6 +7,7 @@ import com.baomidou.plugin.idea.mybatisx.datasource.model.MybatisXDataSourceConf
 import com.baomidou.plugin.idea.mybatisx.datasource.model.SecretMasker;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.UrlParamEntry;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaMetadata;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlSchemaSwitchPlanner;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.SqlColumnCommentQueryHelper;
@@ -135,11 +136,35 @@ public final class MybatisXStandaloneSqlExecutionBridge implements SqlExecutionB
 
     @Override
     public void triggerMetadataRefresh(@NotNull String dataSourceId, @Nullable Runnable onRefreshed) {
+        triggerMetadataRefresh(dataSourceId, null, true, onRefreshed);
+    }
+
+    @Override
+    public void triggerMetadataRefresh(@NotNull String dataSourceId,
+                                       @Nullable String schemaKey,
+                                       boolean force,
+                                       @Nullable Runnable onRefreshed) {
         MybatisXDataSourceConfig cfg = MybatisXDataSourceState.getInstance().findById(dataSourceId);
         if (cfg == null) {
             return;
         }
-        metadataCache.refreshAsync(project, cfg, onRefreshed);
+        metadataCache.refreshAsync(project, cfg, schemaKey, force, onRefreshed);
+    }
+
+    @Override
+    public boolean isMetadataRefreshing(@NotNull String dataSourceId) {
+        return metadataCache.isRefreshing(dataSourceId);
+    }
+
+    @Override
+    public int getLoadedTableCount(@NotNull String dataSourceId, @Nullable String schemaKey) {
+        return metadataCache.getLoadedTableCount(dataSourceId, schemaKey);
+    }
+
+    @Override
+    public @NotNull SqlSchemaMetadata resolveSchemaMetadata(@NotNull String dataSourceId,
+                                                            @Nullable String schemaKey) {
+        return metadataCache.resolveSchemaMetadata(dataSourceId, schemaKey);
     }
 
     @Override
@@ -154,6 +179,11 @@ public final class MybatisXStandaloneSqlExecutionBridge implements SqlExecutionB
             return detected.getFormatterDialect();
         }
         return dbms.getFormatterDialect();
+    }
+
+    @Override
+    public @Nullable String getDatabaseVersion(@NotNull String dataSourceId) {
+        return metadataCache.getDatabaseVersion(dataSourceId);
     }
 
     @Override
@@ -173,6 +203,11 @@ public final class MybatisXStandaloneSqlExecutionBridge implements SqlExecutionB
             project, config, defaults, null, true, true
         )) {
             Connection conn = managed.getConnection();
+            try {
+                String detectedVer = StandaloneMetadataCache.detectDatabaseVersion(conn, conn.getMetaData(), config.getDbmsTypeOption());
+                metadataCache.recordDetectedVersion(config.getId(), detectedVer);
+            } catch (Throwable ignored) {
+            }
             applySchemaSwitch(conn, config.getDbmsTypeOption(), dialectId, request.schemaKey());
 
             try (Statement stmt = conn.createStatement()) {

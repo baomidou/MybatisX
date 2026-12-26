@@ -94,6 +94,43 @@ public final class DataGripExtractorPaths {
         return getDefaultMybatisXScriptDir();
     }
 
+    /**
+     * Concrete {@code csv-formats.xml} path used by MybatisX standalone / merged modes.
+     * Lives inside the MybatisX extractors directory so all default CSV and script formats
+     * are visible and editable together in a single directory (unless pointed directly at
+     * DataGrip's own extractors directory, in which case DataGrip's {@code options/csv-formats.xml} is reused).
+     */
+    public static @NotNull Path getMybatisXCsvFormatsXml(@Nullable String customScriptDir) {
+        Path scriptDir = getMybatisXScriptDir(customScriptDir);
+        try {
+            if (scriptDir.toAbsolutePath().normalize().equals(getDataGripScriptDir().toAbsolutePath().normalize())) {
+                return getDataGripCsvFormatsXml();
+            }
+        } catch (Exception ignored) {
+        }
+        return scriptDir.resolve("csv-formats.xml");
+    }
+
+    /**
+     * Ensures MybatisX's {@code csv-formats.xml} exists on disk without overwriting an existing file.
+     * Migrates any legacy {@code legacyFormats} from {@code mybatisx.xml} if present, otherwise seeds
+     * the four built-in defaults (CSV, TSV, Pipe-separated, Semicolon-separated).
+     */
+    public static void ensureMybatisXCsvFormatsFile(@NotNull Path xmlFile,
+                                                    @Nullable List<CsvFormatSpec> legacyFormats) {
+        if (Files.exists(xmlFile)) {
+            return;
+        }
+        List<CsvFormatSpec> seed = (legacyFormats != null && !legacyFormats.isEmpty())
+            ? legacyFormats
+            : CsvFormatSpec.builtInDefaults();
+        try {
+            writeDataGripCsvFormats(xmlFile, seed);
+        } catch (IOException ex) {
+            LOG.warn("Failed to materialize MybatisX csv-formats.xml: " + xmlFile, ex);
+        }
+    }
+
     public static @NotNull Path getDataGripCsvFormatsXml() {
         return getIdeConfigDir().resolve("options").resolve("csv-formats.xml");
     }
@@ -103,8 +140,21 @@ public final class DataGripExtractorPaths {
     }
 
     /**
-     * Reads CSV format definitions from DataGrip's {@code csv-formats.xml} if present.
-     * Returns an empty list if the file does not exist or cannot be parsed.
+     * Reads CSV format definitions from {@code csvFormatsXml}, falling back to legacy
+     * {@code databaseSettings.xml} if {@code csvFormatsXml} is missing or contains no formats.
+     */
+    public static @NotNull List<CsvFormatSpec> readDataGripCsvFormatsWithFallback(@NotNull Path csvFormatsXml,
+                                                                                  @NotNull Path databaseSettingsXml) {
+        List<CsvFormatSpec> primary = readDataGripCsvFormats(csvFormatsXml);
+        if (!primary.isEmpty()) {
+            return primary;
+        }
+        return readDataGripCsvFormats(databaseSettingsXml);
+    }
+
+    /**
+     * Reads CSV format definitions from DataGrip's {@code csv-formats.xml} (or legacy {@code databaseSettings.xml})
+     * if present. Returns an empty list if the file does not exist or cannot be parsed.
      */
     public static @NotNull List<CsvFormatSpec> readDataGripCsvFormats(@NotNull Path xmlFile) {
         if (!Files.isRegularFile(xmlFile)) {
@@ -130,8 +180,8 @@ public final class DataGripExtractorPaths {
     }
 
     /**
-     * Writes CSV formats back into DataGrip's {@code csv-formats.xml}, preserving existing
-     * structure where possible.
+     * Writes CSV formats back into DataGrip's {@code csv-formats.xml} format, preserving existing
+     * container structure ({@code <csv-formats>} or {@code <formats>}) where possible.
      */
     public static void writeDataGripCsvFormats(@NotNull Path xmlFile, @NotNull List<CsvFormatSpec> formats) throws IOException {
         try {
@@ -145,9 +195,12 @@ public final class DataGripExtractorPaths {
             if (Files.isRegularFile(xmlFile)) {
                 doc = builder.parse(xmlFile.toFile());
                 Element component = findOrCreateComponent(doc, "CsvFormatsSettings");
-                formatsRoot = findFirstChildElement(component, "formats");
+                formatsRoot = findFirstChildElement(component, "csv-formats");
                 if (formatsRoot == null) {
-                    formatsRoot = doc.createElement("formats");
+                    formatsRoot = findFirstChildElement(component, "formats");
+                }
+                if (formatsRoot == null) {
+                    formatsRoot = doc.createElement("csv-formats");
                     component.appendChild(formatsRoot);
                 }
                 while (formatsRoot.getFirstChild() != null) {
@@ -160,7 +213,7 @@ public final class DataGripExtractorPaths {
                 Element component = doc.createElement("component");
                 component.setAttribute("name", "CsvFormatsSettings");
                 app.appendChild(component);
-                formatsRoot = doc.createElement("formats");
+                formatsRoot = doc.createElement("csv-formats");
                 component.appendChild(formatsRoot);
             }
 
@@ -214,6 +267,8 @@ public final class DataGripExtractorPaths {
         spec.setName(name != null && !name.isBlank() ? name : id);
 
         Element dataEl = findFirstChildElement(el, "data");
+        boolean hasHeader = findFirstChildElement(el, "header") != null
+            || findFirstChildElement(el, "header-format") != null;
         if (dataEl != null) {
             Element recordEl = findFirstChildElement(dataEl, "record-format");
             if (recordEl != null) {
@@ -227,10 +282,16 @@ public final class DataGripExtractorPaths {
                     spec.setNullText(recordEl.getAttribute("nullText"));
                 }
                 if (recordEl.hasAttribute("prefix")) {
-                    spec.setRowPrefix(recordEl.getAttribute("prefix"));
+                    spec.setRowPrefix(unescapeXmlAttr(recordEl.getAttribute("prefix")));
                 }
                 if (recordEl.hasAttribute("suffix")) {
-                    spec.setRowSuffix(recordEl.getAttribute("suffix"));
+                    spec.setRowSuffix(unescapeXmlAttr(recordEl.getAttribute("suffix")));
+                }
+                if (recordEl.hasAttribute("columnPrefix")) {
+                    spec.setColumnPrefix(unescapeXmlAttr(recordEl.getAttribute("columnPrefix")));
+                }
+                if (recordEl.hasAttribute("columnSuffix")) {
+                    spec.setColumnSuffix(unescapeXmlAttr(recordEl.getAttribute("columnSuffix")));
                 }
                 if (recordEl.hasAttribute("trimWhitespace")) {
                     spec.setTrimWhitespace(Boolean.parseBoolean(recordEl.getAttribute("trimWhitespace")));
@@ -240,16 +301,22 @@ public final class DataGripExtractorPaths {
                 }
                 Element quoteEl = findFirstChildElement(recordEl, "quotation");
                 if (quoteEl != null) {
-                    if (quoteEl.hasAttribute("left")) {
-                        spec.setQuoteChar(quoteEl.getAttribute("left"));
+                    // Official JetBrains DataGrip nests <quotes left="..." right="..." leftEscaped="..."/>
+                    // inside <quotation>; also support direct attributes on <quotation> for backward compatibility.
+                    Element quotesChild = findFirstChildElement(quoteEl, "quotes");
+                    Element quoteSource = quotesChild != null ? quotesChild : quoteEl;
+                    if (quoteSource.hasAttribute("left")) {
+                        spec.setQuoteChar(quoteSource.getAttribute("left"));
                     }
-                    if (quoteEl.hasAttribute("leftEscaped") && quoteEl.getAttribute("leftEscaped").startsWith("\\")) {
+                    if (quoteSource.hasAttribute("leftEscaped") && quoteSource.getAttribute("leftEscaped").startsWith("\\")) {
                         spec.setEscapeMethodEnum(CsvFormatSpec.EscapeMethod.BACKSLASH);
                     }
                 }
             }
-            Element headerEl = findFirstChildElement(dataEl, "header-format");
-            spec.setFirstRowIsHeader(headerEl != null);
+            if (findFirstChildElement(dataEl, "header") != null || findFirstChildElement(dataEl, "header-format") != null) {
+                hasHeader = true;
+            }
+            spec.setFirstRowIsHeader(hasHeader);
         }
         return spec;
     }
@@ -261,33 +328,45 @@ public final class DataGripExtractorPaths {
         el.setAttribute("id", id);
 
         Element dataEl = doc.createElement("data");
+        Element recordEl = buildRecordFormatElement(doc, spec);
+        dataEl.appendChild(recordEl);
+        el.appendChild(dataEl);
+
+        if (spec.isFirstRowIsHeader()) {
+            Element headerEl = doc.createElement("header");
+            headerEl.appendChild(buildRecordFormatElement(doc, spec));
+            el.appendChild(headerEl);
+        }
+        return el;
+    }
+
+    private static @NotNull Element buildRecordFormatElement(@NotNull Document doc, @NotNull CsvFormatSpec spec) {
         Element recordEl = doc.createElement("record-format");
         recordEl.setAttribute("valueSeparator", spec.getValueSeparator());
         recordEl.setAttribute("recordSeparator", spec.getRecordSeparator());
         recordEl.setAttribute("nullText", spec.getNullText());
         recordEl.setAttribute("prefix", spec.getRowPrefix());
         recordEl.setAttribute("suffix", spec.getRowSuffix());
+        if (!spec.getColumnPrefix().isEmpty()) {
+            recordEl.setAttribute("columnPrefix", spec.getColumnPrefix());
+        }
+        if (!spec.getColumnSuffix().isEmpty()) {
+            recordEl.setAttribute("columnSuffix", spec.getColumnSuffix());
+        }
         recordEl.setAttribute("trimWhitespace", String.valueOf(spec.isTrimWhitespace()));
         recordEl.setAttribute("quotationPolicy", toDataGripQuotationPolicy(spec.resolveQuotationPolicy()));
 
-        Element quoteEl = doc.createElement("quotation");
+        Element quotationEl = doc.createElement("quotation");
+        Element quotesEl = doc.createElement("quotes");
         String q = spec.getQuoteChar();
         String escaped = spec.resolveEscapeMethod() == CsvFormatSpec.EscapeMethod.BACKSLASH ? "\\" + q : q + q;
-        quoteEl.setAttribute("left", q);
-        quoteEl.setAttribute("right", q);
-        quoteEl.setAttribute("leftEscaped", escaped);
-        quoteEl.setAttribute("rightEscaped", escaped);
-        recordEl.appendChild(quoteEl);
-        dataEl.appendChild(recordEl);
-
-        if (spec.isFirstRowIsHeader()) {
-            Element headerEl = doc.createElement("header-format");
-            headerEl.setAttribute("valueSeparator", spec.getValueSeparator());
-            headerEl.setAttribute("recordSeparator", spec.getRecordSeparator());
-            dataEl.appendChild(headerEl);
-        }
-        el.appendChild(dataEl);
-        return el;
+        quotesEl.setAttribute("left", q);
+        quotesEl.setAttribute("right", q);
+        quotesEl.setAttribute("leftEscaped", escaped);
+        quotesEl.setAttribute("rightEscaped", escaped);
+        quotationEl.appendChild(quotesEl);
+        recordEl.appendChild(quotationEl);
+        return recordEl;
     }
 
     private static @NotNull CsvFormatSpec.QuotationPolicy parseQuotationPolicy(@NotNull String raw) {
@@ -311,8 +390,8 @@ public final class DataGripExtractorPaths {
 
     private static @NotNull String normalizeFormatId(@NotNull String name) {
         String lower = name.trim().toLowerCase(Locale.ROOT);
-        if (lower.equals("csv")) return CsvFormatSpec.ID_CSV;
-        if (lower.equals("tsv")) return CsvFormatSpec.ID_TSV;
+        if (lower.equals("csv") || lower.contains("(csv)") || lower.startsWith("comma")) return CsvFormatSpec.ID_CSV;
+        if (lower.equals("tsv") || lower.contains("(tsv)") || lower.startsWith("tab")) return CsvFormatSpec.ID_TSV;
         if (lower.contains("pipe")) return CsvFormatSpec.ID_PIPE;
         if (lower.contains("semicolon")) return CsvFormatSpec.ID_SEMICOLON;
         return lower.replaceAll("[^a-z0-9]+", "_");
@@ -320,6 +399,7 @@ public final class DataGripExtractorPaths {
 
     private static @NotNull String unescapeXmlAttr(@NotNull String attr) {
         return attr.replace("&#x9;", "\t")
+            .replace("&#9;", "\t")
             .replace("&#10;", "\n")
             .replace("&#13;", "\r");
     }

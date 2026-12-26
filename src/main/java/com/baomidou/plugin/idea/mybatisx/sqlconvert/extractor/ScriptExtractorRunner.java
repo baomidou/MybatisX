@@ -56,17 +56,35 @@ public final class ScriptExtractorRunner {
     public static @NotNull String runGroovyScript(@NotNull Path scriptPath,
                                                   @NotNull ResultSelectionData rawData,
                                                   @Nullable String manualGroovyPath) throws Exception {
-        return runGroovyScript(scriptPath, rawData, manualGroovyPath, null);
+        return runGroovyScript(scriptPath, rawData, manualGroovyPath, null, null);
     }
 
     public static @NotNull String runGroovyScript(@NotNull Path scriptPath,
                                                   @NotNull ResultSelectionData rawData,
                                                   @Nullable String manualGroovyPath,
                                                   @Nullable Project project) throws Exception {
+        return runGroovyScript(scriptPath, rawData, manualGroovyPath, project, null);
+    }
+
+    public static @NotNull String runGroovyScript(@NotNull Path scriptPath,
+                                                  @NotNull ResultSelectionData rawData,
+                                                  @Nullable String manualGroovyPath,
+                                                  @Nullable Project project,
+                                                  @Nullable String updateKeyToken) throws Exception {
         String scriptText = readScript(scriptPath);
         GroovyRuntimeLocator.GroovyRuntimeInfo runtime = GroovyRuntimeLocator.resolveGroovy(manualGroovyPath);
         String fileName = scriptPath.getFileName() != null ? scriptPath.getFileName().toString() : "extractor.groovy";
-        return runGroovyScriptText(scriptText, fileName, rawData, runtime, project);
+        return runGroovyScriptText(scriptText, fileName, rawData, runtime, project, updateKeyToken);
+    }
+
+    public static @NotNull String runGroovyScriptText(@NotNull String scriptText,
+                                                      @NotNull String fileName,
+                                                      @NotNull ResultSelectionData rawData,
+                                                      @Nullable String manualGroovyPath,
+                                                      @Nullable Project project,
+                                                      @Nullable String updateKeyToken) throws Exception {
+        GroovyRuntimeLocator.GroovyRuntimeInfo runtime = GroovyRuntimeLocator.resolveGroovy(manualGroovyPath);
+        return runGroovyScriptText(scriptText, fileName, rawData, runtime, project, updateKeyToken);
     }
 
     static @NotNull String runGroovyScriptText(@NotNull String scriptText,
@@ -74,13 +92,22 @@ public final class ScriptExtractorRunner {
                                                @NotNull ResultSelectionData rawData,
                                                @NotNull GroovyRuntimeLocator.GroovyRuntimeInfo runtime,
                                                @Nullable Project project) throws Exception {
+        return runGroovyScriptText(scriptText, fileName, rawData, runtime, project, null);
+    }
+
+    static @NotNull String runGroovyScriptText(@NotNull String scriptText,
+                                               @NotNull String fileName,
+                                               @NotNull ResultSelectionData rawData,
+                                               @NotNull GroovyRuntimeLocator.GroovyRuntimeInfo runtime,
+                                               @Nullable Project project,
+                                               @Nullable String updateKeyToken) throws Exception {
         if (!runtime.available() || runtime.classLoader() == null) {
             throw new IllegalStateException(
                 runtime.detail() != null ? runtime.detail() : "Groovy runtime is not configured or detected."
             );
         }
 
-        Map<String, Object> vars = buildDataGripBindings(rawData.filtered(), project);
+        Map<String, Object> vars = buildDataGripBindings(rawData.filtered(), project, updateKeyToken);
         CompatOut out = (CompatOut) vars.get("OUT");
 
         ClassLoader runtimeCl = runtime.classLoader();
@@ -121,13 +148,18 @@ public final class ScriptExtractorRunner {
     public static @NotNull String runJsScript(@NotNull Path scriptPath,
                                               @NotNull ResultSelectionData rawData,
                                               @Nullable Project project) throws Exception {
-        String scriptText = readScript(scriptPath);
+        return runJsScriptText(readScript(scriptPath), rawData, project);
+    }
+
+    public static @NotNull String runJsScriptText(@NotNull String scriptText,
+                                                  @NotNull ResultSelectionData rawData,
+                                                  @Nullable Project project) throws Exception {
         ScriptEngine engine = GroovyRuntimeLocator.createJavaScriptEngine();
         if (engine == null) {
             throw new IllegalStateException("No JavaScript ScriptEngine available in current IDE runtime.");
         }
 
-        Map<String, Object> vars = buildDataGripBindings(rawData.filtered(), project);
+        Map<String, Object> vars = buildDataGripBindings(rawData.filtered(), project, null);
         CompatOut out = (CompatOut) vars.get("OUT");
 
         Bindings bindings = engine.getBindings(ScriptContext.ENGINE_SCOPE);
@@ -141,11 +173,17 @@ public final class ScriptExtractorRunner {
     }
 
     public static @NotNull Map<String, Object> buildDataGripBindings(@NotNull ResultSelectionData data) {
-        return buildDataGripBindings(data, null);
+        return buildDataGripBindings(data, null, null);
     }
 
     public static @NotNull Map<String, Object> buildDataGripBindings(@NotNull ResultSelectionData data,
                                                                      @Nullable Project project) {
+        return buildDataGripBindings(data, project, null);
+    }
+
+    public static @NotNull Map<String, Object> buildDataGripBindings(@NotNull ResultSelectionData data,
+                                                                     @Nullable Project project,
+                                                                     @Nullable String updateKeyToken) {
         CompatTable schemaNode = (data.getSchemaName() != null && !data.getSchemaName().isBlank())
             ? new CompatTable(data.getSchemaName().trim(), null)
             : null;
@@ -194,6 +232,9 @@ public final class ScriptExtractorRunner {
         vars.put("NEWLINE", "\n");
         vars.put("PROJECT", project);
         vars.put("CLIPBOARD", null);
+        // Optional MybatisX extensions (safely guarded via binding.hasVariable(...) in bundled scripts)
+        vars.put("TABLE_KEYS", data.getTableKeys());
+        vars.put("UPDATE_KEY_TOKEN", TableKeyInfo.isAutoToken(updateKeyToken) ? TableKeyInfo.TOKEN_AUTO : updateKeyToken.trim());
         return vars;
     }
 
