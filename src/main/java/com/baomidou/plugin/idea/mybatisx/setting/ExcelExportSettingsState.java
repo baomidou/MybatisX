@@ -13,6 +13,7 @@ public class ExcelExportSettingsState implements Serializable {
 
     private @Nullable String headerMode;
     private @Nullable String defaultScope;
+    private @Nullable Boolean exportOriginalSql;
 
     public ExcelExportSettingsState() {
     }
@@ -49,10 +50,27 @@ public class ExcelExportSettingsState implements Serializable {
         this.defaultScope = (scope == null ? ExcelExportDefaultScope.ALL : scope).name();
     }
 
+    public @Nullable Boolean getExportOriginalSql() {
+        return exportOriginalSql;
+    }
+
+    public void setExportOriginalSql(@Nullable Boolean exportOriginalSql) {
+        this.exportOriginalSql = exportOriginalSql;
+    }
+
+    public boolean resolveExportOriginalSql() {
+        return !Boolean.FALSE.equals(exportOriginalSql);
+    }
+
+    public void setExportOriginalSqlOption(boolean exportOriginalSql) {
+        this.exportOriginalSql = exportOriginalSql;
+    }
+
     public @NotNull ExcelExportSettingsState copy() {
         ExcelExportSettingsState copy = new ExcelExportSettingsState();
         copy.headerMode = this.headerMode;
         copy.defaultScope = this.defaultScope;
+        copy.exportOriginalSql = this.exportOriginalSql;
         return copy;
     }
 
@@ -60,6 +78,7 @@ public class ExcelExportSettingsState implements Serializable {
         ExcelExportSettingsState copy = new ExcelExportSettingsState();
         copy.headerMode = resolveHeaderMode().name();
         copy.defaultScope = resolveDefaultScope().name();
+        copy.exportOriginalSql = resolveExportOriginalSql();
         return copy;
     }
 
@@ -75,16 +94,23 @@ public class ExcelExportSettingsState implements Serializable {
         return copy;
     }
 
+    public @NotNull ExcelExportSettingsState withExportOriginalSql(boolean exportOriginalSql) {
+        ExcelExportSettingsState copy = normalized();
+        copy.setExportOriginalSqlOption(exportOriginalSql);
+        return copy;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
         if (!(o instanceof ExcelExportSettingsState that)) return false;
         return Objects.equals(headerMode, that.headerMode)
-            && Objects.equals(defaultScope, that.defaultScope);
+            && Objects.equals(defaultScope, that.defaultScope)
+            && Objects.equals(exportOriginalSql, that.exportOriginalSql);
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(headerMode, defaultScope);
+        return Objects.hash(headerMode, defaultScope, exportOriginalSql);
     }
 }

@@ -258,6 +258,135 @@ public class ResultExcelExporterTest {
     }
 
     @Test
+    public void testExportWithOriginalSqlSecondSheet() throws Exception {
+        List<ResultColumnMeta> cols = List.of(
+            new ResultColumnMeta(0, "id", "BIGINT", Types.BIGINT, "t_order", false, true),
+            new ResultColumnMeta(1, "order_no", "VARCHAR", Types.VARCHAR, "t_order", false, false)
+        );
+        List<List<Object>> rows = List.of(
+            List.of(1001L, "DBCK202611020001")
+        );
+        ResultSelectionData data = new ResultSelectionData(cols, rows, null, "t_order", "wms", "mysql", false, false, false);
+
+        String originalSql = String.join("\r\n",
+            "-- 调拨出库分页查询",
+            "SELECT",
+            "    t.id,",
+            "    t.order_no",
+            "FROM t_transfer_out t",
+            "",
+            "WHERE t.qty > 0 AND t.status <> 'CANCELLED'",
+            "  AND t.remark = '=SUM(A1:A2)'"
+        );
+
+        Path output = temporaryFolder.newFile("with_sql_sheet.xlsx").toPath();
+        ResultExcelExporter.ExportSummary summary = ResultExcelExporter.export(
+            data,
+            output,
+            "selectTransferOutPage",
+            new ResultExcelExporter.SqlSheetSpec(originalSql, "原始查询语句", "原始查询语句"),
+            null
+        );
+        Assert.assertEquals(1, summary.rowCount());
+        Assert.assertEquals(2, summary.columnCount());
+        Assert.assertEquals(2, summary.sheetCount());
+
+        try (ZipFile zip = new ZipFile(output.toFile())) {
+            parseXml(zip, "[Content_Types].xml");
+            parseXml(zip, "_rels/.rels");
+            Document wb = parseXml(zip, "xl/workbook.xml");
+            Document rels = parseXml(zip, "xl/_rels/workbook.xml.rels");
+            parseXml(zip, "xl/styles.xml");
+            Document sheet1 = parseXml(zip, "xl/worksheets/sheet1.xml");
+            Document sheet2 = parseXml(zip, "xl/worksheets/sheet2.xml");
+
+            NodeList sheets = wb.getElementsByTagName("sheet");
+            Assert.assertEquals(2, sheets.getLength());
+            Assert.assertEquals("selectTransferOutPage", ((Element) sheets.item(0)).getAttribute("name"));
+            Assert.assertEquals("原始查询语句", ((Element) sheets.item(1)).getAttribute("name"));
+            Assert.assertEquals("rId2", ((Element) sheets.item(1)).getAttribute("r:id"));
+
+            // Sheet 1 remains selected; Sheet 2 is not active tab
+            Element s1View = (Element) sheet1.getElementsByTagName("sheetView").item(0);
+            Element s2View = (Element) sheet2.getElementsByTagName("sheetView").item(0);
+            Assert.assertEquals("1", s1View.getAttribute("tabSelected"));
+            Assert.assertEquals("", s2View.getAttribute("tabSelected"));
+            Assert.assertEquals(0, sheet2.getElementsByTagName("autoFilter").getLength());
+
+            // Verify workbook rels contains sheet1, sheet2, and styles
+            Assert.assertEquals(3, rels.getElementsByTagName("Relationship").getLength());
+
+            Map<String, Element> s2Cells = indexCellsByRef(sheet2);
+            Assert.assertEquals("原始查询语句", readCellText(s2Cells.get("A1")));
+            Assert.assertEquals("1", s2Cells.get("A1").getAttribute("s"));
+
+            Assert.assertEquals("-- 调拨出库分页查询", readCellText(s2Cells.get("A2")));
+            Assert.assertEquals("inlineStr", s2Cells.get("A2").getAttribute("t"));
+            Assert.assertEquals("7", s2Cells.get("A2").getAttribute("s"));
+
+            Assert.assertEquals("SELECT", readCellText(s2Cells.get("A3")));
+            Assert.assertEquals("    t.id,", readCellText(s2Cells.get("A4")));
+            Element a4Text = (Element) s2Cells.get("A4").getElementsByTagName("t").item(0);
+            Assert.assertEquals("preserve", a4Text.getAttribute("xml:space"));
+            Assert.assertEquals("    t.order_no", readCellText(s2Cells.get("A5")));
+            Assert.assertEquals("FROM t_transfer_out t", readCellText(s2Cells.get("A6")));
+            Assert.assertEquals("", readCellText(s2Cells.get("A7")));
+            Assert.assertEquals("WHERE t.qty > 0 AND t.status <> 'CANCELLED'", readCellText(s2Cells.get("A8")));
+            Assert.assertEquals("  AND t.remark = '=SUM(A1:A2)'", readCellText(s2Cells.get("A9")));
+            Assert.assertNull(s2Cells.get("A10"));
+        }
+    }
+
+    @Test
+    public void testSqlSheetDeduplicationDefaultsBlankAndOverlongLine() throws Exception {
+        List<ResultColumnMeta> cols = List.of(
+            new ResultColumnMeta(0, "id", "INT", Types.INTEGER, "t", false, false)
+        );
+        List<List<Object>> rows = List.of(List.of(1), List.of(2), List.of(3));
+        ResultSelectionData data = new ResultSelectionData(cols, rows, null, "t", null, "mysql", false, false, false);
+
+        // Blank SQL should not create a 2nd sheet
+        ByteArrayOutputStream blankOut = new ByteArrayOutputStream();
+        ResultExcelExporter.ExportSummary blankSummary = ResultExcelExporter.export(
+            data, blankOut, "Original SQL", new ResultExcelExporter.SqlSheetSpec("   \n ", null, null), null
+        );
+        Assert.assertEquals(1, blankSummary.sheetCount());
+
+        // Null sheetName/headerText falls back to defaults and deduplicates case-insensitively against data sheet name
+        ByteArrayOutputStream dedupOut = new ByteArrayOutputStream();
+        ResultExcelExporter.ExportSummary dedupSummary = ResultExcelExporter.export(
+            data, dedupOut, "original sql", 2, new ResultExcelExporter.SqlSheetSpec("SELECT 1", null, null), null
+        );
+        Assert.assertEquals(3, dedupSummary.sheetCount()); // 2 data sheets + 1 SQL sheet
+        Map<String, byte[]> dedupEntries = readZipEntries(dedupOut.toByteArray());
+        Document dedupWb = parseXmlBytes(dedupEntries.get("xl/workbook.xml"));
+        NodeList dedupSheets = dedupWb.getElementsByTagName("sheet");
+        Assert.assertEquals(3, dedupSheets.getLength());
+        Assert.assertEquals("original sql", ((Element) dedupSheets.item(0)).getAttribute("name"));
+        Assert.assertEquals("original sql (2)", ((Element) dedupSheets.item(1)).getAttribute("name"));
+        Assert.assertEquals("Original SQL_2", ((Element) dedupSheets.item(2)).getAttribute("name"));
+
+        Document sqlSheet = parseXmlBytes(dedupEntries.get("xl/worksheets/sheet3.xml"));
+        Map<String, Element> sqlCells = indexCellsByRef(sqlSheet);
+        Assert.assertEquals("Original SQL", readCellText(sqlCells.get("A1")));
+        Assert.assertEquals("SELECT 1", readCellText(sqlCells.get("A2")));
+
+        // Single line exceeding MAX_CELL_CHARS splits across multiple rows with zero loss
+        String hugeSingleLine = "SELECT '" + "x".repeat(ResultExcelExporter.MAX_CELL_CHARS + 25) + "'";
+        ByteArrayOutputStream hugeOut = new ByteArrayOutputStream();
+        ResultExcelExporter.ExportSummary hugeSummary = ResultExcelExporter.export(
+            data, hugeOut, "Result", new ResultExcelExporter.SqlSheetSpec(hugeSingleLine, "SQL", "SQL"), null
+        );
+        Assert.assertEquals(2, hugeSummary.sheetCount());
+        Map<String, byte[]> hugeEntries = readZipEntries(hugeOut.toByteArray());
+        Document hugeSqlSheet = parseXmlBytes(hugeEntries.get("xl/worksheets/sheet2.xml"));
+        Map<String, Element> hugeCells = indexCellsByRef(hugeSqlSheet);
+        String reconstructed = readCellText(hugeCells.get("A2")) + readCellText(hugeCells.get("A3"));
+        Assert.assertEquals(hugeSingleLine, reconstructed);
+        Assert.assertNull(hugeCells.get("A4"));
+    }
+
+    @Test
     public void testColumnLettersSheetAndFileNameHelpers() {
         Assert.assertEquals("A", ResultExcelExporter.toColumnLetters(0));
         Assert.assertEquals("Z", ResultExcelExporter.toColumnLetters(25));

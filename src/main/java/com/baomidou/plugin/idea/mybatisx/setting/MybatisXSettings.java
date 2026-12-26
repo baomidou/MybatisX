@@ -85,7 +85,7 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private DataExtractorSettingsState dataExtractor;
     /**
-     * 查询结果 Excel (.xlsx) 导出配置（默认导出范围、列名替换策略）
+     * 查询结果 Excel (.xlsx) 导出配置（默认导出范围、列名替换策略、是否导出原始查询语句）
      */
     private ExcelExportSettingsState excelExport;
     /**
@@ -299,6 +299,14 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
             return;
         }
         setExcelExport(current.withHeaderMode(mode));
+    }
+
+    public void updateExcelExportOriginalSql(boolean exportOriginalSql) {
+        ExcelExportSettingsState current = getExcelExport().normalized();
+        if (current.resolveExportOriginalSql() == exportOriginalSql) {
+            return;
+        }
+        setExcelExport(current.withExportOriginalSql(exportOriginalSql));
     }
 
     public void addExcelExportSettingsChangeListener(@NotNull Runnable listener) {

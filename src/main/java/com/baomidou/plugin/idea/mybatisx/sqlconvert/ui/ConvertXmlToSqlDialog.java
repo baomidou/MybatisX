@@ -1770,13 +1770,15 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     }
 
     private @NotNull List<AnAction> buildExcelExportOptionActions() {
-        List<AnAction> options = new ArrayList<>(8);
+        List<AnAction> options = new ArrayList<>(10);
         options.add(Separator.create(MybatisXBundle.message("sqlConvert.export.menu.scopeSection")));
         options.add(createExcelScopeToggleAction(ExcelExportDefaultScope.ALL));
         options.add(createExcelScopeToggleAction(ExcelExportDefaultScope.SELECTED));
         options.add(Separator.create(MybatisXBundle.message("sqlConvert.export.menu.headerSection")));
         options.add(createExcelHeaderModeToggleAction(ExcelExportHeaderMode.ORIGINAL_NAME));
         options.add(createExcelHeaderModeToggleAction(ExcelExportHeaderMode.COLUMN_COMMENT));
+        options.add(Separator.create(MybatisXBundle.message("sqlConvert.export.menu.extraSection")));
+        options.add(createExcelOriginalSqlToggleAction());
         options.add(Separator.create());
         options.add(createOpenExcelExportSettingsAction());
         return options;
@@ -1828,6 +1830,29 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         return action;
     }
 
+    private @NotNull AnAction createExcelOriginalSqlToggleAction() {
+        DumbAwareToggleAction action = new DumbAwareToggleAction(
+            () -> MybatisXBundle.message("sqlConvert.export.menu.originalSql")
+        ) {
+            @Override
+            public @NotNull ActionUpdateThread getActionUpdateThread() {
+                return ActionUpdateThread.EDT;
+            }
+
+            @Override
+            public boolean isSelected(@NotNull AnActionEvent e) {
+                return MybatisXSettings.getInstance().getExcelExport().resolveExportOriginalSql();
+            }
+
+            @Override
+            public void setSelected(@NotNull AnActionEvent e, boolean state) {
+                switchExcelExportOriginalSql(state);
+            }
+        };
+        action.getTemplatePresentation().setKeepPopupOnPerform(KeepPopupOnPerform.Never);
+        return action;
+    }
+
     private @NotNull AnAction createOpenExcelExportSettingsAction() {
         return new DumbAwareAction(
             () -> MybatisXBundle.message("sqlConvert.button.exportExcelSettings"),
@@ -1857,11 +1882,26 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         showExcelExportRuleFeedback();
     }
 
+    private void switchExcelExportOriginalSql(boolean enabled) {
+        MybatisXSettings.getInstance().updateExcelExportOriginalSql(enabled);
+        showExcelExportRuleFeedback();
+    }
+
     private void showExcelExportRuleFeedback() {
         ExcelExportSettingsState state = MybatisXSettings.getInstance().getExcelExport();
         String scopeText = MybatisXBundle.message(state.resolveDefaultScope().getButtonBundleKey());
         String headerText = MybatisXBundle.message(state.resolveHeaderMode().getBundleKey());
-        showFeedbackMessage(MybatisXBundle.message("sqlConvert.feedback.exportRuleSwitched", scopeText, headerText));
+        String originalSqlText = MybatisXBundle.message(
+            state.resolveExportOriginalSql()
+                ? "sqlConvert.export.originalSql.on"
+                : "sqlConvert.export.originalSql.off"
+        );
+        showFeedbackMessage(MybatisXBundle.message(
+            "sqlConvert.feedback.exportRuleSwitched",
+            scopeText,
+            headerText,
+            originalSqlText
+        ));
     }
 
     private void applyExcelExportButtonConfig() {
@@ -1904,10 +1944,16 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         if (hasResultSet) {
             String mainText = MybatisXBundle.message(defaultScope.getButtonBundleKey());
             String headerText = MybatisXBundle.message(headerMode.getBundleKey());
+            String originalSqlText = MybatisXBundle.message(
+                excelSettings.resolveExportOriginalSql()
+                    ? "sqlConvert.export.originalSql.on"
+                    : "sqlConvert.export.originalSql.off"
+            );
             exportExcelOptionButton.setToolTipText(MybatisXBundle.message(
                 "sqlConvert.tooltip.exportExcelReadyConfigured",
                 mainText,
-                headerText
+                headerText,
+                originalSqlText
             ));
         } else {
             exportExcelOptionButton.setToolTipText(MybatisXBundle.message("sqlConvert.tooltip.exportExcelDisabled"));
@@ -2007,6 +2053,16 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         }
 
         String sheetName = ResultExcelExporter.sanitizeSheetName(resolveExportBaseName());
+        boolean exportOriginalSql = MybatisXSettings.getInstance().getExcelExport().resolveExportOriginalSql();
+        String executedSql = lastExecutedRequest != null ? lastExecutedRequest.sql() : getCurrentSqlText();
+        final ResultExcelExporter.SqlSheetSpec finalSqlSheetSpec =
+            (exportOriginalSql && executedSql != null && !executedSql.isBlank())
+                ? new ResultExcelExporter.SqlSheetSpec(
+                    executedSql,
+                    MybatisXBundle.message("sqlConvert.export.sqlSheetName"),
+                    MybatisXBundle.message("sqlConvert.export.sqlSheetHeader")
+                )
+                : null;
         final ResultSelectionData finalSnapshot = snapshotToWrite;
         final SqlExecutionRequest finalFullQuery = fullQueryRequest;
         final ExcelColumnHeaderResolver.HeaderResolutionResult finalHeaderResolution = headerResolution;
@@ -2064,6 +2120,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
                         dataToExport,
                         targetPath,
                         sheetName,
+                        finalSqlSheetSpec,
                         indicator::checkCanceled
                     );
                     LocalFileSystem.getInstance().refreshAndFindFileByNioFile(targetPath);

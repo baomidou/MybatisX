@@ -3,6 +3,7 @@ package com.baomidou.plugin.idea.mybatisx.setting;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.TitledSeparator;
+import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBRadioButton;
 import com.intellij.util.ui.FormBuilder;
@@ -38,9 +39,14 @@ public class ExcelExportSettingsPanel {
     private final JBRadioButton headerCommentRadio = new JBRadioButton();
     private final JBLabel headerCommentHint = new JBLabel();
 
+    private final TitledSeparator sqlSheetSeparator = new TitledSeparator();
+    private final JBCheckBox exportOriginalSqlCheckBox = new JBCheckBox();
+    private final JBLabel exportOriginalSqlHint = new JBLabel();
+
     private final TitledSeparator previewSeparator = new TitledSeparator();
     private final JBLabel previewButtonLabel = new JBLabel();
     private final JBLabel previewHeadersLabel = new JBLabel();
+    private final JBLabel previewSheetsLabel = new JBLabel();
 
     public ExcelExportSettingsPanel() {
         ButtonGroup scopeGroup = new ButtonGroup();
@@ -57,13 +63,17 @@ public class ExcelExportSettingsPanel {
         styleHint(scopeSelectedHint);
         styleHint(headerOriginalHint);
         styleHint(headerCommentHint);
+        styleHint(exportOriginalSqlHint);
+
+        exportOriginalSqlCheckBox.setSelected(true);
 
         scopeAllRadio.addActionListener(e -> updatePreview());
         scopeSelectedRadio.addActionListener(e -> updatePreview());
         headerOriginalRadio.addActionListener(e -> updatePreview());
         headerCommentRadio.addActionListener(e -> updatePreview());
+        exportOriginalSqlCheckBox.addActionListener(e -> updatePreview());
 
-        JPanel previewCard = new JPanel(new GridLayout(2, 1, 0, JBUI.scale(6)));
+        JPanel previewCard = new JPanel(new GridLayout(3, 1, 0, JBUI.scale(6)));
         previewCard.setBorder(JBUI.Borders.compound(
             JBUI.Borders.customLine(JBColor.border()),
             JBUI.Borders.empty(10, 12)
@@ -71,8 +81,10 @@ public class ExcelExportSettingsPanel {
         previewCard.setBackground(UIUtil.getPanelBackground());
         previewButtonLabel.setFont(JBFont.label());
         previewHeadersLabel.setFont(JBFont.label());
+        previewSheetsLabel.setFont(JBFont.label());
         previewCard.add(previewButtonLabel);
         previewCard.add(previewHeadersLabel);
+        previewCard.add(previewSheetsLabel);
 
         JPanel previewWrapper = new JPanel(new BorderLayout());
         previewWrapper.setOpaque(false);
@@ -92,6 +104,10 @@ public class ExcelExportSettingsPanel {
             .addVerticalGap(4)
             .addComponent(headerCommentRadio)
             .addComponent(indentHint(headerCommentHint))
+            .addVerticalGap(12)
+            .addComponent(sqlSheetSeparator)
+            .addComponent(exportOriginalSqlCheckBox)
+            .addComponent(indentHint(exportOriginalSqlHint))
             .addVerticalGap(12)
             .addComponent(previewSeparator)
             .addComponent(previewWrapper)
@@ -132,6 +148,10 @@ public class ExcelExportSettingsPanel {
         headerCommentRadio.setText(MybatisXBundle.message("settings.excelExport.headerMode.columnComment"));
         headerCommentHint.setText("<html>" + MybatisXBundle.message("settings.excelExport.headerMode.columnComment.hint") + "</html>");
 
+        sqlSheetSeparator.setText(MybatisXBundle.message("settings.excelExport.section.extraSheet"));
+        exportOriginalSqlCheckBox.setText(MybatisXBundle.message("settings.excelExport.exportOriginalSql"));
+        exportOriginalSqlHint.setText("<html>" + MybatisXBundle.message("settings.excelExport.exportOriginalSql.hint") + "</html>");
+
         previewSeparator.setText(MybatisXBundle.message("settings.excelExport.section.preview"));
         updatePreview();
     }
@@ -145,6 +165,8 @@ public class ExcelExportSettingsPanel {
         ExcelExportHeaderMode headerMode = effective.resolveHeaderMode();
         headerOriginalRadio.setSelected(headerMode == ExcelExportHeaderMode.ORIGINAL_NAME);
         headerCommentRadio.setSelected(headerMode == ExcelExportHeaderMode.COLUMN_COMMENT);
+
+        exportOriginalSqlCheckBox.setSelected(effective.resolveExportOriginalSql());
         updatePreview();
     }
 
@@ -152,6 +174,7 @@ public class ExcelExportSettingsPanel {
         ExcelExportSettingsState state = new ExcelExportSettingsState();
         state.setDefaultScopeOption(getSelectedDefaultScope());
         state.setHeaderModeOption(getSelectedHeaderMode());
+        state.setExportOriginalSqlOption(isExportOriginalSqlSelected());
         return state;
     }
 
@@ -163,6 +186,10 @@ public class ExcelExportSettingsPanel {
         return headerCommentRadio.isSelected() ? ExcelExportHeaderMode.COLUMN_COMMENT : ExcelExportHeaderMode.ORIGINAL_NAME;
     }
 
+    public boolean isExportOriginalSqlSelected() {
+        return exportOriginalSqlCheckBox.isSelected();
+    }
+
     private void updatePreview() {
         ExcelExportDefaultScope scope = getSelectedDefaultScope();
         String buttonText = MybatisXBundle.message(scope.getButtonBundleKey());
@@ -172,5 +199,10 @@ public class ExcelExportSettingsPanel {
             ? "settings.excelExport.preview.headersComment"
             : "settings.excelExport.preview.headersOriginal";
         previewHeadersLabel.setText(MybatisXBundle.message(headerPreviewKey));
+
+        String sheetsPreviewKey = isExportOriginalSqlSelected()
+            ? "settings.excelExport.preview.sheetsWithSql"
+            : "settings.excelExport.preview.sheetsOnlyResult";
+        previewSheetsLabel.setText(MybatisXBundle.message(sheetsPreviewKey));
     }
 }

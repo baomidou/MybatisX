@@ -57,6 +57,12 @@ public final class ResultExcelExporter {
     private static final int STYLE_DATETIME = 4;
     private static final int STYLE_TIME = 5;
     private static final int STYLE_TEXT = 6;
+    private static final int STYLE_SQL_LINE = 7;
+
+    private static final String DEFAULT_SQL_SHEET_NAME = "Original SQL";
+    private static final String DEFAULT_SQL_HEADER_TEXT = "Original SQL";
+    private static final double MIN_SQL_COLUMN_WIDTH = 40.0d;
+    private static final double MAX_SQL_COLUMN_WIDTH = 160.0d;
 
     private static final long MAX_SAFE_EXCEL_LONG = 999_999_999_999_999L;
     private static final long MIN_SAFE_EXCEL_LONG = -999_999_999_999_999L;
@@ -78,6 +84,14 @@ public final class ResultExcelExporter {
     }
 
     public record ExportSummary(int rowCount, int columnCount, int sheetCount) {
+    }
+
+    /**
+     * Optional specification for appending an extra worksheet containing the executed SQL statement.
+     */
+    public record SqlSheetSpec(@NotNull String sqlText,
+                               @Nullable String sheetName,
+                               @Nullable String headerText) {
     }
 
     /**
@@ -206,6 +220,14 @@ public final class ResultExcelExporter {
                                                 @NotNull Path targetFile,
                                                 @Nullable String sheetName,
                                                 @Nullable Runnable cancelCheck) throws IOException {
+        return export(data, targetFile, sheetName, null, cancelCheck);
+    }
+
+    public static @NotNull ExportSummary export(@NotNull ResultSelectionData data,
+                                                @NotNull Path targetFile,
+                                                @Nullable String sheetName,
+                                                @Nullable SqlSheetSpec sqlSheet,
+                                                @Nullable Runnable cancelCheck) throws IOException {
         Path normalized = targetFile.toAbsolutePath().normalize();
         Path parent = normalized.getParent();
         if (parent != null) {
@@ -217,7 +239,7 @@ public final class ResultExcelExporter {
         try {
             ExportSummary summary;
             try (OutputStream out = new BufferedOutputStream(Files.newOutputStream(tempFile), 65_536)) {
-                summary = export(data, out, sheetName, cancelCheck);
+                summary = export(data, out, sheetName, sqlSheet, cancelCheck);
             }
             moveReplace(tempFile, normalized);
             return summary;
@@ -235,20 +257,37 @@ public final class ResultExcelExporter {
     public static @NotNull ExportSummary export(@NotNull ResultSelectionData data,
                                                 @NotNull OutputStream outputStream,
                                                 @Nullable String sheetName) throws IOException {
-        return export(data, outputStream, sheetName, null);
+        return export(data, outputStream, sheetName, null, null);
     }
 
     public static @NotNull ExportSummary export(@NotNull ResultSelectionData data,
                                                 @NotNull OutputStream outputStream,
                                                 @Nullable String sheetName,
                                                 @Nullable Runnable cancelCheck) throws IOException {
-        return export(data, outputStream, sheetName, MAX_DATA_ROWS_PER_SHEET, cancelCheck);
+        return export(data, outputStream, sheetName, null, cancelCheck);
+    }
+
+    public static @NotNull ExportSummary export(@NotNull ResultSelectionData data,
+                                                @NotNull OutputStream outputStream,
+                                                @Nullable String sheetName,
+                                                @Nullable SqlSheetSpec sqlSheet,
+                                                @Nullable Runnable cancelCheck) throws IOException {
+        return export(data, outputStream, sheetName, MAX_DATA_ROWS_PER_SHEET, sqlSheet, cancelCheck);
     }
 
     static @NotNull ExportSummary export(@NotNull ResultSelectionData data,
                                          @NotNull OutputStream outputStream,
                                          @Nullable String sheetName,
                                          int maxDataRowsPerSheet,
+                                         @Nullable Runnable cancelCheck) throws IOException {
+        return export(data, outputStream, sheetName, maxDataRowsPerSheet, null, cancelCheck);
+    }
+
+    static @NotNull ExportSummary export(@NotNull ResultSelectionData data,
+                                         @NotNull OutputStream outputStream,
+                                         @Nullable String sheetName,
+                                         int maxDataRowsPerSheet,
+                                         @Nullable SqlSheetSpec sqlSheet,
                                          @Nullable Runnable cancelCheck) throws IOException {
         List<ResultColumnMeta> allColumns = data.getColumns();
         if (allColumns.isEmpty()) {
@@ -258,18 +297,25 @@ public final class ResultExcelExporter {
         List<ResultColumnMeta> columns = colCount == allColumns.size() ? allColumns : allColumns.subList(0, colCount);
         int totalRows = data.getRowCount();
         int rowsPerSheet = Math.max(1, Math.min(maxDataRowsPerSheet, MAX_DATA_ROWS_PER_SHEET));
-        int sheetCount = Math.max(1, (totalRows + rowsPerSheet - 1) / rowsPerSheet);
-        List<String> sheetNames = buildUniqueSheetNames(sanitizeSheetName(sheetName), sheetCount);
+        int dataSheetCount = Math.max(1, (totalRows + rowsPerSheet - 1) / rowsPerSheet);
+        boolean includeSqlSheet = sqlSheet != null && !sqlSheet.sqlText().isBlank();
+        int totalSheetCount = dataSheetCount + (includeSqlSheet ? 1 : 0);
+        List<String> sheetNames = buildUniqueSheetNames(
+            sanitizeSheetName(sheetName),
+            dataSheetCount,
+            includeSqlSheet,
+            includeSqlSheet ? sqlSheet.sheetName() : null
+        );
 
         ZipOutputStream zos = new ZipOutputStream(outputStream, StandardCharsets.UTF_8);
         try {
-            writeTextEntry(zos, "[Content_Types].xml", buildContentTypesXml(sheetCount));
+            writeTextEntry(zos, "[Content_Types].xml", buildContentTypesXml(totalSheetCount));
             writeTextEntry(zos, "_rels/.rels", buildRootRelsXml());
             writeTextEntry(zos, "xl/workbook.xml", buildWorkbookXml(sheetNames));
-            writeTextEntry(zos, "xl/_rels/workbook.xml.rels", buildWorkbookRelsXml(sheetCount));
+            writeTextEntry(zos, "xl/_rels/workbook.xml.rels", buildWorkbookRelsXml(totalSheetCount));
             writeTextEntry(zos, "xl/styles.xml", buildStylesXml());
 
-            for (int sheetIdx = 0; sheetIdx < sheetCount; sheetIdx++) {
+            for (int sheetIdx = 0; sheetIdx < dataSheetCount; sheetIdx++) {
                 checkCanceled(cancelCheck);
                 int startRow = sheetIdx * rowsPerSheet;
                 int endRow = Math.min(totalRows, startRow + rowsPerSheet);
@@ -284,12 +330,25 @@ public final class ResultExcelExporter {
                     cancelCheck
                 );
             }
+            if (includeSqlSheet) {
+                checkCanceled(cancelCheck);
+                String headerText = sqlSheet.headerText() != null && !sqlSheet.headerText().isBlank()
+                    ? sqlSheet.headerText()
+                    : DEFAULT_SQL_HEADER_TEXT;
+                writeSqlWorksheetEntry(
+                    zos,
+                    "xl/worksheets/sheet" + totalSheetCount + ".xml",
+                    headerText,
+                    sqlSheet.sqlText(),
+                    cancelCheck
+                );
+            }
             zos.finish();
             zos.flush();
         } catch (IOException ex) {
             throw ex;
         }
-        return new ExportSummary(totalRows, colCount, sheetCount);
+        return new ExportSummary(totalRows, colCount, totalSheetCount);
     }
 
     private static void writeWorksheetEntry(@NotNull ZipOutputStream zos,
@@ -378,6 +437,104 @@ public final class ResultExcelExporter {
         w.write("</worksheet>");
         w.flush();
         zos.closeEntry();
+    }
+
+    private static void writeSqlWorksheetEntry(@NotNull ZipOutputStream zos,
+                                               @NotNull String entryPath,
+                                               @NotNull String headerText,
+                                               @NotNull String sqlText,
+                                               @Nullable Runnable cancelCheck) throws IOException {
+        List<String> sqlLines = splitSqlLinesForCells(sqlText);
+        int maxLines = Math.min(sqlLines.size(), MAX_DATA_ROWS_PER_SHEET);
+        int totalSheetRows = maxLines + 1;
+        String sheetRange = "A1:A" + totalSheetRows;
+
+        double colWidth = estimateDisplayWidth(headerText) + 4.0d;
+        int sampleLimit = Math.min(maxLines, WIDTH_SAMPLE_LIMIT);
+        for (int i = 0; i < sampleLimit; i++) {
+            double lineWidth = estimateDisplayWidth(sqlLines.get(i)) + 4.0d;
+            if (lineWidth > colWidth) {
+                colWidth = lineWidth;
+            }
+        }
+        colWidth = Math.max(MIN_SQL_COLUMN_WIDTH, Math.min(MAX_SQL_COLUMN_WIDTH, colWidth));
+
+        zos.putNextEntry(new ZipEntry(entryPath));
+        BufferedWriter w = new BufferedWriter(new OutputStreamWriter(zos, StandardCharsets.UTF_8), 32_768);
+        w.write("<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>");
+        w.write("<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">");
+        w.write("<dimension ref=\"");
+        w.write(sheetRange);
+        w.write("\"/>");
+        w.write("<sheetViews><sheetView workbookViewId=\"0\"><pane ySplit=\"1\" topLeftCell=\"A2\" activePane=\"bottomLeft\" state=\"frozen\"/></sheetView></sheetViews>");
+        w.write("<sheetFormatPr defaultRowHeight=\"18\"/>");
+        w.write("<cols><col min=\"1\" max=\"1\" width=\"");
+        w.write(String.format(Locale.ROOT, "%.2f", colWidth));
+        w.write("\" customWidth=\"1\"/></cols>");
+        w.write("<sheetData>");
+
+        // Row 1: Header row
+        w.write("<row r=\"1\" ht=\"22\" customHeight=\"1\">");
+        writeInlineStringCell(w, "A", 1, STYLE_HEADER, headerText);
+        w.write("</row>");
+
+        // Row 2+: SQL lines (one line per row for full visibility and clean copy-paste without Excel quote wrapping)
+        for (int i = 0; i < maxLines; i++) {
+            if ((i & 0xFF) == 0) {
+                checkCanceled(cancelCheck);
+            }
+            int excelRowNum = i + 2;
+            w.write("<row r=\"");
+            w.write(Integer.toString(excelRowNum));
+            w.write("\">");
+            writeInlineStringCell(w, "A", excelRowNum, STYLE_SQL_LINE, sqlLines.get(i));
+            w.write("</row>");
+        }
+
+        w.write("</sheetData>");
+        w.write("</worksheet>");
+        w.flush();
+        zos.closeEntry();
+    }
+
+    private static @NotNull List<String> splitSqlLinesForCells(@NotNull String rawSql) {
+        List<String> lines = new ArrayList<>();
+        int len = rawSql.length();
+        int lineStart = 0;
+        for (int i = 0; i < len; i++) {
+            char ch = rawSql.charAt(i);
+            if (ch == '\r' || ch == '\n') {
+                appendChunkedLine(lines, rawSql.substring(lineStart, i));
+                if (ch == '\r' && i + 1 < len && rawSql.charAt(i + 1) == '\n') {
+                    i++;
+                }
+                lineStart = i + 1;
+            }
+        }
+        if (lineStart <= len) {
+            appendChunkedLine(lines, rawSql.substring(lineStart));
+        }
+        return lines;
+    }
+
+    private static void appendChunkedLine(@NotNull List<String> out, @NotNull String line) {
+        if (line.length() <= MAX_CELL_CHARS) {
+            out.add(line);
+            return;
+        }
+        int pos = 0;
+        int len = line.length();
+        while (pos < len) {
+            int end = Math.min(len, pos + MAX_CELL_CHARS);
+            if (end < len && Character.isHighSurrogate(line.charAt(end - 1))) {
+                end--;
+            }
+            if (end <= pos) {
+                end = Math.min(len, pos + 1);
+            }
+            out.add(line.substring(pos, end));
+            pos = end;
+        }
     }
 
     private static void writeTypedCell(@NotNull BufferedWriter w,
@@ -781,13 +938,17 @@ public final class ResultExcelExporter {
         return sb.toString();
     }
 
-    private static @NotNull List<String> buildUniqueSheetNames(@NotNull String baseName, int sheetCount) {
-        if (sheetCount <= 1) {
+    private static @NotNull List<String> buildUniqueSheetNames(@NotNull String baseName,
+                                                               int dataSheetCount,
+                                                               boolean includeSql,
+                                                               @Nullable String rawSqlSheetName) {
+        int totalCount = dataSheetCount + (includeSql ? 1 : 0);
+        if (totalCount <= 1) {
             return List.of(baseName);
         }
-        List<String> names = new ArrayList<>(sheetCount);
+        List<String> names = new ArrayList<>(totalCount);
         Set<String> usedLower = new LinkedHashSet<>();
-        for (int i = 0; i < sheetCount; i++) {
+        for (int i = 0; i < dataSheetCount; i++) {
             String candidate;
             if (i == 0) {
                 candidate = baseName;
@@ -797,16 +958,30 @@ public final class ResultExcelExporter {
                 String prefix = baseName.length() > maxPrefix ? baseName.substring(0, maxPrefix).trim() : baseName;
                 candidate = sanitizeSheetName(prefix + suffix);
             }
-            int dedup = 2;
-            while (!usedLower.add(candidate.toLowerCase(Locale.ROOT))) {
-                String suffix = "_" + dedup++;
-                int maxPrefix = Math.max(1, 31 - suffix.length());
-                String prefix = baseName.length() > maxPrefix ? baseName.substring(0, maxPrefix) : baseName;
-                candidate = sanitizeSheetName(prefix + suffix);
-            }
+            candidate = deduplicateSheetName(candidate, baseName, usedLower);
             names.add(candidate);
         }
+        if (includeSql) {
+            String sqlBase = rawSqlSheetName == null || rawSqlSheetName.isBlank()
+                ? DEFAULT_SQL_SHEET_NAME
+                : sanitizeSheetName(rawSqlSheetName);
+            names.add(deduplicateSheetName(sqlBase, sqlBase, usedLower));
+        }
         return names;
+    }
+
+    private static @NotNull String deduplicateSheetName(@NotNull String initialCandidate,
+                                                        @NotNull String baseName,
+                                                        @NotNull Set<String> usedLower) {
+        String candidate = initialCandidate;
+        int dedup = 2;
+        while (!usedLower.add(candidate.toLowerCase(Locale.ROOT))) {
+            String suffix = "_" + dedup++;
+            int maxPrefix = Math.max(1, 31 - suffix.length());
+            String prefix = baseName.length() > maxPrefix ? baseName.substring(0, maxPrefix) : baseName;
+            candidate = sanitizeSheetName(prefix + suffix);
+        }
+        return candidate;
     }
 
     private static @NotNull String sanitizeFileBaseName(@Nullable String raw) {
@@ -908,9 +1083,10 @@ public final class ResultExcelExporter {
             + "<numFmt numFmtId=\"165\" formatCode=\"yyyy-mm-dd hh:mm:ss\"/>"
             + "<numFmt numFmtId=\"166\" formatCode=\"hh:mm:ss\"/>"
             + "</numFmts>"
-            + "<fonts count=\"2\">"
+            + "<fonts count=\"3\">"
             + "<font><sz val=\"11\"/><name val=\"Calibri\"/></font>"
             + "<font><b/><sz val=\"11\"/><color rgb=\"FF1F2328\"/><name val=\"Calibri\"/></font>"
+            + "<font><sz val=\"11\"/><name val=\"Consolas\"/></font>"
             + "</fonts>"
             + "<fills count=\"3\">"
             + "<fill><patternFill patternType=\"none\"/></fill>"
@@ -924,7 +1100,7 @@ public final class ResultExcelExporter {
             + "<cellStyleXfs count=\"1\">"
             + "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/>"
             + "</cellStyleXfs>"
-            + "<cellXfs count=\"7\">"
+            + "<cellXfs count=\"8\">"
             + "<xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/>"
             + "<xf numFmtId=\"0\" fontId=\"1\" fillId=\"2\" borderId=\"1\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\" applyBorder=\"1\" applyAlignment=\"1\"><alignment vertical=\"center\"/></xf>"
             + "<xf numFmtId=\"1\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>"
@@ -932,6 +1108,7 @@ public final class ResultExcelExporter {
             + "<xf numFmtId=\"165\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>"
             + "<xf numFmtId=\"166\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>"
             + "<xf numFmtId=\"49\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\"/>"
+            + "<xf numFmtId=\"49\" fontId=\"2\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\" applyAlignment=\"1\"><alignment horizontal=\"left\" vertical=\"top\" wrapText=\"1\"/></xf>"
             + "</cellXfs>"
             + "<cellStyles count=\"1\">"
             + "<cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/>"
