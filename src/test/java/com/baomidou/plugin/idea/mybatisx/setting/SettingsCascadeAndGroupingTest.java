@@ -111,12 +111,12 @@ public class SettingsCascadeAndGroupingTest extends LightJavaCodeInsightFixtureT
             DataExtractorSettingsPanel extractorPanel = extractField(extractorChild, "panel", DataExtractorSettingsPanel.class);
             ExcelExportSettingsPanel excelPanel = extractField(excelChild, "panel", ExcelExportSettingsPanel.class);
 
-            // Switch to DATAGRIP via shared context -> all 3 child pages must disable immediately
+            // Switch to DATAGRIP via shared context -> only standalone DataSource panel disables; Extractor & Excel stay enabled
             ctx.setProviderModeDraft(DataSourceProviderMode.DATAGRIP);
             if (ctx.isDatabasePluginAvailable()) {
                 assertFalse("DataSource panel must be disabled in DATAGRIP mode", dsPanel.isCascadeEnabled());
-                assertFalse("DataExtractor panel must be disabled in DATAGRIP mode", extractorPanel.isCascadeEnabled());
-                assertFalse("ExcelExport panel must be disabled in DATAGRIP mode", excelPanel.isCascadeEnabled());
+                assertTrue("DataExtractor panel must stay enabled in DATAGRIP mode", extractorPanel.isCascadeEnabled());
+                assertTrue("ExcelExport panel must stay enabled in DATAGRIP mode", excelPanel.isCascadeEnabled());
             }
 
             // Switch to MYBATISX -> all 3 child pages must enable immediately
@@ -159,7 +159,7 @@ public class SettingsCascadeAndGroupingTest extends LightJavaCodeInsightFixtureT
             if (bridge.isDatabasePluginAvailable()) {
                 state.setProviderMode(DataSourceProviderMode.DATAGRIP);
                 assertEquals(DataSourceProviderMode.DATAGRIP, bridge.getProviderMode());
-                assertFalse("DATAGRIP mode must disable inline execution (Option A)", bridge.supportsInlineExecution());
+                assertTrue("DATAGRIP mode must enable inline execution and Excel export", bridge.supportsInlineExecution());
                 assertTrue(bridge.supportsOpenInConsole("dg-1"));
                 assertFalse(bridge.supportsOpenInConsole(CompositeSqlExecutionBridge.STANDALONE_ID_PREFIX + "mx-1"));
             }

@@ -69,7 +69,7 @@ public final class CompositeSqlExecutionBridge implements SqlExecutionBridge, Di
 
     @Override
     public boolean supportsInlineExecution() {
-        return getProviderMode() == DataSourceProviderMode.MYBATISX;
+        return getProviderMode() != DataSourceProviderMode.NONE;
     }
 
     @Override

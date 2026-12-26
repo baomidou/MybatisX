@@ -229,6 +229,7 @@ public final class DataSourceQuerySettingsPanel {
     private void updateCascadeSummary() {
         DataSourceProviderMode mode = getSelectedMode();
         boolean mybatisXActive = mode == DataSourceProviderMode.MYBATISX;
+        boolean queryFeaturesActive = mode != DataSourceProviderMode.NONE;
 
         String dialogKey = switch (mode) {
             case DATAGRIP -> "settings.dataSourceQuery.summary.dialog.datagrip";
@@ -238,37 +239,44 @@ public final class DataSourceQuerySettingsPanel {
         dialogBehaviorStatusLabel.setText(MybatisXBundle.message(dialogKey));
         dialogBehaviorStatusLabel.setForeground(mode == DataSourceProviderMode.NONE ? STATUS_DISABLED_FG : UIUtil.getLabelForeground());
 
-        String stateBadge = MybatisXBundle.message(
+        String dsStateBadge = MybatisXBundle.message(
             mybatisXActive
                 ? "settings.dataSourceQuery.summary.status.enabled"
                 : (mode == DataSourceProviderMode.DATAGRIP
                     ? "settings.dataSourceQuery.summary.status.disabledByDataGrip"
                     : "settings.dataSourceQuery.summary.status.disabledByNone")
         );
-        Color badgeColor = mybatisXActive ? STATUS_ENABLED_FG : STATUS_DISABLED_FG;
+        Color dsBadgeColor = mybatisXActive ? STATUS_ENABLED_FG : STATUS_DISABLED_FG;
+
+        String queryStateBadge = MybatisXBundle.message(
+            queryFeaturesActive
+                ? "settings.dataSourceQuery.summary.status.enabled"
+                : "settings.dataSourceQuery.summary.status.disabledByNone"
+        );
+        Color queryBadgeColor = queryFeaturesActive ? STATUS_ENABLED_FG : STATUS_DISABLED_FG;
 
         dataSourcesChildStatusLabel.setText(MybatisXBundle.message(
             "settings.dataSourceQuery.summary.childRow",
             MybatisXBundle.message("settings.dataSources.displayName"),
-            stateBadge
+            dsStateBadge
         ));
-        dataSourcesChildStatusLabel.setForeground(badgeColor);
+        dataSourcesChildStatusLabel.setForeground(dsBadgeColor);
         openDataSourcesLink.setVisible(mybatisXActive);
 
         extractorChildStatusLabel.setText(MybatisXBundle.message(
             "settings.dataSourceQuery.summary.childRow",
             MybatisXBundle.message("settings.dataExtractor.displayName"),
-            stateBadge
+            queryStateBadge
         ));
-        extractorChildStatusLabel.setForeground(badgeColor);
-        openExtractorLink.setVisible(mybatisXActive);
+        extractorChildStatusLabel.setForeground(queryBadgeColor);
+        openExtractorLink.setVisible(queryFeaturesActive);
 
         excelChildStatusLabel.setText(MybatisXBundle.message(
             "settings.dataSourceQuery.summary.childRow",
             MybatisXBundle.message("settings.excelExport.displayName"),
-            stateBadge
+            queryStateBadge
         ));
-        excelChildStatusLabel.setForeground(badgeColor);
-        openExcelLink.setVisible(mybatisXActive);
+        excelChildStatusLabel.setForeground(queryBadgeColor);
+        openExcelLink.setVisible(queryFeaturesActive);
     }
 }

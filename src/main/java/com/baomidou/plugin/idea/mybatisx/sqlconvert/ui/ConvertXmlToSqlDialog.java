@@ -1310,6 +1310,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         boolean isMybatisX = mode == DataSourceProviderMode.MYBATISX;
         boolean isDataGrip = mode == DataSourceProviderMode.DATAGRIP;
         boolean isNone = mode == DataSourceProviderMode.NONE;
+        boolean inlineAllowed = isInlineExecutionAllowed();
 
         if (dataSourceBar != null) {
             dataSourceBar.setVisible(!isNone);
@@ -1318,21 +1319,21 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             disabledProviderBanner.setVisible(isNone);
         }
         if (maxRowsLabel != null) {
-            maxRowsLabel.setVisible(isMybatisX);
+            maxRowsLabel.setVisible(inlineAllowed);
         }
         if (maxRowsCombo != null) {
-            maxRowsCombo.setVisible(isMybatisX);
+            maxRowsCombo.setVisible(inlineAllowed);
         }
         if (executeButton != null) {
-            executeButton.setVisible(isMybatisX);
-            executeButton.putClientProperty(DialogWrapper.DEFAULT_ACTION, isMybatisX ? Boolean.TRUE : null);
+            executeButton.setVisible(inlineAllowed);
+            executeButton.putClientProperty(DialogWrapper.DEFAULT_ACTION, inlineAllowed ? Boolean.TRUE : null);
         }
         if (stopButton != null) {
-            stopButton.setVisible(isMybatisX);
+            stopButton.setVisible(inlineAllowed);
         }
         if (openConsoleButton != null) {
             openConsoleButton.setVisible(isDataGrip);
-            openConsoleButton.putClientProperty(DialogWrapper.DEFAULT_ACTION, isDataGrip ? Boolean.TRUE : null);
+            openConsoleButton.putClientProperty(DialogWrapper.DEFAULT_ACTION, null);
         }
         copyOptionButton.putClientProperty(DialogWrapper.DEFAULT_ACTION, isNone ? Boolean.TRUE : null);
 
@@ -1352,12 +1353,12 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             ));
         }
         if (shortcutHintLabel != null) {
-            String hintKey = isMybatisX
+            String hintKey = inlineAllowed
                 ? "sqlConvert.hint.shortcutsUltimate"
-                : (isDataGrip ? "sqlConvert.hint.shortcutsDataGrip" : "sqlConvert.hint.shortcutsCommunity");
+                : "sqlConvert.hint.shortcutsCommunity";
             shortcutHintLabel.setText(MybatisXBundle.message(hintKey));
         }
-        if (!isMybatisX) {
+        if (!inlineAllowed) {
             if (sqlRunning) {
                 cancelRunningExecution();
             }
@@ -2618,11 +2619,10 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         int menuMask = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
         rootPane.registerKeyboardAction(
             e -> {
-                DataSourceProviderMode mode = resolveProviderMode();
-                if (mode == DataSourceProviderMode.MYBATISX
+                if (isInlineExecutionAllowed()
                     && executeButton != null && executeButton.isVisible() && executeButton.isEnabled()) {
                     executeCurrentSql();
-                } else if (mode == DataSourceProviderMode.DATAGRIP
+                } else if (resolveProviderMode() == DataSourceProviderMode.DATAGRIP
                     && openConsoleButton != null && openConsoleButton.isVisible() && openConsoleButton.isEnabled()) {
                     openCurrentSqlInConsole();
                 }

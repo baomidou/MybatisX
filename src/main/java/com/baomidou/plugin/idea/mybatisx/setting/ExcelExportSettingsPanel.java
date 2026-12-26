@@ -176,7 +176,7 @@ public class ExcelExportSettingsPanel {
 
     public void applyProviderMode(@NotNull DataSourceProviderMode mode) {
         this.activeProviderMode = mode;
-        this.cascadeEnabled = mode == DataSourceProviderMode.MYBATISX;
+        this.cascadeEnabled = mode != DataSourceProviderMode.NONE;
         updateCascadeState();
     }
 

@@ -372,9 +372,10 @@ public interface SqlExecutionBridge {
     /**
      * Returns {@code true} when inline SQL execution, built-in result table, data extractors, and
      * built-in Excel export inside the XML-to-SQL dialog are enabled.
+     * Supported for both DataGrip and MyBatisX standalone data sources; disabled only in {@code NONE} mode.
      */
     default boolean supportsInlineExecution() {
-        return getProviderMode() == DataSourceProviderMode.MYBATISX;
+        return getProviderMode() != DataSourceProviderMode.NONE;
     }
 
     /**
