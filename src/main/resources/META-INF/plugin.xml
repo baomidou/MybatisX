@@ -121,6 +121,10 @@
         <completion.contributor id="baomidou.XmlTableColCompletionContributor" language="XML"
                                 implementationClass="com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperXmlTableColumnCompletionContributor"
                                 order="first"/>
+        <!-- Mapper XML <select resultType="..."> / <resultMap type="..."> 根据对应方法实际返回值推断补全 -->
+        <completion.contributor id="baomidou.ResultTypeCompletionContributor" language="XML"
+                                implementationClass="com.baomidou.plugin.idea.mybatisx.system.contributor.ResultTypeCompletionContributor"
+                                order="first"/>
         <!-- Mapper XML 语句内输入 for/foreach 快捷生成常用 <foreach> 模板（结合方法集合参数智能排序与单数推导） -->
         <completion.contributor id="baomidou.XmlForeachTagCompletionContributor" language="XML"
                                 implementationClass="com.baomidou.plugin.idea.mybatisx.system.contributor.ForeachTagCompletionContributor"/>

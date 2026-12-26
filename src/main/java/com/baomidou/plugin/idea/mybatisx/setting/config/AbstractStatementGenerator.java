@@ -7,7 +7,7 @@ import com.baomidou.plugin.idea.mybatisx.service.JavaService;
 import com.baomidou.plugin.idea.mybatisx.ui.ListSelectionListener;
 import com.baomidou.plugin.idea.mybatisx.ui.UiComponentFacade;
 import com.baomidou.plugin.idea.mybatisx.util.CollectionUtils;
-import com.baomidou.plugin.idea.mybatisx.util.JavaUtils;
+import com.baomidou.plugin.idea.mybatisx.util.SelectResultTypeResolver;
 import com.google.common.base.Function;
 import com.google.common.collect.Collections2;
 import com.google.common.collect.Iterables;
@@ -21,12 +21,7 @@ import com.intellij.openapi.ui.popup.PopupStep;
 import com.intellij.openapi.ui.popup.util.BaseListPopupStep;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiClass;
-import com.intellij.psi.PsiClassType;
 import com.intellij.psi.PsiMethod;
-import com.intellij.psi.PsiPrimitiveType;
-import com.intellij.psi.PsiType;
-import com.intellij.psi.PsiTypes;
-import com.intellij.psi.PsiWildcardType;
 import com.intellij.psi.xml.XmlFile;
 import com.intellij.psi.xml.XmlTag;
 import com.intellij.util.CommonProcessors.CollectProcessor;
@@ -97,43 +92,7 @@ public abstract class AbstractStatementGenerator {
      * @return select result type
      */
     public static Optional<PsiClass> getSelectResultType(@Nullable PsiMethod method) {
-        if (null == method) {
-            return Optional.empty();
-        }
-        PsiType returnType = method.getReturnType();
-        // 是基本类型, 并且不是 void
-        if (returnType instanceof PsiPrimitiveType && !PsiTypes.voidType().equals(returnType)) {
-            return JavaUtils.findClazz(method.getProject(), Objects.requireNonNull(((PsiPrimitiveType) returnType).getBoxedTypeName()));
-        } else if (returnType instanceof PsiClassType type) {
-            if (type.hasParameters()) {
-                PsiType[] parameters = type.getParameters();
-                // 处理是 List 的返回结果, 将List<T> 的泛型拿出来
-                if (parameters.length == 1) {
-                    PsiType parameter = parameters[0];
-                    if (parameter instanceof PsiWildcardType wildcardType) {
-                        if (wildcardType.isExtends() && wildcardType.getBound() instanceof PsiClassType boundType) {
-                            return resolveNonUnit(boundType.resolve());
-                        }
-                        // List<?> 无界通配符不设特定 target 类
-                        return Optional.empty();
-                    }
-                    // 通常情况 List<?> 这里一定是引用类型, 但是进入这里的来源还有检查方法,
-                    // 不仅仅只是生成xml,  所以这里加一个判断.
-                    if (parameter instanceof PsiClassType paramClassType) {
-                        type = paramClassType;
-                    }
-                }
-            }
-            return resolveNonUnit(type.resolve());
-        }
-        return Optional.empty();
-    }
-
-    private static Optional<PsiClass> resolveNonUnit(@Nullable PsiClass psiClass) {
-        if (psiClass == null || "kotlin.Unit".equals(psiClass.getQualifiedName())) {
-            return Optional.empty();
-        }
-        return Optional.of(psiClass);
+        return SelectResultTypeResolver.resolvePrimaryResultType(method);
     }
 
     /**

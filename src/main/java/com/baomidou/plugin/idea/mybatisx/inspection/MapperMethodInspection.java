@@ -135,9 +135,9 @@ public class MapperMethodInspection extends MapperInspection {
                         (LocalQuickFix) null,
                         ProblemHighlightType.GENERIC_ERROR,
                         isOnTheFly);
+                    // 缺少 @MapKey 时已报告错误，跳过后续 resultType 匹配检查
+                    found = false;
                 }
-                // 返回类型如果是map接口,那么就用这里的验证方式
-                found = false;
             }
         }
         // 有可能出错的情况
