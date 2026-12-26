@@ -200,8 +200,8 @@ public final class SqlCompletionContextAnalyzer {
             }
         }
 
-        List<CteDef> cteDefs = parseCteDefs(allTokens);
-        List<TableRef> tableRefs = parseTableRefs(allTokens, parsed.exprStartOffset, localCaret, effectiveDialect);
+        List<CteDef> cteDefs = new ArrayList<>(parseCteDefs(allTokens));
+        List<TableRef> tableRefs = parseTableRefs(allTokens, parsed.exprStartOffset, localCaret, effectiveDialect, cteDefs);
 
         if (beforeTokens.isEmpty()) {
             if (parsed.qualifier != null) {
@@ -817,6 +817,9 @@ public final class SqlCompletionContextAnalyzer {
         if (last.isIdentOrQuoted()) {
             return last.unquoted();
         }
+        if (last.isWord() && lastIdx > start && tokens.get(lastIdx - 1).isKeyword("AS")) {
+            return last.unquoted();
+        }
         return null;
     }
 
@@ -839,7 +842,8 @@ public final class SqlCompletionContextAnalyzer {
     private static @NotNull List<TableRef> parseTableRefs(@NotNull List<SigToken> tokens,
                                                           int exprStartOffset,
                                                           int localCaret,
-                                                          @NotNull SqlDialect dialect) {
+                                                          @NotNull SqlDialect dialect,
+                                                          @NotNull List<CteDef> cteDefs) {
         Map<String, TableRef> refs = new LinkedHashMap<>();
         boolean inFromList = false;
         int fromDepth = -1;
@@ -906,8 +910,30 @@ public final class SqlCompletionContextAnalyzer {
             if (nextIdx >= tokens.size()) {
                 continue;
             }
-            // Skip subqueries like FROM (SELECT ...)
+            // Parse derived table subqueries like FROM/JOIN (SELECT ...) [AS] alias
             if (tokens.get(nextIdx).type() == SqlTokenType.LPAREN) {
+                int closeIdx = findMatchingParen(tokens, nextIdx);
+                if (closeIdx > nextIdx + 1 && tokens.get(nextIdx + 1).isKeyword("SELECT")) {
+                    List<String> cols = parseProjectedColumns(tokens, nextIdx + 1, closeIdx);
+                    int afterSubqueryIdx = closeIdx + 1;
+                    String alias = null;
+                    if (afterSubqueryIdx < tokens.size()) {
+                        SigToken maybeAs = tokens.get(afterSubqueryIdx);
+                        if (maybeAs.isKeyword("AS") && afterSubqueryIdx + 1 < tokens.size()
+                            && tokens.get(afterSubqueryIdx + 1).isIdentOrQuoted()) {
+                            alias = tokens.get(afterSubqueryIdx + 1).unquoted();
+                        } else if (maybeAs.isIdentOrQuoted()
+                            && !ALIAS_FORBIDDEN_KEYWORDS.contains(maybeAs.upper())
+                            && !dialect.isKeyword(maybeAs.upper())) {
+                            alias = maybeAs.unquoted();
+                        }
+                    }
+                    if (alias != null && !alias.isBlank() && !cols.isEmpty()) {
+                        cteDefs.add(new CteDef(alias, cols));
+                        String key = "." + alias.toLowerCase(Locale.ROOT) + "#";
+                        refs.putIfAbsent(key, new TableRef(null, alias, null));
+                    }
+                }
                 continue;
             }
 

@@ -256,6 +256,54 @@ public class SqlCompletionContextAnalyzerTest {
     }
 
     @Test
+    public void testDerivedTableJoinColumns() {
+        SqlCompletionContext ctx = analyzeAtPipe(
+            "UPDATE t_detail d JOIN (SELECT #{item.id} AS id, #{item.detailQty} AS detail_qty) v "
+                + "ON d.id = v.id SET d.detail_qty = v.det|",
+            MYSQL
+        );
+        assertEquals(Kind.QUALIFIED_COLUMN, ctx.kind());
+        assertEquals("v", ctx.qualifier());
+        assertEquals("det", ctx.prefix());
+        assertEquals(1, ctx.cteDefs().size());
+        assertEquals("v", ctx.cteDefs().get(0).name());
+        assertEquals(2, ctx.cteDefs().get(0).columns().size());
+        assertEquals("id", ctx.cteDefs().get(0).columns().get(0));
+        assertEquals("detail_qty", ctx.cteDefs().get(0).columns().get(1));
+        assertTrue(ctx.tableRefs().stream().anyMatch(r -> "v".equals(r.tableName())));
+    }
+
+    @Test
+    public void testDerivedTableFromWithAsAndKeywordAlias() {
+        SqlCompletionContext ctx = analyzeAtPipe(
+            "SELECT t.| FROM (SELECT #{id} AS id, #{status} AS status, #{type} AS type) AS t",
+            MYSQL
+        );
+        assertEquals(Kind.QUALIFIED_COLUMN, ctx.kind());
+        assertEquals("t", ctx.qualifier());
+        assertEquals(1, ctx.cteDefs().size());
+        assertEquals("t", ctx.cteDefs().get(0).name());
+        assertEquals(3, ctx.cteDefs().get(0).columns().size());
+        assertEquals("id", ctx.cteDefs().get(0).columns().get(0));
+        assertEquals("status", ctx.cteDefs().get(0).columns().get(1));
+        assertEquals("type", ctx.cteDefs().get(0).columns().get(2));
+    }
+
+    @Test
+    public void testDerivedTableUnionAllUsesFirstSelect() {
+        SqlCompletionContext ctx = analyzeAtPipe(
+            "SELECT v.| FROM (SELECT 1 AS id, 'a' AS detail_qty UNION ALL SELECT 2 AS other_id, 'b' AS other_qty) v",
+            MYSQL
+        );
+        assertEquals(Kind.QUALIFIED_COLUMN, ctx.kind());
+        assertEquals("v", ctx.qualifier());
+        assertEquals(1, ctx.cteDefs().size());
+        assertEquals(2, ctx.cteDefs().get(0).columns().size());
+        assertEquals("id", ctx.cteDefs().get(0).columns().get(0));
+        assertEquals("detail_qty", ctx.cteDefs().get(0).columns().get(1));
+    }
+
+    @Test
     public void testEmptyStatementStart() {
         SqlCompletionContext ctx = analyzeAtPipe("|", MYSQL);
         assertNotNull(ctx);

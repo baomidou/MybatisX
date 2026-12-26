@@ -158,6 +158,7 @@ public final class MapperXmlTableColumnCompletionContributor extends CompletionC
         if (secondQualifier == null) {
             for (CteDef cte : ctx.cteDefs()) {
                 if (cte.matchesName(qualifier)) {
+                    addCteColumns(rs, emitted, cte, 120.0);
                     return;
                 }
             }
@@ -176,7 +177,9 @@ public final class MapperXmlTableColumnCompletionContributor extends CompletionC
 
         if (!matchedRefs.isEmpty()) {
             for (TableRef ref : matchedRefs) {
-                if (matchesCte(ctx.cteDefs(), ref.tableName())) {
+                CteDef cte = findCte(ctx.cteDefs(), ref.tableName());
+                if (cte != null) {
+                    addCteColumns(rs, emitted, cte, 120.0);
                     continue;
                 }
                 String effectiveSchema = ref.schemaQualifier() != null ? ref.schemaQualifier() : defaultSchema;
@@ -209,7 +212,9 @@ public final class MapperXmlTableColumnCompletionContributor extends CompletionC
                                              double colPriority) {
         boolean multipleSources = ctx.tableRefs().size() > 1;
         for (TableRef ref : ctx.tableRefs()) {
-            if (matchesCte(ctx.cteDefs(), ref.tableName())) {
+            CteDef cte = findCte(ctx.cteDefs(), ref.tableName());
+            if (cte != null) {
+                addCteColumns(rs, emitted, cte, colPriority);
                 continue;
             }
             String effectiveSchema = ref.schemaQualifier() != null ? ref.schemaQualifier() : defaultSchema;
@@ -333,13 +338,31 @@ public final class MapperXmlTableColumnCompletionContributor extends CompletionC
         return type.toLowerCase(Locale.ROOT) + " · " + nullability;
     }
 
-    private static boolean matchesCte(@NotNull List<CteDef> cteDefs, @NotNull String name) {
+    private static void addCteColumns(@NotNull CompletionResultSet rs,
+                                      @NotNull Set<String> emitted,
+                                      @NotNull CteDef cte,
+                                      double priority) {
+        for (String col : cte.columns()) {
+            String key = "C:" + col.toLowerCase(Locale.ROOT) + ":" + cte.name().toLowerCase(Locale.ROOT);
+            if (!emitted.add(key)) {
+                continue;
+            }
+            LookupElementBuilder builder = LookupElementBuilder.create(col)
+                .withPresentableText(col)
+                .withIcon(AllIcons.Nodes.DataColumn)
+                .withTailText(" (" + cte.name() + ")", true)
+                .withTypeText("派生列", true);
+            rs.addElement(PrioritizedLookupElement.withPriority(builder, priority));
+        }
+    }
+
+    private static @Nullable CteDef findCte(@NotNull List<CteDef> cteDefs, @NotNull String name) {
         for (CteDef cte : cteDefs) {
             if (cte.matchesName(name)) {
-                return true;
+                return cte;
             }
         }
-        return false;
+        return null;
     }
 
     private static @Nullable String findSchemaForTable(@NotNull List<TableRef> refs, @NotNull String tableName) {

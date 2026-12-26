@@ -124,6 +124,34 @@ public class MapperXmlSqlContextHelperTest {
     }
 
     @Test
+    public void testForeachUnionAllDerivedTableColumns() {
+        String xml = """
+            UPDATE t_detail d
+            JOIN (
+                <foreach collection="list" item="item" separator="UNION ALL">
+                    SELECT #{item.id} AS id, #{item.detailQty} AS detail_qty
+                </foreach>
+            ) v ON d.id = v.id
+            SET d.detail_qty = v.det
+            """;
+        int caretInXml = xml.indexOf("v.det") + "v.det".length();
+        NormalizedSql normalized = MapperXmlSqlContextHelper.normalize(xml, caretInXml, null);
+        assertTrue(normalized.caretInSqlText());
+        SqlCompletionContext ctx = SqlCompletionContextAnalyzer.analyze(
+            normalized.sql(),
+            normalized.caretOffset(),
+            BuiltInDialects.find("mysql")
+        );
+        assertEquals(SqlCompletionContext.Kind.QUALIFIED_COLUMN, ctx.kind());
+        assertEquals("v", ctx.qualifier());
+        assertEquals("det", ctx.prefix());
+        assertEquals(1, ctx.cteDefs().size());
+        assertEquals("v", ctx.cteDefs().get(0).name());
+        assertTrue(ctx.cteDefs().get(0).columns().contains("id"));
+        assertTrue(ctx.cteDefs().get(0).columns().contains("detail_qty"));
+    }
+
+    @Test
     public void testColumnCompletionPresentationAndTypeFormatting() {
         ColumnDescriptor notNullPk = new ColumnDescriptor("id", "mrc_asset_tag", "BIGINT", false, true, true, "主键ID");
         assertEquals("bigint · NOT NULL", MapperXmlTableColumnCompletionContributor.formatColumnTypeAndNullability(notNullPk));
