@@ -1,0 +1,23 @@
+<?xml version='1.0'?>
+<list>
+    <option name="MYBATISX_SQL_FUNCTION">
+        <value>
+            <option name="FOREGROUND" value="00627a"/>
+        </value>
+    </option>
+    <option name="MYBATISX_SQL_DATA_TYPE">
+        <value>
+            <option name="FOREGROUND" value="660e7a"/>
+        </value>
+    </option>
+    <option name="MYBATISX_SQL_OPERATOR">
+        <value>
+            <option name="FOREGROUND" value="b26b00"/>
+        </value>
+    </option>
+    <option name="MYBATISX_SQL_XML_ENTITY">
+        <value>
+            <option name="FOREGROUND" value="0033cc"/>
+        </value>
+    </option>
+</list>

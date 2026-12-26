@@ -20,6 +20,7 @@ public final class MyBatisXSqlTokenTypes {
     public static final IElementType STRING_LITERAL = new MyBatisXSqlTokenType("STRING_LITERAL");
     public static final IElementType NUMBER_LITERAL = new MyBatisXSqlTokenType("NUMBER_LITERAL");
     public static final IElementType OPERATOR = new MyBatisXSqlTokenType("OPERATOR");
+    public static final IElementType XML_ENTITY = new MyBatisXSqlTokenType("XML_ENTITY");
     public static final IElementType COMMA = new MyBatisXSqlTokenType("COMMA");
     public static final IElementType DOT = new MyBatisXSqlTokenType("DOT");
     public static final IElementType LPAREN = new MyBatisXSqlTokenType("LPAREN");
@@ -51,7 +52,9 @@ public final class MyBatisXSqlTokenTypes {
             case QUOTED_IDENTIFIER -> QUOTED_IDENTIFIER;
             case STRING_LITERAL -> STRING_LITERAL;
             case NUMBER_LITERAL -> NUMBER_LITERAL;
-            case OPERATOR -> OPERATOR;
+            case OPERATOR -> isXmlEntity(text, start, end)
+                ? XML_ENTITY
+                : OPERATOR;
             case COMMA -> COMMA;
             case DOT -> DOT;
             case LPAREN -> LPAREN;
@@ -66,6 +69,10 @@ public final class MyBatisXSqlTokenTypes {
                 : MYBATIS_PLACEHOLDER;
             case MYBATIS_INLINE_TAG, MYBATIS_BLOCK_TAG, MYBATIS_TAG_OPEN, MYBATIS_TAG_CLOSE -> MYBATIS_PLACEHOLDER;
         };
+    }
+
+    private static boolean isXmlEntity(@NotNull CharSequence text, int start, int end) {
+        return end - start >= 4 && text.charAt(start) == '&';
     }
 
     private static final class MyBatisXSqlTokenType extends IElementType {

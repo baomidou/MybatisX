@@ -26,7 +26,7 @@ public class MyBatisXSqlParserDefinition implements ParserDefinition {
 
     @Override
     public @NotNull Lexer createLexer(Project project) {
-        return new MyBatisXSqlLexer();
+        return new MyBatisXSqlLexer(() -> SqlLanguageResolver.resolveDialectForProject(project));
     }
 
     @Override

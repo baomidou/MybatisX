@@ -4,6 +4,7 @@ import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
 import com.intellij.lexer.Lexer;
 import com.intellij.openapi.editor.DefaultLanguageHighlighterColors;
 import com.intellij.openapi.editor.HighlighterColors;
+import com.intellij.openapi.editor.XmlHighlighterColors;
 import com.intellij.openapi.editor.colors.TextAttributesKey;
 import com.intellij.openapi.fileTypes.SyntaxHighlighterBase;
 import com.intellij.psi.TokenType;
@@ -25,7 +26,7 @@ public class MyBatisXSqlSyntaxHighlighter extends SyntaxHighlighterBase {
     public static final TextAttributesKey KEYWORD =
         createTextAttributesKey("MYBATISX_SQL_KEYWORD", DefaultLanguageHighlighterColors.KEYWORD);
     public static final TextAttributesKey FUNCTION =
-        createTextAttributesKey("MYBATISX_SQL_FUNCTION", DefaultLanguageHighlighterColors.FUNCTION_CALL);
+        createTextAttributesKey("MYBATISX_SQL_FUNCTION", DefaultLanguageHighlighterColors.FUNCTION_DECLARATION);
     public static final TextAttributesKey DATA_TYPE =
         createTextAttributesKey("MYBATISX_SQL_DATA_TYPE", DefaultLanguageHighlighterColors.CLASS_NAME);
     public static final TextAttributesKey IDENTIFIER =
@@ -38,6 +39,8 @@ public class MyBatisXSqlSyntaxHighlighter extends SyntaxHighlighterBase {
         createTextAttributesKey("MYBATISX_SQL_NUMBER", DefaultLanguageHighlighterColors.NUMBER);
     public static final TextAttributesKey OPERATOR =
         createTextAttributesKey("MYBATISX_SQL_OPERATOR", DefaultLanguageHighlighterColors.OPERATION_SIGN);
+    public static final TextAttributesKey XML_ENTITY =
+        createTextAttributesKey("MYBATISX_SQL_XML_ENTITY", XmlHighlighterColors.XML_ENTITY_REFERENCE);
     public static final TextAttributesKey COMMA =
         createTextAttributesKey("MYBATISX_SQL_COMMA", DefaultLanguageHighlighterColors.COMMA);
     public static final TextAttributesKey DOT =
@@ -94,6 +97,7 @@ public class MyBatisXSqlSyntaxHighlighter extends SyntaxHighlighterBase {
         if (tokenType == MyBatisXSqlTokenTypes.STRING_LITERAL) return STRING;
         if (tokenType == MyBatisXSqlTokenTypes.NUMBER_LITERAL) return NUMBER;
         if (tokenType == MyBatisXSqlTokenTypes.OPERATOR) return OPERATOR;
+        if (tokenType == MyBatisXSqlTokenTypes.XML_ENTITY) return XML_ENTITY;
         if (tokenType == MyBatisXSqlTokenTypes.COMMA) return COMMA;
         if (tokenType == MyBatisXSqlTokenTypes.DOT) return DOT;
         if (tokenType == MyBatisXSqlTokenTypes.SEMICOLON) return SEMICOLON;

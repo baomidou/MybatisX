@@ -1,0 +1,623 @@
+{
+  "dialects": {
+    "mysql": {
+      "defaultVersion": "8.0",
+      "entries": [
+        {
+          "minVersion": "5.7",
+          "keywords": [
+            "GENERATED",
+            "STORED",
+            "VIRTUAL",
+            "VALIDATION"
+          ],
+          "functions": [
+            "JSON_EXTRACT",
+            "JSON_UNQUOTE",
+            "JSON_OBJECT",
+            "JSON_ARRAY",
+            "JSON_CONTAINS",
+            "JSON_CONTAINS_PATH",
+            "JSON_SET",
+            "JSON_INSERT",
+            "JSON_REPLACE",
+            "JSON_REMOVE",
+            "JSON_MERGE",
+            "JSON_MERGE_PRESERVE",
+            "JSON_APPEND",
+            "JSON_ARRAY_APPEND",
+            "JSON_ARRAY_INSERT",
+            "JSON_KEYS",
+            "JSON_LENGTH",
+            "JSON_DEPTH",
+            "JSON_TYPE",
+            "JSON_VALID",
+            "JSON_SEARCH",
+            "JSON_QUOTE",
+            "ANY_VALUE",
+            "ST_DISTANCE_SPHERE",
+            "ST_ASGEOJSON",
+            "ST_GEOMFROMGEOJSON",
+            "ST_MAKEENVELOPE",
+            "ST_SIMPLIFY",
+            "ST_VALIDATE",
+            "ST_ISVALID",
+            "ST_BUFFER_STRATEGY",
+            "ST_CONVEXHULL"
+          ],
+          "dataTypes": [
+            "JSON"
+          ]
+        },
+        {
+          "minVersion": "5.7.22",
+          "keywords": [],
+          "functions": [
+            "JSON_MERGE_PATCH",
+            "JSON_PRETTY",
+            "JSON_STORAGE_SIZE",
+            "JSON_ARRAYAGG",
+            "JSON_OBJECTAGG"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "8.0",
+          "keywords": [
+            "WITH",
+            "RECURSIVE",
+            "WITH RECURSIVE",
+            "OVER",
+            "WINDOW",
+            "PARTITION",
+            "PARTITION BY",
+            "GROUPS",
+            "EXCLUDE",
+            "TIES",
+            "OTHERS",
+            "UNBOUNDED",
+            "PRECEDING",
+            "FOLLOWING",
+            "NOWAIT",
+            "SKIP",
+            "LOCKED",
+            "SKIP LOCKED",
+            "INVISIBLE",
+            "VISIBLE",
+            "PERSIST",
+            "PERSIST_ONLY",
+            "HISTOGRAM",
+            "BUCKETS",
+            "EMPTY"
+          ],
+          "functions": [
+            "JSON_TABLE",
+            "JSON_STORAGE_FREE",
+            "ROW_NUMBER",
+            "RANK",
+            "DENSE_RANK",
+            "NTILE",
+            "PERCENT_RANK",
+            "CUME_DIST",
+            "FIRST_VALUE",
+            "LAST_VALUE",
+            "NTH_VALUE",
+            "LEAD",
+            "LAG",
+            "GROUPING",
+            "REGEXP_LIKE",
+            "REGEXP_INSTR",
+            "REGEXP_REPLACE",
+            "REGEXP_SUBSTR",
+            "BIN_TO_UUID",
+            "UUID_TO_BIN",
+            "IS_UUID",
+            "ICU_VERSION",
+            "FORMAT_BYTES",
+            "FORMAT_PICO_TIME",
+            "STATEMENT_DIGEST",
+            "STATEMENT_DIGEST_TEXT",
+            "ST_SRID",
+            "ST_LATITUDE",
+            "ST_LONGITUDE",
+            "ST_SWAPXY"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "8.0.14",
+          "keywords": [
+            "LATERAL"
+          ],
+          "functions": [],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "8.0.17",
+          "keywords": [
+            "MEMBER",
+            "MEMBER OF"
+          ],
+          "functions": [
+            "JSON_OVERLAPS",
+            "JSON_SCHEMA_VALID",
+            "JSON_SCHEMA_VALIDATION_REPORT"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "8.0.21",
+          "keywords": [],
+          "functions": [
+            "JSON_VALUE"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "8.0.31",
+          "keywords": [
+            "INTERSECT",
+            "EXCEPT",
+            "INTERSECT ALL",
+            "EXCEPT ALL"
+          ],
+          "functions": [],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "8.4",
+          "keywords": [
+            "MANUAL",
+            "PARALLEL",
+            "QUALIFY"
+          ],
+          "functions": [],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "9.0",
+          "keywords": [],
+          "functions": [
+            "STRING_TO_VECTOR",
+            "VECTOR_TO_STRING",
+            "VECTOR_DIM"
+          ],
+          "dataTypes": [
+            "VECTOR"
+          ]
+        }
+      ]
+    },
+    "postgresql": {
+      "defaultVersion": "16.0",
+      "entries": [
+        {
+          "minVersion": "9.2",
+          "keywords": [],
+          "functions": [
+            "ARRAY_TO_JSON",
+            "ROW_TO_JSON"
+          ],
+          "dataTypes": [
+            "JSON"
+          ]
+        },
+        {
+          "minVersion": "9.3",
+          "keywords": [
+            "LATERAL",
+            "MATERIALIZED",
+            "CREATE MATERIALIZED VIEW"
+          ],
+          "functions": [
+            "JSON_AGG",
+            "JSON_EXTRACT_PATH",
+            "JSON_EXTRACT_PATH_TEXT",
+            "JSON_ARRAY_ELEMENTS",
+            "JSON_EACH",
+            "JSON_EACH_TEXT",
+            "JSON_OBJECT_KEYS",
+            "JSON_ARRAY_LENGTH",
+            "JSON_POPULATE_RECORD",
+            "JSON_POPULATE_RECORDSET"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "9.4",
+          "keywords": [
+            "FILTER",
+            "WITHIN",
+            "WITHIN GROUP",
+            "ORDINALITY"
+          ],
+          "functions": [
+            "JSONB_BUILD_OBJECT",
+            "JSONB_BUILD_ARRAY",
+            "JSON_BUILD_OBJECT",
+            "JSON_BUILD_ARRAY",
+            "JSONB_AGG",
+            "JSONB_OBJECT_AGG",
+            "JSON_OBJECT_AGG",
+            "JSONB_EACH",
+            "JSONB_EACH_TEXT",
+            "JSONB_EXTRACT_PATH",
+            "JSONB_EXTRACT_PATH_TEXT",
+            "JSONB_OBJECT_KEYS",
+            "JSONB_ARRAY_ELEMENTS",
+            "JSONB_ARRAY_ELEMENTS_TEXT",
+            "JSONB_ARRAY_LENGTH",
+            "JSONB_TYPEOF",
+            "JSON_TYPEOF",
+            "JSONB_TO_RECORD",
+            "JSONB_TO_RECORDSET",
+            "TO_JSON",
+            "PERCENTILE_CONT",
+            "PERCENTILE_DISC",
+            "MAKE_DATE",
+            "MAKE_TIME",
+            "MAKE_TIMESTAMP",
+            "MAKE_TIMESTAMPTZ",
+            "MAKE_INTERVAL"
+          ],
+          "dataTypes": [
+            "JSONB"
+          ]
+        },
+        {
+          "minVersion": "9.5",
+          "keywords": [
+            "CONFLICT",
+            "ON CONFLICT",
+            "DO",
+            "NOTHING",
+            "DO NOTHING",
+            "DO UPDATE",
+            "EXCLUDED",
+            "SKIP",
+            "LOCKED",
+            "SKIP LOCKED",
+            "GROUPING",
+            "SETS",
+            "GROUPING SETS",
+            "CUBE",
+            "ROLLUP"
+          ],
+          "functions": [
+            "JSONB_SET",
+            "JSONB_PRETTY",
+            "JSONB_STRIP_NULLS",
+            "TO_JSONB",
+            "JSON_STRIP_NULLS",
+            "ARRAY_POSITION",
+            "ARRAY_POSITIONS",
+            "NUM_NONNULLS",
+            "NUM_NULLS"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "9.6",
+          "keywords": [],
+          "functions": [
+            "JSONB_INSERT",
+            "PHRASETO_TSQUERY",
+            "PARSE_IDENT"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "10.0",
+          "keywords": [
+            "GENERATED",
+            "IDENTITY",
+            "ATTACH",
+            "DETACH",
+            "PUBLICATION",
+            "SUBSCRIPTION"
+          ],
+          "functions": [
+            "XMLTABLE",
+            "JSONB_TO_TSVECTOR"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "11.0",
+          "keywords": [
+            "GROUPS",
+            "EXCLUDE",
+            "TIES",
+            "OTHERS"
+          ],
+          "functions": [
+            "WEBSEARCH_TO_TSQUERY",
+            "JSON_TO_TSVECTOR"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "12.0",
+          "keywords": [
+            "STORED"
+          ],
+          "functions": [
+            "JSONB_PATH_QUERY",
+            "JSONB_PATH_QUERY_ARRAY",
+            "JSONB_PATH_QUERY_FIRST",
+            "JSONB_PATH_EXISTS",
+            "JSONB_PATH_MATCH"
+          ],
+          "dataTypes": [
+            "JSONPATH"
+          ]
+        },
+        {
+          "minVersion": "13.0",
+          "keywords": [
+            "WITH TIES"
+          ],
+          "functions": [
+            "GEN_RANDOM_UUID",
+            "JSONB_SET_LAX",
+            "JSONB_PATH_QUERY_TZ",
+            "JSONB_PATH_EXISTS_TZ",
+            "JSONB_PATH_MATCH_TZ",
+            "MIN_SCALE",
+            "TRIM_SCALE",
+            "GCD",
+            "LCM",
+            "NORMALIZE"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "14.0",
+          "keywords": [
+            "SEARCH",
+            "CYCLE",
+            "BREADTH",
+            "DEPTH",
+            "COMPRESSION"
+          ],
+          "functions": [
+            "DATE_BIN",
+            "BIT_COUNT",
+            "BIT_XOR",
+            "STRING_TO_TABLE",
+            "UNISTR",
+            "TRIM_ARRAY",
+            "RANGE_AGG",
+            "MULTIRANGE"
+          ],
+          "dataTypes": [
+            "INT4MULTIRANGE",
+            "INT8MULTIRANGE",
+            "NUMMULTIRANGE",
+            "TSMULTIRANGE",
+            "TSTZMULTIRANGE",
+            "DATEMULTIRANGE"
+          ]
+        },
+        {
+          "minVersion": "15.0",
+          "keywords": [
+            "MERGE",
+            "MERGE INTO",
+            "MATCHED",
+            "WHEN MATCHED",
+            "WHEN NOT MATCHED",
+            "NULLS NOT DISTINCT"
+          ],
+          "functions": [
+            "REGEXP_COUNT",
+            "REGEXP_INSTR",
+            "REGEXP_LIKE",
+            "REGEXP_SUBSTR",
+            "RANGE_INTERSECT_AGG"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "16.0",
+          "keywords": [
+            "IS JSON"
+          ],
+          "functions": [
+            "ANY_VALUE",
+            "JSON_ARRAY",
+            "JSON_OBJECT",
+            "JSON_ARRAYAGG",
+            "JSON_OBJECTAGG",
+            "DATE_ADD",
+            "DATE_SUBTRACT",
+            "RANDOM_NORMAL",
+            "ARRAY_SAMPLE",
+            "ARRAY_SHUFFLE"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "17.0",
+          "keywords": [],
+          "functions": [
+            "JSON_TABLE",
+            "JSON_VALUE",
+            "JSON_QUERY",
+            "JSON_EXISTS",
+            "JSON_SCALAR",
+            "JSON_SERIALIZE",
+            "TO_BIN",
+            "TO_OCT",
+            "UNICODE_ASSIGNED"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "18.0",
+          "keywords": [
+            "VIRTUAL"
+          ],
+          "functions": [
+            "UUIDV7",
+            "UUID_EXTRACT_TIMESTAMP",
+            "UUID_EXTRACT_VERSION",
+            "CASEFOLD"
+          ],
+          "dataTypes": []
+        }
+      ]
+    },
+    "oracle": {
+      "defaultVersion": "19.0",
+      "entries": [
+        {
+          "minVersion": "11.2",
+          "keywords": [
+            "PIVOT",
+            "UNPIVOT",
+            "RECURSIVE",
+            "SEARCH",
+            "CYCLE",
+            "RESULT_CACHE"
+          ],
+          "functions": [
+            "LISTAGG",
+            "NTH_VALUE",
+            "REGEXP_COUNT",
+            "ORA_HASH"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "12.1",
+          "keywords": [
+            "FETCH",
+            "OFFSET",
+            "FETCH FIRST",
+            "FETCH NEXT",
+            "ROWS ONLY",
+            "WITH TIES",
+            "PERCENT",
+            "LATERAL",
+            "APPLY",
+            "CROSS APPLY",
+            "OUTER APPLY",
+            "MATCH_RECOGNIZE",
+            "MEASURES",
+            "PATTERN",
+            "DEFINE",
+            "IDENTITY",
+            "INVISIBLE",
+            "VISIBLE",
+            "IS JSON",
+            "DEFAULT ON NULL"
+          ],
+          "functions": [
+            "JSON_VALUE",
+            "JSON_QUERY",
+            "JSON_TABLE",
+            "JSON_EXISTS",
+            "APPROX_COUNT_DISTINCT",
+            "STANDARD_HASH"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "12.2",
+          "keywords": [
+            "COLLATE",
+            "OVERFLOW",
+            "ON OVERFLOW",
+            "ON CONVERSION ERROR"
+          ],
+          "functions": [
+            "JSON_OBJECT",
+            "JSON_ARRAY",
+            "JSON_OBJECTAGG",
+            "JSON_ARRAYAGG",
+            "JSON_DATAGUIDE",
+            "VALIDATE_CONVERSION",
+            "APPROX_MEDIAN",
+            "APPROX_PERCENTILE",
+            "APPROX_PERCENTILE_DETAIL",
+            "APPROX_RANK",
+            "APPROX_SUM",
+            "APPROX_COUNT"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "18.0",
+          "keywords": [
+            "POLYMORPHIC"
+          ],
+          "functions": [
+            "JSON_EQUAL",
+            "TO_UTC_TIMESTAMP_TZ",
+            "APPROX_COUNT_DISTINCT_DETAIL",
+            "APPROX_COUNT_DISTINCT_AGG"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "19.0",
+          "keywords": [],
+          "functions": [
+            "JSON_MERGEPATCH",
+            "JSON_SERIALIZE",
+            "JSON_OBJECT_T",
+            "JSON_ARRAY_T"
+          ],
+          "dataTypes": []
+        },
+        {
+          "minVersion": "21.0",
+          "keywords": [
+            "EXCEPT",
+            "EXCEPT ALL",
+            "INTERSECT ALL",
+            "SQL_MACRO"
+          ],
+          "functions": [
+            "JSON_TRANSFORM",
+            "JSON_SCALAR",
+            "ANY_VALUE",
+            "BIT_AND_AGG",
+            "BIT_OR_AGG",
+            "BIT_XOR_AGG",
+            "CHECKSUM"
+          ],
+          "dataTypes": [
+            "JSON"
+          ]
+        },
+        {
+          "minVersion": "23.0",
+          "keywords": [
+            "IF EXISTS",
+            "IF NOT EXISTS",
+            "DOMAIN",
+            "ANNOTATIONS",
+            "PRECHECK",
+            "RETURNING OLD",
+            "RETURNING NEW"
+          ],
+          "functions": [
+            "VECTOR_DISTANCE",
+            "TO_VECTOR",
+            "FROM_VECTOR",
+            "VECTOR_DIMS",
+            "VECTOR_NORM",
+            "JSON_SCHEMA",
+            "TIME_BUCKET"
+          ],
+          "dataTypes": [
+            "BOOLEAN",
+            "VECTOR"
+          ]
+        }
+      ]
+    }
+  }
+}

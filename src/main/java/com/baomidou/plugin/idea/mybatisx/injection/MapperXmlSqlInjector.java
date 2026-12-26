@@ -20,6 +20,7 @@ import com.intellij.psi.xml.XmlTag;
 import com.intellij.psi.xml.XmlText;
 import com.intellij.psi.xml.XmlTokenType;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -107,6 +108,21 @@ public class MapperXmlSqlInjector implements MultiHostInjector {
         return false;
     }
 
+    public static @Nullable String findEnclosingStatementId(@Nullable PsiElement element) {
+        PsiElement current = element;
+        while (current != null) {
+            if (current instanceof XmlTag tag) {
+                String name = tag.getName().toLowerCase(Locale.ROOT);
+                if (MybatisXmlScanner.STATEMENT_TAGS.contains(name)) {
+                    String id = tag.getAttributeValue("id");
+                    return (id == null || id.isBlank()) ? null : id.trim();
+                }
+            }
+            current = current.getParent();
+        }
+        return null;
+    }
+
     /**
      * Collects contiguous, whitespace-trimmed SQL character ranges within {@code xmlText},
      * preserving internal whitespace ({@link XmlTokenType#XML_WHITE_SPACE}) and XML character entities
@@ -135,12 +151,6 @@ public class MapperXmlSqlInjector implements MultiHostInjector {
                 runStart = -1;
                 runEnd = -1;
                 collectCdataInnerRange(child, hostStart, hostText, ranges);
-            } else if (type == XmlElementType.XML_ENTITY_REF
-                || type == XmlTokenType.XML_ENTITY_REF_TOKEN
-                || type == XmlTokenType.XML_CHAR_ENTITY_REF) {
-                flushTrimmedRange(hostText, runStart, runEnd, ranges);
-                runStart = -1;
-                runEnd = -1;
             } else if (type == XmlElementType.XML_COMMENT || type == XmlTokenType.XML_COMMENT_START
                 || type == XmlTokenType.XML_COMMENT_CHARACTERS || type == XmlTokenType.XML_COMMENT_END) {
                 flushTrimmedRange(hostText, runStart, runEnd, ranges);

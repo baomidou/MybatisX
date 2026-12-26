@@ -5,10 +5,12 @@ import com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.setting.SqlHighlightingConfigurable;
 import com.baomidou.plugin.idea.mybatisx.setting.SqlHighlightingSettingsPanel;
+import com.baomidou.plugin.idea.mybatisx.setting.SqlKeywordVersionSettingsState;
 import com.intellij.codeInsight.daemon.impl.HighlightInfo;
 import com.intellij.lang.annotation.HighlightSeverity;
 import com.intellij.lang.injection.InjectedLanguageManager;
 import com.intellij.openapi.fileTypes.FileType;
+import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.testFramework.LightProjectDescriptor;
@@ -32,6 +34,7 @@ public class MapperXmlSqlHighlightingTest extends LightJavaCodeInsightFixtureTes
     private boolean prevStandaloneSql;
     private SqlValidationMode prevValidationMode;
     private String prevAnalysisDialect;
+    private SqlKeywordVersionSettingsState prevKeywordVersion;
 
     @Override
     protected void setUp() throws Exception {
@@ -40,7 +43,8 @@ public class MapperXmlSqlHighlightingTest extends LightJavaCodeInsightFixtureTes
         prevHighlightMode = settings.getSqlHighlightingModeOption();
         prevStandaloneSql = settings.isSqlHighlightStandaloneSqlFiles();
         prevValidationMode = settings.getSqlValidationModeOption();
-        prevAnalysisDialect = settings.getSqlAnalysisDialect();
+        prevAnalysisDialect = settings.getSqlFormatter().getDialect();
+        prevKeywordVersion = settings.getSqlKeywordVersion().copy();
     }
 
     @Override
@@ -50,7 +54,8 @@ public class MapperXmlSqlHighlightingTest extends LightJavaCodeInsightFixtureTes
             settings.setSqlHighlightingModeOption(prevHighlightMode);
             settings.setSqlHighlightStandaloneSqlFiles(prevStandaloneSql);
             settings.setSqlValidationModeOption(prevValidationMode);
-            settings.setSqlAnalysisDialect(prevAnalysisDialect);
+            settings.getSqlFormatter().setDialect(prevAnalysisDialect);
+            settings.setSqlKeywordVersion(prevKeywordVersion);
             SqlLanguageResolver.invalidateAndRefreshEditors(false);
         } finally {
             super.tearDown();
@@ -109,9 +114,16 @@ public class MapperXmlSqlHighlightingTest extends LightJavaCodeInsightFixtureTes
         String injText = injFile.getText();
         assertTrue("Injected SQL must preserve whitespace between DELETE and FROM, got: " + injText,
             injText.contains("DELETE") && injText.contains("FROM t_blog") && !injText.contains("DELETEFROM"));
-        assertTrue("Injected SQL must decode &gt; entity to >, got: " + injText,
-            injText.contains("AND age > #{age,jdbcType=NUMERIC}"));
+        assertTrue("Injected SQL must keep &gt; entity inside the contiguous injected range, got: " + injText,
+            injText.contains("AND age &gt; #{age,jdbcType=NUMERIC}"));
         assertEquals(MyBatisXSqlTokenTypes.KEYWORD, injectedDelete.getNode().getElementType());
+
+        int gtOffset = file.getText().indexOf("&gt;");
+        PsiElement injectedGt = InjectedLanguageManager.getInstance(getProject())
+            .findInjectedElementAt(file, gtOffset);
+        assertNotNull("Expected MyBatisXSql injection covering &gt; without splitting background", injectedGt);
+        assertEquals("&gt;", injectedGt.getText());
+        assertEquals(MyBatisXSqlTokenTypes.XML_ENTITY, injectedGt.getNode().getElementType());
 
         int cdataOpOffset = file.getText().indexOf("<![CDATA[ < ]]>") + "<![CDATA[ ".length();
         PsiElement injectedCdata = InjectedLanguageManager.getInstance(getProject())
@@ -124,11 +136,22 @@ public class MapperXmlSqlHighlightingTest extends LightJavaCodeInsightFixtureTes
 
         List<HighlightInfo> highlights = myFixture.doHighlighting();
         int fromOffset = file.getText().indexOf("FROM t_blog");
+        int eqOffset = file.getText().indexOf("= #{id,jdbcType=NUMERIC}");
         int hashOffset = file.getText().indexOf("#{id,jdbcType=NUMERIC}");
         boolean hasKeywordAttr = highlights.stream().anyMatch(info ->
             info.startOffset == fromOffset
                 && info.endOffset == fromOffset + "FROM".length()
                 && MyBatisXSqlSyntaxHighlighter.KEYWORD.equals(info.forcedTextAttributesKey)
+        );
+        boolean hasOperatorAttr = highlights.stream().anyMatch(info ->
+            info.startOffset == eqOffset
+                && info.endOffset == eqOffset + 1
+                && MyBatisXSqlSyntaxHighlighter.OPERATOR.equals(info.forcedTextAttributesKey)
+        );
+        boolean hasXmlEntityAttr = highlights.stream().anyMatch(info ->
+            info.startOffset == gtOffset
+                && info.endOffset == gtOffset + "&gt;".length()
+                && MyBatisXSqlSyntaxHighlighter.XML_ENTITY.equals(info.forcedTextAttributesKey)
         );
         boolean hasPlaceholderAttr = highlights.stream().anyMatch(info ->
             info.startOffset == hashOffset
@@ -136,6 +159,8 @@ public class MapperXmlSqlHighlightingTest extends LightJavaCodeInsightFixtureTes
                 && MyBatisXSqlSyntaxHighlighter.HASH_PLACEHOLDER.equals(info.forcedTextAttributesKey)
         );
         assertTrue("Expected MyBatisXSql KEYWORD highlight on FROM", hasKeywordAttr);
+        assertTrue("Expected MyBatisXSql OPERATOR highlight on =", hasOperatorAttr);
+        assertTrue("Expected MyBatisXSql XML_ENTITY highlight on &gt;", hasXmlEntityAttr);
         assertTrue("Expected MyBatisXSql HASH_PLACEHOLDER highlight on #{id,jdbcType=NUMERIC}", hasPlaceholderAttr);
     }
 
@@ -184,7 +209,7 @@ public class MapperXmlSqlHighlightingTest extends LightJavaCodeInsightFixtureTes
     public void testXmlSqlSyntaxValidatorExpandsIncludeAndMapsErrors() {
         MybatisXSettings.getInstance().setSqlHighlightingModeOption(SqlHighlightingMode.ALWAYS);
         MybatisXSettings.getInstance().setSqlValidationModeOption(SqlValidationMode.ALWAYS);
-        MybatisXSettings.getInstance().setSqlAnalysisDialect("mysql");
+        MybatisXSettings.getInstance().getSqlFormatter().setDialect("mysql");
         SqlLanguageResolver.invalidateAndRefreshEditors(false);
 
         myFixture.addClass("package demo; public interface IncludeValidationMapper {}");
@@ -236,7 +261,7 @@ public class MapperXmlSqlHighlightingTest extends LightJavaCodeInsightFixtureTes
     @Test
     public void testScriptAnnotationDoesNotDuplicateSyntaxErrors() {
         MybatisXSettings.getInstance().setSqlValidationModeOption(SqlValidationMode.ALWAYS);
-        MybatisXSettings.getInstance().setSqlAnalysisDialect("mysql");
+        MybatisXSettings.getInstance().getSqlFormatter().setDialect("mysql");
         SqlLanguageResolver.invalidateAndRefreshEditors(false);
 
         addMybatisAnnotations();
@@ -276,12 +301,13 @@ public class MapperXmlSqlHighlightingTest extends LightJavaCodeInsightFixtureTes
         assertEquals(SqlValidationMode.AUTO, targetOff.getSqlValidationModeOption());
         assertNull(targetOff.getEnableSqlSyntaxValidation());
 
-        // Configurable apply & reset + dialect override resolution
+        // Configurable apply & reset + global dialect always follows sqlFormatter.dialect
         MybatisXSettings settings = MybatisXSettings.getInstance();
         settings.setSqlHighlightingModeOption(SqlHighlightingMode.AUTO);
         settings.setSqlHighlightStandaloneSqlFiles(true);
         settings.setSqlValidationModeOption(SqlValidationMode.AUTO);
-        settings.setSqlAnalysisDialect(null);
+        settings.getSqlFormatter().setDialect("postgresql");
+        SqlLanguageResolver.invalidateAndRefreshEditors(false);
 
         SqlHighlightingConfigurable configurable = new SqlHighlightingConfigurable();
         try {
@@ -291,11 +317,12 @@ public class MapperXmlSqlHighlightingTest extends LightJavaCodeInsightFixtureTes
             var panelField = SqlHighlightingConfigurable.class.getDeclaredField("panel");
             panelField.setAccessible(true);
             SqlHighlightingSettingsPanel panel = (SqlHighlightingSettingsPanel) panelField.get(configurable);
+            assertEquals("postgresql", panel.getInheritedDialect());
+            assertEquals("postgresql", SqlLanguageResolver.resolveGlobalDialect().getName());
 
             panel.setSqlHighlightingMode(SqlHighlightingMode.ALWAYS);
             panel.setHighlightStandaloneSqlFiles(false);
             panel.setSqlValidationMode(SqlValidationMode.ALWAYS);
-            panel.setSelectedAnalysisDialect("postgresql");
             assertTrue(configurable.isModified());
 
             configurable.apply();
@@ -303,14 +330,13 @@ public class MapperXmlSqlHighlightingTest extends LightJavaCodeInsightFixtureTes
             assertEquals(SqlHighlightingMode.ALWAYS, settings.getSqlHighlightingModeOption());
             assertFalse(settings.isSqlHighlightStandaloneSqlFiles());
             assertEquals(SqlValidationMode.ALWAYS, settings.getSqlValidationModeOption());
-            assertEquals("postgresql", settings.getSqlAnalysisDialect());
             assertEquals("postgresql", SqlLanguageResolver.resolveGlobalDialect().getName());
 
-            panel.setSelectedAnalysisDialect(SqlHighlightingSettingsPanel.FOLLOW_FORMATTER_DIALECT);
+            panel.setSqlHighlightingMode(SqlHighlightingMode.DISABLED);
             assertTrue(configurable.isModified());
             configurable.reset();
             assertFalse(configurable.isModified());
-            assertEquals("postgresql", panel.getSelectedAnalysisDialect());
+            assertEquals(SqlHighlightingMode.ALWAYS, panel.getSqlHighlightingMode());
         } finally {
             configurable.disposeUIResources();
         }
@@ -322,7 +348,7 @@ public class MapperXmlSqlHighlightingTest extends LightJavaCodeInsightFixtureTes
         settings.setSqlHighlightingModeOption(SqlHighlightingMode.AUTO);
         settings.setSqlHighlightStandaloneSqlFiles(true);
         settings.setSqlValidationModeOption(SqlValidationMode.ALWAYS);
-        settings.setSqlAnalysisDialect("mysql");
+        settings.getSqlFormatter().setDialect("mysql");
         SqlLanguageResolver.invalidateAndRefreshEditors(false);
 
         // Verify FileTypeOverrider safety across .sql vs non-.sql and toggle states
@@ -355,5 +381,106 @@ public class MapperXmlSqlHighlightingTest extends LightJavaCodeInsightFixtureTes
                 && info.getDescription().toLowerCase().contains("syntax error"))
             .collect(Collectors.toList());
         assertFalse("Expected Druid syntax error in standalone MyBatisXSqlFile", sqlErrors.isEmpty());
+    }
+
+    @Test
+    public void testVersionGatedMysqlJsonFunctionsAndConfigurableValidation() throws Exception {
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        settings.setSqlHighlightingModeOption(SqlHighlightingMode.ALWAYS);
+        settings.setSqlValidationModeOption(SqlValidationMode.DISABLED);
+        settings.getSqlFormatter().setDialect("mysql");
+
+        myFixture.addClass("package demo; public interface JsonTraceMapper {}");
+        PsiFile file = myFixture.configureByText("JsonTraceMapper.xml",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+            "<!DOCTYPE mapper PUBLIC \"-//mybatis.org//DTD Mapper 3.0//EN\" \"http://mybatis.org/dtd/mybatis-3-mapper.dtd\">\n" +
+            "<mapper namespace=\"demo.JsonTraceMapper\">\n" +
+            "    <select id=\"findTrace\">\n" +
+            "        SELECT JSON_UNQUOTE(JSON_EXTRACT(dcr.old_data, '$.epc')) COLLATE utf8mb4_unicode_ci,\n" +
+            "               ROW_NUMBER() OVER (ORDER BY dcr.id DESC) AS rn\n" +
+            "        FROM ftw_data_change_record dcr\n" +
+            "    </select>\n" +
+            "</mapper>\n"
+        );
+
+        int jsonUnquoteOffset = file.getText().indexOf("JSON_UNQUOTE");
+        int jsonExtractOffset = file.getText().indexOf("JSON_EXTRACT");
+        int rowNumberOffset = file.getText().indexOf("ROW_NUMBER");
+        int collateOffset = file.getText().indexOf("COLLATE");
+
+        // MySQL 5.6 fallback: universal COLLATE highlights, JSON_* (5.7+) and ROW_NUMBER (8.0+) do not highlight as FUNCTION
+        SqlKeywordVersionSettingsState v56State = new SqlKeywordVersionSettingsState();
+        v56State.setMysqlDefaultVersion("5.6");
+        settings.setSqlKeywordVersion(v56State);
+        SqlLanguageResolver.invalidateAndRefreshEditors(false);
+
+        List<HighlightInfo> hl56 = myFixture.doHighlighting();
+        assertTrue(hasAttr(hl56, collateOffset, "COLLATE", MyBatisXSqlSyntaxHighlighter.KEYWORD));
+        assertFalse(hasAttr(hl56, jsonUnquoteOffset, "JSON_UNQUOTE", MyBatisXSqlSyntaxHighlighter.FUNCTION));
+        assertFalse(hasAttr(hl56, jsonExtractOffset, "JSON_EXTRACT", MyBatisXSqlSyntaxHighlighter.FUNCTION));
+        assertFalse(hasAttr(hl56, rowNumberOffset, "ROW_NUMBER", MyBatisXSqlSyntaxHighlighter.FUNCTION));
+
+        // MySQL 5.7 fallback: JSON_UNQUOTE & JSON_EXTRACT highlight as FUNCTION, ROW_NUMBER (8.0+) stays IDENTIFIER
+        SqlKeywordVersionSettingsState v57State = new SqlKeywordVersionSettingsState();
+        v57State.setMysqlDefaultVersion("5.7");
+        settings.setSqlKeywordVersion(v57State);
+        SqlLanguageResolver.invalidateAndRefreshEditors(false);
+
+        List<HighlightInfo> hl57 = myFixture.doHighlighting();
+        assertTrue(hasAttr(hl57, jsonUnquoteOffset, "JSON_UNQUOTE", MyBatisXSqlSyntaxHighlighter.FUNCTION));
+        assertTrue(hasAttr(hl57, jsonExtractOffset, "JSON_EXTRACT", MyBatisXSqlSyntaxHighlighter.FUNCTION));
+        assertFalse(hasAttr(hl57, rowNumberOffset, "ROW_NUMBER", MyBatisXSqlSyntaxHighlighter.FUNCTION));
+
+        // MySQL 8.0 fallback: JSON_UNQUOTE, JSON_EXTRACT, and ROW_NUMBER all highlight as FUNCTION
+        SqlKeywordVersionSettingsState v80State = new SqlKeywordVersionSettingsState();
+        v80State.setMysqlDefaultVersion("8.0");
+        settings.setSqlKeywordVersion(v80State);
+        SqlLanguageResolver.invalidateAndRefreshEditors(false);
+
+        List<HighlightInfo> hl80 = myFixture.doHighlighting();
+        assertTrue(hasAttr(hl80, jsonUnquoteOffset, "JSON_UNQUOTE", MyBatisXSqlSyntaxHighlighter.FUNCTION));
+        assertTrue(hasAttr(hl80, jsonExtractOffset, "JSON_EXTRACT", MyBatisXSqlSyntaxHighlighter.FUNCTION));
+        assertTrue(hasAttr(hl80, rowNumberOffset, "ROW_NUMBER", MyBatisXSqlSyntaxHighlighter.FUNCTION));
+
+        // Verify SqlHighlightingConfigurable persists & validates default versions
+        SqlHighlightingConfigurable configurable = new SqlHighlightingConfigurable();
+        try {
+            assertNotNull(configurable.createComponent());
+            var panelField = SqlHighlightingConfigurable.class.getDeclaredField("panel");
+            panelField.setAccessible(true);
+            SqlHighlightingSettingsPanel panel = (SqlHighlightingSettingsPanel) panelField.get(configurable);
+
+            panel.setMysqlDefaultVersion("invalid-ver");
+            assertTrue(configurable.isModified());
+            boolean threw = false;
+            try {
+                configurable.apply();
+            } catch (ConfigurationException expected) {
+                threw = true;
+            }
+            assertTrue("Invalid default DB version must fail validation", threw);
+
+            panel.setMysqlDefaultVersion("5.7");
+            panel.setPostgresqlDefaultVersion("15.4");
+            panel.setOracleDefaultVersion("19c");
+            configurable.apply();
+            assertFalse(configurable.isModified());
+            assertEquals("5.7", settings.getSqlKeywordVersion().getMysqlDefaultVersion());
+            assertEquals("15.4", settings.getSqlKeywordVersion().getPostgresqlDefaultVersion());
+            assertEquals("19c", settings.getSqlKeywordVersion().getOracleDefaultVersion());
+        } finally {
+            configurable.disposeUIResources();
+        }
+    }
+
+    private static boolean hasAttr(List<HighlightInfo> highlights,
+                                   int startOffset,
+                                   String token,
+                                   com.intellij.openapi.editor.colors.TextAttributesKey expectedKey) {
+        return highlights.stream().anyMatch(info ->
+            info.startOffset == startOffset
+                && info.endOffset == startOffset + token.length()
+                && expectedKey.equals(info.forcedTextAttributesKey)
+        );
     }
 }

@@ -892,5 +892,5 @@ public final class SqlLexer {
         private static boolean isWordPart(char c) {
             return Character.isLetterOrDigit(c) || c == '_' || c == '$';
         }
-    }
-}
+
+       

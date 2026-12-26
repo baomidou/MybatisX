@@ -14,6 +14,6 @@ public class MyBatisXSqlSyntaxHighlighterFactory extends SyntaxHighlighterFactor
 
     @Override
     public @NotNull SyntaxHighlighter getSyntaxHighlighter(@Nullable Project project, @Nullable VirtualFile virtualFile) {
-        return new MyBatisXSqlSyntaxHighlighter();
+        return new MyBatisXSqlSyntaxHighlighter(() -> SqlLanguageResolver.resolveDialectForFile(project, virtualFile));
     }
 }

@@ -1,16 +1,21 @@
 package com.baomidou.plugin.idea.mybatisx.highlight;
 
+import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSourceService;
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.DbVersion;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.DialectRegistry;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlKeywordVersionRegistry;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRuleRegistry;
 import com.baomidou.plugin.idea.mybatisx.injection.IdeaBuiltInSqlInjectionManager;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.setting.SqlFormatterSettingsState;
+import com.baomidou.plugin.idea.mybatisx.setting.SqlKeywordVersionSettingsState;
 import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
+import com.intellij.injected.editor.VirtualFileWindow;
 import com.intellij.lang.Language;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.editor.EditorFactory;
@@ -35,6 +40,7 @@ public final class SqlLanguageResolver {
 
     private static volatile DialectSnapshot cachedDialect;
     private static volatile boolean rulesSupplierRegistered;
+    private static volatile boolean keywordVersionSupplierRegistered;
 
     private SqlLanguageResolver() {
     }
@@ -60,6 +66,33 @@ public final class SqlLanguageResolver {
                 return state == null ? null : state.getValidationRulesJson();
             } catch (RuntimeException ignored) {
                 return null;
+            }
+        });
+    }
+
+    /**
+     * Ensures {@link SqlKeywordVersionRegistry} reads persisted fallback default database versions
+     * and user-defined keyword-version rules from {@link MybatisXSettings}.
+     */
+    public static void ensureKeywordVersionProviderRegistered() {
+        if (keywordVersionSupplierRegistered) {
+            return;
+        }
+        if (ApplicationManager.getApplication() == null) {
+            return;
+        }
+        keywordVersionSupplierRegistered = true;
+        SqlKeywordVersionRegistry.setUserConfigSupplier(() -> {
+            if (ApplicationManager.getApplication() == null) {
+                return SqlKeywordVersionRegistry.UserKeywordVersionConfig.EMPTY;
+            }
+            try {
+                SqlKeywordVersionSettingsState state = MybatisXSettings.getInstance().getSqlKeywordVersion();
+                return state == null
+                    ? SqlKeywordVersionRegistry.UserKeywordVersionConfig.EMPTY
+                    : state.toUserKeywordVersionConfig();
+            } catch (RuntimeException ignored) {
+                return SqlKeywordVersionRegistry.UserKeywordVersionConfig.EMPTY;
             }
         });
     }
@@ -177,12 +210,11 @@ public final class SqlLanguageResolver {
     }
 
     /**
-     * Resolves the global {@link SqlDialect} used by SQL highlighting and syntax validation
-     * from {@link MybatisXSettings#getSqlFormatter()} (including custom dialects).
-     * Cached by value with zero file I/O.
+     * Resolves the global {@link SqlDialect} without applying database version filtering.
      */
-    public static @NotNull SqlDialect resolveGlobalDialect() {
+    public static @NotNull SqlDialect resolveGlobalDialectRaw() {
         ensureValidationRulesProviderRegistered();
+        ensureKeywordVersionProviderRegistered();
         if (ApplicationManager.getApplication() == null) {
             return BuiltInDialects.ansi();
         }
@@ -222,11 +254,79 @@ public final class SqlLanguageResolver {
     }
 
     /**
+     * Resolves the global {@link SqlDialect} used by SQL highlighting and syntax validation
+     * from {@link MybatisXSettings#getSqlFormatter()} with fallback database version filtering applied.
+     */
+    public static @NotNull SqlDialect resolveGlobalDialect() {
+        SqlDialect raw = resolveGlobalDialectRaw();
+        DbVersion defaultVer = SqlKeywordVersionRegistry.resolveDefaultVersion(raw.getName());
+        return SqlKeywordVersionRegistry.applyVersion(raw, defaultVer);
+    }
+
+    /**
+     * Resolves the effective version-aware {@link SqlDialect} for the given project, preferring
+     * its active bound DataSource's DBMS and detected server version when available.
+     */
+    public static @NotNull SqlDialect resolveDialectForProject(@Nullable Project project) {
+        return resolveDialectForContext(project, null, null);
+    }
+
+    /**
+     * Resolves the effective version-aware {@link SqlDialect} for {@code virtualFile}, unwrapping
+     * injected {@link VirtualFileWindow} instances to locate the host Mapper XML file binding.
+     */
+    public static @NotNull SqlDialect resolveDialectForFile(@Nullable Project project,
+                                                            @Nullable VirtualFile virtualFile) {
+        VirtualFile effectiveFile = virtualFile instanceof VirtualFileWindow window
+            ? window.getDelegate()
+            : virtualFile;
+        String filePath = effectiveFile != null ? effectiveFile.getPath() : null;
+        return resolveDialectForContext(project, filePath, null);
+    }
+
+    /**
+     * Resolves the effective version-aware {@link SqlDialect} for a specific Mapper XML file and
+     * optional statement tag {@code id}, honoring Project / XML File / Tag DataSource bindings,
+     * auto-detected database versions, and configured default fallback versions.
+     */
+    public static @NotNull SqlDialect resolveDialectForContext(@Nullable Project project,
+                                                               @Nullable String filePath,
+                                                               @Nullable String statementId) {
+        ensureValidationRulesProviderRegistered();
+        ensureKeywordVersionProviderRegistered();
+        if (project != null && !project.isDisposed()) {
+            ProjectMapperDataSourceService dsService = ProjectMapperDataSourceService.getInstance(project);
+            if (dsService != null) {
+                return dsService.resolveEffectiveDialect(filePath, statementId);
+            }
+        }
+        return resolveGlobalDialect();
+    }
+
+    /**
      * Resolves a {@link SqlDialect} from an explicit dialect name and custom dialect map (used by live preview).
      */
     public static @NotNull SqlDialect resolveDialect(@Nullable String dialectName,
                                                      @Nullable Map<String, CustomDialectConfig> customDialects) {
-        return new DialectRegistry(customDialects).resolve(dialectName);
+        return resolveDialect(dialectName, customDialects, null);
+    }
+
+    /**
+     * Resolves a version-aware {@link SqlDialect} from an explicit dialect name, custom dialect map,
+     * and optional draft {@link SqlKeywordVersionSettingsState} (used by live settings preview).
+     */
+    public static @NotNull SqlDialect resolveDialect(@Nullable String dialectName,
+                                                     @Nullable Map<String, CustomDialectConfig> customDialects,
+                                                     @Nullable SqlKeywordVersionSettingsState versionSettings) {
+        ensureKeywordVersionProviderRegistered();
+        SqlDialect raw = new DialectRegistry(customDialects).resolve(dialectName);
+        if (versionSettings != null) {
+            SqlKeywordVersionRegistry.UserKeywordVersionConfig cfg = versionSettings.toUserKeywordVersionConfig();
+            DbVersion ver = SqlKeywordVersionRegistry.resolveDefaultVersion(raw.getName(), cfg);
+            return SqlKeywordVersionRegistry.applyVersion(raw, ver, cfg.customEntries());
+        }
+        DbVersion ver = SqlKeywordVersionRegistry.resolveDefaultVersion(raw.getName());
+        return SqlKeywordVersionRegistry.applyVersion(raw, ver);
     }
 
     /**
@@ -235,7 +335,9 @@ public final class SqlLanguageResolver {
     public static void invalidateAndRefreshEditors(boolean reparseOpenFiles) {
         cachedDialect = null;
         ensureValidationRulesProviderRegistered();
+        ensureKeywordVersionProviderRegistered();
         SqlValidationRuleRegistry.invalidateUserRules();
+        SqlKeywordVersionRegistry.invalidateUserConfig();
         if (ApplicationManager.getApplication() == null) {
             return;
         }

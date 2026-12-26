@@ -122,6 +122,19 @@ public class SqlLexerWithSpansTest {
         assertEquals(SqlTokenType.IDENTIFIER, lexResult.getTokens().get(3).getType());
     }
 
+    @Test
+    public void keepsXmlEntitiesIntactInMysqlHighlightMode() {
+        String sql = "SELECT CASE WHEN a &#62; 0 AND b &#x3c; 10 AND c &amp; 1 THEN 1 ELSE 0 END";
+        List<TokenSpan> spans = lexer.tokenizeWithSpans(sql, BuiltInDialects.find("mysql"));
+        assertContiguousAndExact(sql, spans);
+
+        assertEquals(SqlTokenType.OPERATOR, findSpan(sql, spans, "&#62;").type());
+        assertEquals(SqlTokenType.OPERATOR, findSpan(sql, spans, "&#x3c;").type());
+        assertEquals(SqlTokenType.OPERATOR, findSpan(sql, spans, "&amp;").type());
+        assertEquals(SqlTokenType.NUMBER_LITERAL, findSpan(sql, spans, "0").type());
+        assertEquals(SqlTokenType.KEYWORD, findSpan(sql, spans, "END").type());
+    }
+
     private static void assertContiguousAndExact(String sql, List<TokenSpan> spans) {
         int cursor = 0;
         StringBuilder rebuilt = new StringBuilder(sql.length());

@@ -22,6 +22,9 @@ public class MyBatisXSqlEditorHighlighterProvider implements EditorHighlighterPr
                                                            @NotNull FileType fileType,
                                                            @Nullable VirtualFile virtualFile,
                                                            @NotNull EditorColorsScheme colors) {
-        return new LexerEditorHighlighter(new MyBatisXSqlSyntaxHighlighter(), colors);
+        return new LexerEditorHighlighter(
+            new MyBatisXSqlSyntaxHighlighter(() -> SqlLanguageResolver.resolveDialectForFile(project, virtualFile)),
+            colors
+        );
     }
 }

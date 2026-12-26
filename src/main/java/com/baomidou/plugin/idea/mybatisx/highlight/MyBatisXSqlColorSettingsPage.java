@@ -32,6 +32,7 @@ public class MyBatisXSqlColorSettingsPage implements ColorSettingsPage {
             LEFT JOIN t_dept d ON u.dept_id = d.id
         WHERE u.status = 1
           AND u.age >= 18
+          AND u.score &lt;= 100
           AND u.dept_id IN (#{deptIds[0], jdbcType=NUMERIC}, #{deptId})
         ORDER BY ${orderByClause};
         """;
@@ -67,6 +68,7 @@ public class MyBatisXSqlColorSettingsPage implements ColorSettingsPage {
             new AttributesDescriptor(MybatisXBundle.message("colorSettings.mybatisxSql.string"), MyBatisXSqlSyntaxHighlighter.STRING),
             new AttributesDescriptor(MybatisXBundle.message("colorSettings.mybatisxSql.number"), MyBatisXSqlSyntaxHighlighter.NUMBER),
             new AttributesDescriptor(MybatisXBundle.message("colorSettings.mybatisxSql.operator"), MyBatisXSqlSyntaxHighlighter.OPERATOR),
+            new AttributesDescriptor(MybatisXBundle.message("colorSettings.mybatisxSql.xmlEntity"), MyBatisXSqlSyntaxHighlighter.XML_ENTITY),
             new AttributesDescriptor(MybatisXBundle.message("colorSettings.mybatisxSql.comma"), MyBatisXSqlSyntaxHighlighter.COMMA),
             new AttributesDescriptor(MybatisXBundle.message("colorSettings.mybatisxSql.dot"), MyBatisXSqlSyntaxHighlighter.DOT),
             new AttributesDescriptor(MybatisXBundle.message("colorSettings.mybatisxSql.semicolon"), MyBatisXSqlSyntaxHighlighter.SEMICOLON),

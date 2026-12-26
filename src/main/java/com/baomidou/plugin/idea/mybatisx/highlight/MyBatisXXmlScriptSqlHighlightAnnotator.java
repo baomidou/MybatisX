@@ -12,6 +12,7 @@ import com.intellij.lang.injection.InjectedLanguageManager;
 import com.intellij.openapi.editor.colors.TextAttributesKey;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.util.TextRange;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.tree.IElementType;
@@ -58,7 +59,10 @@ public class MyBatisXXmlScriptSqlHighlightAnnotator implements Annotator, DumbAw
 
         String hostText = xmlText.getText();
         int hostBase = xmlText.getTextRange().getStartOffset();
-        SqlDialect dialect = SqlLanguageResolver.resolveGlobalDialect();
+        PsiFile topFile = InjectedLanguageManager.getInstance(xmlText.getProject()).getTopLevelFile(containingFile);
+        VirtualFile topVFile = topFile != null ? topFile.getVirtualFile() : null;
+        String topPath = topVFile != null ? topVFile.getPath() : null;
+        SqlDialect dialect = SqlLanguageResolver.resolveDialectForContext(xmlText.getProject(), topPath, null);
 
         for (TextRange relRange : ranges) {
             int segStart = Math.max(0, relRange.getStartOffset());
