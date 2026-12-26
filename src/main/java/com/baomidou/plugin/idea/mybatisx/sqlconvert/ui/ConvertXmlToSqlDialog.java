@@ -1,5 +1,8 @@
 package com.baomidou.plugin.idea.mybatisx.sqlconvert.ui;
 
+import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
+import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
+import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSourceService;
 import com.baomidou.plugin.idea.mybatisx.datasource.ui.DataSourceManagerDialog;
 import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterProjectResolver;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig;
@@ -9,6 +12,7 @@ import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
 import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlFileType;
 import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlSyntaxHighlighter;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.setting.DataSourceQueryConfigurable;
 import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportConfigurable;
 import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportDefaultScope;
 import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportHeaderMode;
@@ -216,10 +220,14 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     private @Nullable SqlExecutionOutcome lastExecutionOutcome;
     private final Map<String, Map<String, String>> cachedTableComments = new LinkedHashMap<>();
     private final @Nullable Runnable excelExportSettingsListener;
+    private final @Nullable Runnable dataSourceStateListener;
 
-    // Execution DB toolbar components (works with both Ultimate Database plugin & MyBatisX standalone DataSources)
+    // Execution DB toolbar components (adapts to DataSourceProviderMode: DATAGRIP / MYBATISX / NONE)
+    private @Nullable JPanel dataSourceBar;
+    private @Nullable JPanel disabledProviderBanner;
     private @Nullable DataSourceTreeSelector dataSourceSelector;
     private @Nullable ComboBox<SchemaDescriptor> schemaCombo;
+    private @Nullable JBLabel maxRowsLabel;
     private @Nullable ComboBox<Integer> maxRowsCombo;
     private @Nullable JButton refreshDsButton;
     private @Nullable JButton manageDsButton;
@@ -227,6 +235,9 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     private @Nullable JButton stopButton;
     private @Nullable JButton openConsoleButton;
     private @Nullable JPanel noDataSourceBanner;
+    private @Nullable JBLabel emptyDsLabel;
+    private @Nullable ActionLink configureDsLink;
+    private @Nullable JBLabel shortcutHintLabel;
     private boolean updatingDataSourceCombos;
     private final java.util.Set<String> autoSyncedDsIds = new java.util.HashSet<>();
     private @Nullable XmlDataSourceContext dataSourceContext;
@@ -359,10 +370,18 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
                 }
             }, ModalityState.any());
             MybatisXSettings.getInstance().addExcelExportSettingsChangeListener(this.excelExportSettingsListener);
+            this.dataSourceStateListener = () -> ApplicationManager.getApplication().invokeLater(() -> {
+                if (!disposed && !project.isDisposed()) {
+                    applyProviderModeUi();
+                    reloadDataSources(false);
+                }
+            }, ModalityState.any());
+            MybatisXDataSourceState.getInstance().addChangeListener(this.dataSourceStateListener);
         } else {
             this.exportExcelMainAction = null;
             this.exportExcelOptionButton = null;
             this.excelExportSettingsListener = null;
+            this.dataSourceStateListener = null;
         }
 
         this.copySqlAction = new AbstractAction(MybatisXBundle.message("sqlConvert.button.copySql"), AllIcons.Actions.Copy) {
@@ -394,6 +413,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         init();
 
         if (dbBridge != null) {
+            applyProviderModeUi();
             reloadDataSources(true);
         }
         regenerateSql(true);
@@ -451,12 +471,12 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
 
         JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0));
         left.setOpaque(false);
-        JBLabel shortcutHint = new JBLabel(MybatisXBundle.message(
+        shortcutHintLabel = new JBLabel(MybatisXBundle.message(
             dbBridge != null ? "sqlConvert.hint.shortcutsUltimate" : "sqlConvert.hint.shortcutsCommunity"
         ));
-        shortcutHint.setFont(JBUI.Fonts.smallFont());
-        shortcutHint.setForeground(UIUtil.getContextHelpForeground());
-        left.add(shortcutHint);
+        shortcutHintLabel.setFont(JBUI.Fonts.smallFont());
+        shortcutHintLabel.setForeground(UIUtil.getContextHelpForeground());
+        left.add(shortcutHintLabel);
 
         copyFeedbackLabel.setFont(JBUI.Fonts.smallFont());
         copyFeedbackLabel.setForeground(SUCCESS_FG);
@@ -493,6 +513,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             JBUI.Borders.empty(6, 10)
         ));
         bar.setBackground(UIUtil.getPanelBackground());
+        this.dataSourceBar = bar;
 
         JPanel selectors = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0));
         selectors.setOpaque(false);
@@ -557,10 +578,10 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         manageDsButton = new JButton(AllIcons.General.Settings);
         manageDsButton.setToolTipText(MybatisXBundle.message("sqlConvert.tooltip.manageDataSources"));
         manageDsButton.setPreferredSize(JBUI.size(28, 28));
-        manageDsButton.addActionListener(e -> openDataSourceManager());
+        manageDsButton.addActionListener(e -> onManageDataSourcesClicked());
         selectors.add(manageDsButton);
 
-        JBLabel maxRowsLabel = new JBLabel(MybatisXBundle.message("sqlConvert.label.maxRows"));
+        maxRowsLabel = new JBLabel(MybatisXBundle.message("sqlConvert.label.maxRows"));
         selectors.add(maxRowsLabel);
 
         maxRowsCombo = new ComboBox<>(MAX_ROWS_OPTIONS);
@@ -602,6 +623,28 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         bar.add(runActions, BorderLayout.EAST);
         wrapper.add(bar, BorderLayout.NORTH);
 
+        disabledProviderBanner = new JPanel(new BorderLayout(JBUI.scale(8), 0));
+        disabledProviderBanner.setBackground(BANNER_BG);
+        disabledProviderBanner.setBorder(JBUI.Borders.compound(
+            JBUI.Borders.customLine(JBColor.border()),
+            JBUI.Borders.empty(6, 10)
+        ));
+        JBLabel disabledInfo = new JBLabel(
+            MybatisXBundle.message("sqlConvert.banner.dataSourceDisabled"),
+            AllIcons.General.Information,
+            SwingConstants.LEFT
+        );
+        disabledInfo.setFont(JBUI.Fonts.smallFont());
+        disabledProviderBanner.add(disabledInfo, BorderLayout.CENTER);
+        ActionLink openProviderSettingsLink = new ActionLink(
+            MybatisXBundle.message("sqlConvert.action.openDataSourceSettings"),
+            (ActionListener) e -> openDataSourceProviderSettings()
+        );
+        openProviderSettingsLink.setFont(JBFont.label().asBold());
+        disabledProviderBanner.add(openProviderSettingsLink, BorderLayout.EAST);
+        disabledProviderBanner.setVisible(false);
+        wrapper.add(disabledProviderBanner, BorderLayout.CENTER);
+
         noDataSourceBanner = new JPanel(new BorderLayout(JBUI.scale(8), 0));
         noDataSourceBanner.setBackground(WARN_BANNER_BG);
         noDataSourceBanner.setBorder(JBUI.Borders.compound(
@@ -609,7 +652,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             JBUI.Borders.empty(5, 10)
         ));
         boolean hasIdeDb = dbBridge != null && dbBridge.isDatabasePluginAvailable();
-        JBLabel emptyDsLabel = new JBLabel(
+        emptyDsLabel = new JBLabel(
             MybatisXBundle.message(hasIdeDb ? "sqlConvert.banner.noDataSource" : "sqlConvert.banner.noDataSourceStandalone"),
             AllIcons.General.Warning,
             SwingConstants.LEFT
@@ -617,9 +660,9 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         emptyDsLabel.setFont(JBUI.Fonts.smallFont());
         noDataSourceBanner.add(emptyDsLabel, BorderLayout.CENTER);
 
-        ActionLink configureDsLink = new ActionLink(
+        configureDsLink = new ActionLink(
             MybatisXBundle.message("sqlConvert.action.configureDataSources"),
-            (ActionListener) e -> openDataSourceManager()
+            (ActionListener) e -> onManageDataSourcesClicked()
         );
         configureDsLink.setFont(JBFont.label().asBold());
         noDataSourceBanner.add(configureDsLink, BorderLayout.EAST);
@@ -1251,8 +1294,106 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         return sb.toString();
     }
 
+    private @NotNull DataSourceProviderMode resolveProviderMode() {
+        if (dbBridge == null) {
+            return DataSourceProviderMode.NONE;
+        }
+        return dbBridge.getProviderMode();
+    }
+
+    private boolean isInlineExecutionAllowed() {
+        return dbBridge != null && dbBridge.supportsInlineExecution();
+    }
+
+    private void applyProviderModeUi() {
+        DataSourceProviderMode mode = resolveProviderMode();
+        boolean isMybatisX = mode == DataSourceProviderMode.MYBATISX;
+        boolean isDataGrip = mode == DataSourceProviderMode.DATAGRIP;
+        boolean isNone = mode == DataSourceProviderMode.NONE;
+
+        if (dataSourceBar != null) {
+            dataSourceBar.setVisible(!isNone);
+        }
+        if (disabledProviderBanner != null) {
+            disabledProviderBanner.setVisible(isNone);
+        }
+        if (maxRowsLabel != null) {
+            maxRowsLabel.setVisible(isMybatisX);
+        }
+        if (maxRowsCombo != null) {
+            maxRowsCombo.setVisible(isMybatisX);
+        }
+        if (executeButton != null) {
+            executeButton.setVisible(isMybatisX);
+            executeButton.putClientProperty(DialogWrapper.DEFAULT_ACTION, isMybatisX ? Boolean.TRUE : null);
+        }
+        if (stopButton != null) {
+            stopButton.setVisible(isMybatisX);
+        }
+        if (openConsoleButton != null) {
+            openConsoleButton.setVisible(isDataGrip);
+            openConsoleButton.putClientProperty(DialogWrapper.DEFAULT_ACTION, isDataGrip ? Boolean.TRUE : null);
+        }
+        copyOptionButton.putClientProperty(DialogWrapper.DEFAULT_ACTION, isNone ? Boolean.TRUE : null);
+
+        if (manageDsButton != null) {
+            manageDsButton.setToolTipText(MybatisXBundle.message(
+                isMybatisX ? "sqlConvert.tooltip.manageDataSources" : "sqlConvert.tooltip.openDataSourceSettings"
+            ));
+        }
+        if (emptyDsLabel != null) {
+            emptyDsLabel.setText(MybatisXBundle.message(
+                isDataGrip ? "sqlConvert.banner.noDataSource" : "sqlConvert.banner.noDataSourceStandalone"
+            ));
+        }
+        if (configureDsLink != null) {
+            configureDsLink.setText(MybatisXBundle.message(
+                isDataGrip ? "sqlConvert.action.openDataSourceSettings" : "sqlConvert.action.configureDataSources"
+            ));
+        }
+        if (shortcutHintLabel != null) {
+            String hintKey = isMybatisX
+                ? "sqlConvert.hint.shortcutsUltimate"
+                : (isDataGrip ? "sqlConvert.hint.shortcutsDataGrip" : "sqlConvert.hint.shortcutsCommunity");
+            shortcutHintLabel.setText(MybatisXBundle.message(hintKey));
+        }
+        if (!isMybatisX) {
+            if (sqlRunning) {
+                cancelRunningExecution();
+            }
+            verticalSplitter.setSecondComponent(null);
+            if (extractorSelectorButton != null) {
+                extractorSelectorButton.setVisible(false);
+            }
+        }
+        updateExportExcelState();
+    }
+
     private void reloadDataSources(boolean isInitialLoad) {
         if (dbBridge == null || dataSourceSelector == null || schemaCombo == null) {
+            return;
+        }
+        if (resolveProviderMode() == DataSourceProviderMode.NONE) {
+            updatingDataSourceCombos = true;
+            try {
+                dataSourceSelector.setDataSources(List.of(), null, null);
+                schemaCombo.setModel(new DefaultComboBoxModel<>(new SchemaDescriptor[]{
+                    new SchemaDescriptor("", MybatisXBundle.message("sqlConvert.schema.default"))
+                }));
+                schemaCombo.setEnabled(false);
+            } finally {
+                updatingDataSourceCombos = false;
+            }
+            completionContext.setTarget(null, null);
+            if (noDataSourceBanner != null) {
+                noDataSourceBanner.setVisible(false);
+            }
+            if (executeButton != null) {
+                executeButton.setEnabled(false);
+            }
+            if (openConsoleButton != null) {
+                openConsoleButton.setEnabled(false);
+            }
             return;
         }
         XmlDataSourceContext context = ReadAction.compute(
@@ -1272,12 +1413,18 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         String preferredId;
         Map<String, String> savedSchemasByDs = new LinkedHashMap<>();
         if (isInitialLoad) {
-            preferredId = SqlVariableSessionStore.getLastDataSourceId(project, scopeKey);
+            ProjectMapperDataSourceService projectDsService = ProjectMapperDataSourceService.getInstance(project);
+            String projectDsId = projectDsService != null ? projectDsService.getActiveDataSourceId() : null;
+            String projectSchemaKey = projectDsService != null ? projectDsService.getActiveSchemaKey() : null;
+            preferredId = projectDsId != null ? projectDsId : SqlVariableSessionStore.getLastDataSourceId(project, scopeKey);
             for (DataSourceDescriptor ds : rawDataSources) {
                 String savedSchema = SqlVariableSessionStore.getLastSchemaKey(project, scopeKey, ds.id());
                 if (savedSchema != null && !savedSchema.isBlank()) {
                     savedSchemasByDs.put(ds.id(), savedSchema);
                 }
+            }
+            if (projectDsId != null && projectSchemaKey != null && !projectSchemaKey.isBlank()) {
+                savedSchemasByDs.put(projectDsId, projectSchemaKey);
             }
         } else {
             preferredId = currentDs != null ? currentDs.id() : null;
@@ -1436,6 +1583,20 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         }
     }
 
+    private void onManageDataSourcesClicked() {
+        if (resolveProviderMode() == DataSourceProviderMode.MYBATISX) {
+            openDataSourceManager();
+        } else {
+            openDataSourceProviderSettings();
+        }
+    }
+
+    private void openDataSourceProviderSettings() {
+        ShowSettingsUtil.getInstance().showSettingsDialog(project, DataSourceQueryConfigurable.class);
+        applyProviderModeUi();
+        reloadDataSources(false);
+    }
+
     private void openDataSourceManager() {
         DataSourceManagerDialog dialog = new DataSourceManagerDialog(project);
         if (dialog.showAndGet()) {
@@ -1473,7 +1634,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     }
 
     private void executeCurrentSql() {
-        if (dbBridge == null || dataSourceSelector == null) {
+        if (dbBridge == null || dataSourceSelector == null || !isInlineExecutionAllowed()) {
             return;
         }
         stopCellEditing();
@@ -1923,6 +2084,12 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
 
     private void updateExportExcelState() {
         if (exportExcelOptionButton == null) {
+            return;
+        }
+        boolean inlineAllowed = isInlineExecutionAllowed();
+        exportExcelOptionButton.setVisible(inlineAllowed);
+        if (!inlineAllowed) {
+            exportExcelOptionButton.setEnabled(false);
             return;
         }
         boolean hasResultSet = !sqlRunning
@@ -2451,8 +2618,13 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         int menuMask = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
         rootPane.registerKeyboardAction(
             e -> {
-                if (dbBridge != null && executeButton != null && executeButton.isEnabled()) {
+                DataSourceProviderMode mode = resolveProviderMode();
+                if (mode == DataSourceProviderMode.MYBATISX
+                    && executeButton != null && executeButton.isVisible() && executeButton.isEnabled()) {
                     executeCurrentSql();
+                } else if (mode == DataSourceProviderMode.DATAGRIP
+                    && openConsoleButton != null && openConsoleButton.isVisible() && openConsoleButton.isEnabled()) {
+                    openCurrentSqlInConsole();
                 }
             },
             KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, menuMask),
@@ -2480,6 +2652,9 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         disposed = true;
         if (excelExportSettingsListener != null) {
             MybatisXSettings.getInstance().removeExcelExportSettingsChangeListener(excelExportSettingsListener);
+        }
+        if (dataSourceStateListener != null) {
+            MybatisXDataSourceState.getInstance().removeChangeListener(dataSourceStateListener);
         }
         regenerateDebounceTimer.stop();
         copyFeedbackTimer.stop();

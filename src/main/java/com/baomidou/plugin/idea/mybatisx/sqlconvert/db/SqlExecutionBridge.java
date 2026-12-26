@@ -1,5 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.sqlconvert.db;
 
+import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaMetadata;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.TableKeyInfo;
 import com.intellij.openapi.project.Project;
 import org.jetbrains.annotations.NotNull;
@@ -360,6 +362,22 @@ public interface SqlExecutionBridge {
     }
 
     /**
+     * Returns the active {@link DataSourceProviderMode} governing whether MyBatisX uses DataGrip
+     * DataSources, MyBatisX standalone DataSources, or disables DataSource binding altogether.
+     */
+    default @NotNull DataSourceProviderMode getProviderMode() {
+        return isDatabasePluginAvailable() ? DataSourceProviderMode.DATAGRIP : DataSourceProviderMode.MYBATISX;
+    }
+
+    /**
+     * Returns {@code true} when inline SQL execution, built-in result table, data extractors, and
+     * built-in Excel export inside the XML-to-SQL dialog are enabled.
+     */
+    default boolean supportsInlineExecution() {
+        return getProviderMode() == DataSourceProviderMode.MYBATISX;
+    }
+
+    /**
      * Returns {@code true} when {@link #openInConsole} is supported for {@code dataSourceId}
      * (true for DataGrip / Database Tools DataSources; false for MyBatisX standalone DataSources).
      */
@@ -372,6 +390,108 @@ public interface SqlExecutionBridge {
      * for {@code dataSourceId}. Implementations backed by IDE's already-introspected model may no-op.
      */
     default void triggerMetadataRefresh(@NotNull String dataSourceId, @Nullable Runnable onRefreshed) {
+    }
+
+    /**
+     * Triggers a non-blocking background metadata refresh prioritizing {@code schemaKey}.
+     * When {@code force} is {@code false}, implementations may skip network I/O if metadata for
+     * {@code schemaKey} is already cached.
+     */
+    default void triggerMetadataRefresh(@NotNull String dataSourceId,
+                                        @Nullable String schemaKey,
+                                        boolean force,
+                                        @Nullable Runnable onRefreshed) {
+        triggerMetadataRefresh(dataSourceId, onRefreshed);
+    }
+
+    /**
+     * Returns {@code true} while a background metadata refresh is currently in flight for {@code dataSourceId}.
+     */
+    default boolean isMetadataRefreshing(@NotNull String dataSourceId) {
+        return false;
+    }
+
+    /**
+     * Returns the number of introspected tables/views currently cached in memory for {@code dataSourceId}
+     * and {@code schemaKey} (zero network I/O).
+     */
+    default int getLoadedTableCount(@NotNull String dataSourceId, @Nullable String schemaKey) {
+        return listTables(dataSourceId, schemaKey).size();
+    }
+
+    /**
+     * Returns an in-memory, non-blocking {@link SqlSchemaMetadata} view for validating table and column
+     * names against {@code dataSourceId} and {@code schemaKey} (zero network I/O).
+     */
+    default @NotNull SqlSchemaMetadata resolveSchemaMetadata(@NotNull String dataSourceId,
+                                                             @Nullable String schemaKey) {
+        List<TableDescriptor> tables = listTables(dataSourceId, schemaKey);
+        if (tables.isEmpty()) {
+            return SqlSchemaMetadata.EMPTY;
+        }
+        java.util.LinkedHashMap<String, String> defaultTables = new java.util.LinkedHashMap<>(tables.size());
+        for (TableDescriptor td : tables) {
+            if (td != null && !td.name().isBlank()) {
+                defaultTables.putIfAbsent(td.name().toLowerCase(Locale.ROOT), td.name());
+            }
+        }
+        return new SqlSchemaMetadata() {
+            @Override
+            public boolean hasLoadedTables() {
+                return !defaultTables.isEmpty();
+            }
+
+            @Override
+            public @NotNull TableLookup lookupTable(@Nullable String explicitSchema, @NotNull String tableName) {
+                String lower = tableName.toLowerCase(Locale.ROOT);
+                if (explicitSchema == null || explicitSchema.isBlank()
+                    || (schemaKey != null && explicitSchema.equalsIgnoreCase(schemaKey))) {
+                    return defaultTables.containsKey(lower) ? TableLookup.EXISTS : TableLookup.NOT_FOUND;
+                }
+                List<TableDescriptor> extTables = listTables(dataSourceId, explicitSchema);
+                if (extTables.isEmpty()) {
+                    return TableLookup.UNKNOWN;
+                }
+                for (TableDescriptor td : extTables) {
+                    if (td != null && td.name().equalsIgnoreCase(tableName)) {
+                        return TableLookup.EXISTS;
+                    }
+                }
+                return TableLookup.NOT_FOUND;
+            }
+
+            @Override
+            public @Nullable Collection<String> getTableColumns(@Nullable String explicitSchema, @NotNull String tableName) {
+                String effectiveSchema = (explicitSchema != null && !explicitSchema.isBlank()) ? explicitSchema : schemaKey;
+                List<ColumnDescriptor> cols = listColumns(dataSourceId, effectiveSchema, tableName);
+                if (cols.isEmpty()) {
+                    return null;
+                }
+                List<String> names = new java.util.ArrayList<>(cols.size());
+                for (ColumnDescriptor col : cols) {
+                    if (col != null && !col.name().isBlank()) {
+                        names.add(col.name());
+                    }
+                }
+                return names.isEmpty() ? null : names;
+            }
+
+            @Override
+            public @NotNull Collection<String> getAvailableTableNames(@Nullable String explicitSchema) {
+                if (explicitSchema == null || explicitSchema.isBlank()
+                    || (schemaKey != null && explicitSchema.equalsIgnoreCase(schemaKey))) {
+                    return defaultTables.values();
+                }
+                List<TableDescriptor> extTables = listTables(dataSourceId, explicitSchema);
+                List<String> names = new java.util.ArrayList<>(extTables.size());
+                for (TableDescriptor td : extTables) {
+                    if (td != null && !td.name().isBlank()) {
+                        names.add(td.name());
+                    }
+                }
+                return names;
+            }
+        };
     }
 
     /**

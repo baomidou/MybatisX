@@ -216,8 +216,8 @@ public class SqlFormatterSettingsPanel {
     private final ComboBox<OperatorPosition> logicalOperatorCombo = new ComboBox<>(OperatorPosition.values());
     private final JBCheckBox subqueryNewlineCheckBox = new JBCheckBox();
 
-    private final JBCheckBox formatDynamicTagsCheckBox = new JBCheckBox();
-    private final JBCheckBox formatAnnotationSqlCheckBox = new JBCheckBox();
+    private final JBCheckBox formatDynamicTagsCheckBox = new JBCheckBox("", true);
+    private final JBCheckBox formatAnnotationSqlCheckBox = new JBCheckBox("", true);
     private final JBCheckBox reformatStatementAtCaretOnlyCheckBox = new JBCheckBox("", true);
 
     // Advanced Settings table (fine-grained options + custom dialects dialog)
@@ -291,6 +291,7 @@ public class SqlFormatterSettingsPanel {
     private volatile boolean disposed;
     private boolean updatingUi;
     private boolean updatingPreviewSource;
+    private @Nullable java.util.function.BiConsumer<String, Map<String, CustomDialectConfig>> onDialectChanged;
 
     public SqlFormatterSettingsPanel() {
         dialectCombo.setEditable(true);
@@ -314,7 +315,7 @@ public class SqlFormatterSettingsPanel {
         String initialSample = getPreviewSample(PreviewMode.SELECT);
         JComponent previewSourceComponent;
         JComponent previewFormattedComponent;
-        if (ApplicationManager.getApplication() != null) {
+        if (ApplicationManager.getApplication() != null && ApplicationManager.getApplication().isDispatchThread()) {
             previewSourceEditor = createHighlightedPreviewEditor(false, initialSample);
             previewEditor = createHighlightedPreviewEditor(true, "");
             previewSourceComponent = previewSourceEditor.getComponent();
@@ -490,6 +491,41 @@ public class SqlFormatterSettingsPanel {
         reformatStatementAtCaretOnlyCheckBox.setSelected(enabled);
     }
 
+    public void setOnDialectChanged(@Nullable java.util.function.BiConsumer<String, Map<String, CustomDialectConfig>> onDialectChanged) {
+        this.onDialectChanged = onDialectChanged;
+    }
+
+    public void syncExternalDialect(@Nullable String dialect, @Nullable Map<String, CustomDialectConfig> custom) {
+        boolean prevUpdating = updatingUi;
+        updatingUi = true;
+        try {
+            customDialects.clear();
+            customDialects.putAll(SettingsSessionContext.deepCopyCustomDialects(custom));
+            customDialectTableModel.fireTableDataChanged();
+            refreshDialectCombo(dialect);
+        } finally {
+            updatingUi = prevUpdating;
+        }
+        refreshPreviewHighlighters();
+        updatePreview();
+    }
+
+    public void setFormatDynamicTags(boolean enabled) {
+        formatDynamicTagsCheckBox.setSelected(enabled);
+        refreshDependentAdvancedRows();
+        if (!updatingUi) {
+            updatePreview();
+        }
+    }
+
+    public void setFormatAnnotationSql(boolean enabled) {
+        formatAnnotationSqlCheckBox.setSelected(enabled);
+        refreshDependentAdvancedRows();
+        if (!updatingUi) {
+            updatePreview();
+        }
+    }
+
     private JPanel buildBasicPanel() {
         JPanel presetRow = new JPanel(new BorderLayout(6, 0));
         presetRow.add(presetCombo, BorderLayout.CENTER);
@@ -578,6 +614,7 @@ public class SqlFormatterSettingsPanel {
             if (!updatingUi) {
                 refreshPreviewHighlighters();
                 updatePreview();
+                notifyDialectChanged();
             }
         });
         presetCombo.addActionListener(e -> {
@@ -608,8 +645,18 @@ public class SqlFormatterSettingsPanel {
         logicalOperatorCombo.addActionListener(previewTrigger);
         subqueryNewlineCheckBox.addActionListener(previewTrigger);
 
-        formatDynamicTagsCheckBox.addActionListener(previewTrigger);
-        formatAnnotationSqlCheckBox.addActionListener(previewTrigger);
+        formatDynamicTagsCheckBox.addActionListener(e -> {
+            if (!updatingUi) {
+                refreshDependentAdvancedRows();
+                updatePreview();
+            }
+        });
+        formatAnnotationSqlCheckBox.addActionListener(e -> {
+            if (!updatingUi) {
+                refreshDependentAdvancedRows();
+                updatePreview();
+            }
+        });
         previewModeCombo.addActionListener(e -> {
             if (!updatingUi) {
                 loadPreviewSample((PreviewMode) previewModeCombo.getSelectedItem());
@@ -751,15 +798,45 @@ public class SqlFormatterSettingsPanel {
         }
     }
 
+    private void refreshDependentAdvancedRows() {
+        if (advancedSettingsTable.isEditing() && advancedSettingsTable.getCellEditor() != null) {
+            int editingRow = advancedSettingsTable.getEditingRow();
+            if (editingRow >= 0 && editingRow < advancedTableModel.getRowCount()
+                && !isAdvancedSettingEnabled(advancedTableModel.getSettingAt(editingRow))) {
+                advancedSettingsTable.getCellEditor().cancelCellEditing();
+            }
+        }
+        advancedSettingsTable.repaint();
+    }
+
     private boolean isAdvancedSettingEnabled(AdvancedSettingId id) {
         if (!enableSqlFormatCheckBox.isSelected()) {
             return false;
         }
-        return true;
+        return switch (id) {
+            case DYNAMIC_TAG_ALIGNMENT, BRANCH_TAG_BODY_INDENT, CONTAINER_TAG_BODY_INDENT ->
+                formatDynamicTagsCheckBox.isSelected();
+            case ANNOTATION_SQL_STYLE ->
+                formatAnnotationSqlCheckBox.isSelected();
+            default -> true;
+        };
     }
 
     private @Nullable String getAdvancedDisabledReason(AdvancedSettingId id) {
-        return null;
+        if (!enableSqlFormatCheckBox.isSelected()) {
+            return MybatisXBundle.message("sqlFormatter.advanced.disabled.formatterDisabled");
+        }
+        return switch (id) {
+            case DYNAMIC_TAG_ALIGNMENT, BRANCH_TAG_BODY_INDENT, CONTAINER_TAG_BODY_INDENT ->
+                formatDynamicTagsCheckBox.isSelected()
+                    ? null
+                    : MybatisXBundle.message("sqlFormatter.advanced.disabled.dynamicTagsOff");
+            case ANNOTATION_SQL_STYLE ->
+                formatAnnotationSqlCheckBox.isSelected()
+                    ? null
+                    : MybatisXBundle.message("sqlFormatter.advanced.disabled.annotationSqlOff");
+            default -> null;
+        };
     }
 
     private void updateIndentSizeLabel() {
@@ -778,6 +855,7 @@ public class SqlFormatterSettingsPanel {
             refreshDialectCombo(getSelectedDialect());
             refreshPreviewHighlighters();
             updatePreview();
+            notifyDialectChanged();
         }
     }
 
@@ -799,6 +877,7 @@ public class SqlFormatterSettingsPanel {
             refreshDialectCombo(getSelectedDialect());
             refreshPreviewHighlighters();
             updatePreview();
+            notifyDialectChanged();
         }
     }
 
@@ -823,6 +902,13 @@ public class SqlFormatterSettingsPanel {
         refreshDialectCombo(getSelectedDialect());
         refreshPreviewHighlighters();
         updatePreview();
+        notifyDialectChanged();
+    }
+
+    private void notifyDialectChanged() {
+        if (onDialectChanged != null) {
+            onDialectChanged.accept(getSelectedDialect(), SettingsSessionContext.deepCopyCustomDialects(customDialects));
+        }
     }
 
     private void refreshDialectCombo(String selected) {
@@ -1935,117 +2021,6 @@ public class SqlFormatterSettingsPanel {
 
         private String safeStr(String s) {
             return s == null ? "" : s;
-        }
-    }
-
-    private static final class CustomDialectEditorDialog extends DialogWrapper {
-        private final JBTextField nameField = new JBTextField();
-        private final JBTextField extendsField = new JBTextField();
-        private final JBTextField idQuoteField = new JBTextField();
-        private final JBTextField strQuoteField = new JBTextField();
-        private final JBTextField extraKeywordsField = new JBTextField();
-        private final JBTextField extraFunctionsField = new JBTextField();
-        private final java.util.Set<String> knownDialects;
-
-        CustomDialectEditorDialog(JComponent parent,
-                                  @Nullable String name,
-                                  @Nullable CustomDialectConfig existing,
-                                  java.util.Set<String> knownDialects) {
-            super(parent, true);
-            this.knownDialects = knownDialects == null ? java.util.Set.of() : knownDialects;
-            setTitle(MybatisXBundle.message(name == null
-                ? "sqlFormatter.customDialect.dialog.addTitle"
-                : "sqlFormatter.customDialect.dialog.editTitle"));
-            setOKButtonText(MybatisXBundle.message("common.button.ok"));
-            setCancelButtonText(MybatisXBundle.message("common.button.cancel"));
-            if (name != null) {
-                nameField.setText(name);
-            }
-            if (existing != null) {
-                extendsField.setText(existing.getExtendsDialect() == null ? "" : existing.getExtendsDialect());
-                idQuoteField.setText(existing.getIdentifierQuote() == null ? "" : existing.getIdentifierQuote());
-                strQuoteField.setText(existing.getStringQuote() == null ? "" : existing.getStringQuote());
-                extraKeywordsField.setText(String.join(", ", existing.getExtraKeywords()));
-                extraFunctionsField.setText(String.join(", ", existing.getExtraFunctions()));
-            } else {
-                extendsField.setText("ansi");
-            }
-            init();
-        }
-
-        @Override
-        protected @Nullable JComponent createCenterPanel() {
-            JPanel panel = FormBuilder.createFormBuilder()
-                .addLabeledComponent(MybatisXBundle.message("sqlFormatter.customDialect.dialog.name"), nameField)
-                .addLabeledComponent(MybatisXBundle.message("sqlFormatter.customDialect.dialog.extends"), extendsField)
-                .addLabeledComponent(MybatisXBundle.message("sqlFormatter.customDialect.dialog.idQuote"), idQuoteField)
-                .addLabeledComponent(MybatisXBundle.message("sqlFormatter.customDialect.dialog.strQuote"), strQuoteField)
-                .addLabeledComponent(MybatisXBundle.message("sqlFormatter.customDialect.dialog.extraKeywords"), extraKeywordsField)
-                .addLabeledComponent(MybatisXBundle.message("sqlFormatter.customDialect.dialog.extraFunctions"), extraFunctionsField)
-                .getPanel();
-            panel.setPreferredSize(new Dimension(440, 210));
-            return panel;
-        }
-
-        @Override
-        protected @Nullable ValidationInfo doValidate() {
-            String name = nameField.getText() == null ? "" : nameField.getText().trim();
-            if (name.isEmpty()) {
-                return new ValidationInfo(MybatisXBundle.message("sqlFormatter.customDialect.dialog.nameEmpty"), nameField);
-            }
-            String parentDialect = extendsField.getText() == null ? "" : extendsField.getText().trim();
-            if (!parentDialect.isEmpty()) {
-                if (parentDialect.equalsIgnoreCase(name)) {
-                    return new ValidationInfo(MybatisXBundle.message("sqlFormatter.customDialect.dialog.extendsSelf"), extendsField);
-                }
-                if (!knownDialects.contains(parentDialect.toLowerCase(Locale.ROOT))) {
-                    return new ValidationInfo(
-                        MybatisXBundle.message("sqlFormatter.customDialect.dialog.extendsUnknown", parentDialect),
-                        extendsField
-                    );
-                }
-            }
-            String idQuote = idQuoteField.getText() == null ? "" : idQuoteField.getText().trim();
-            if (!idQuote.isEmpty() && idQuote.length() != 1 && !"[]".equals(idQuote)) {
-                return new ValidationInfo(MybatisXBundle.message("sqlFormatter.customDialect.dialog.quoteInvalid"), idQuoteField);
-            }
-            String strQuote = strQuoteField.getText() == null ? "" : strQuoteField.getText().trim();
-            if (!strQuote.isEmpty() && strQuote.length() != 1) {
-                return new ValidationInfo(MybatisXBundle.message("sqlFormatter.customDialect.dialog.quoteInvalid"), strQuoteField);
-            }
-            return null;
-        }
-
-        String getDialectName() {
-            return nameField.getText().trim();
-        }
-
-        CustomDialectConfig toCustomDialectConfig() {
-            CustomDialectConfig cfg = new CustomDialectConfig();
-            if (!extendsField.getText().isBlank()) {
-                cfg.setExtendsDialect(extendsField.getText().trim());
-            }
-            if (!idQuoteField.getText().isBlank()) {
-                cfg.setIdentifierQuote(idQuoteField.getText().trim());
-            }
-            if (!strQuoteField.getText().isBlank()) {
-                cfg.setStringQuote(strQuoteField.getText().trim());
-            }
-            cfg.setExtraKeywords(parseCommaList(extraKeywordsField.getText()));
-            cfg.setExtraFunctions(parseCommaList(extraFunctionsField.getText()));
-            return cfg;
-        }
-
-        private static List<String> parseCommaList(String text) {
-            List<String> list = new ArrayList<>();
-            if (text == null || text.isBlank()) {
-                return list;
-            }
-            Arrays.stream(text.split(","))
-                .map(String::trim)
-                .filter(s -> !s.isEmpty())
-                .forEach(list::add);
-            return list;
         }
     }
 }

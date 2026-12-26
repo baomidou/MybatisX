@@ -18,7 +18,6 @@ import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 import javax.swing.JButton;
 import javax.swing.JCheckBox;
 import javax.swing.JTabbedPane;
-import javax.swing.border.TitledBorder;
 import javax.swing.table.TableModel;
 import java.io.IOException;
 import java.io.InputStream;
@@ -140,7 +139,9 @@ public class MybatisXLocalizationTest extends LightJavaCodeInsightFixtureTestCas
             assertEquals("JPA Optional 模式", form.jpaOptionalLabel.getText());
             assertEquals("开", form.jpaOptionalOnRadioButton.getText());
             assertEquals("关", form.jpaOptionalOffRadioButton.getText());
-            assertEquals("新建 Mapper 方法匹配关键字", ((TitledBorder) form.mainPanel.getBorder()).getTitle());
+            assertEquals("常规与外观", form.generalSeparator.getText());
+            assertEquals("新建 Mapper 方法匹配关键字", form.patternsSeparator.getText());
+            assertEquals("SmartJPA 补全与生成", form.smartJpaSeparator.getText());
 
             // Apply persists selection and updates open SqlFormatterConfigurable & actions
             mainConfigurable.apply();
@@ -274,16 +275,26 @@ public class MybatisXLocalizationTest extends LightJavaCodeInsightFixtureTestCas
         var rootConfigurables = ConfigurableExtensionPointUtil.getConfigurables(getProject(), true);
 
         settings.setLanguageOption(PluginLanguage.CHINESE);
+        assertEquals("数据源与查询", findConfigurableDisplayName(rootConfigurables, "mybatisx.dataSourceQuery"));
+        assertEquals("SQL 语言与编辑", findConfigurableDisplayName(rootConfigurables, "mybatisx.sqlLanguage"));
+        assertEquals("代码生成", findConfigurableDisplayName(rootConfigurables, "mybatisx.codeGeneration"));
         assertEquals("SQL 格式化", findConfigurableDisplayName(rootConfigurables, "mybatisx.sqlFormatter"));
         assertEquals("SQL 着色与校验", findConfigurableDisplayName(rootConfigurables, "mybatisx.sqlHighlighting"));
         assertEquals("数据源配置", findConfigurableDisplayName(rootConfigurables, "mybatisx.dataSources"));
+        assertEquals("结果复制 / 提取器", findConfigurableDisplayName(rootConfigurables, "mybatisx.dataExtractor"));
+        assertEquals("Excel 导出", findConfigurableDisplayName(rootConfigurables, "mybatisx.excelExport"));
         assertEquals("模板设置", findConfigurableDisplayName(rootConfigurables, "mybatisx.templateSettings"));
         assertEquals("类型映射设置", findConfigurableDisplayName(rootConfigurables, "mybatisx.typeMappingSettings"));
 
         settings.setLanguageOption(PluginLanguage.ENGLISH);
+        assertEquals("Data Sources & Query", findConfigurableDisplayName(rootConfigurables, "mybatisx.dataSourceQuery"));
+        assertEquals("SQL Language & Editing", findConfigurableDisplayName(rootConfigurables, "mybatisx.sqlLanguage"));
+        assertEquals("Code Generation", findConfigurableDisplayName(rootConfigurables, "mybatisx.codeGeneration"));
         assertEquals("SQL Formatter", findConfigurableDisplayName(rootConfigurables, "mybatisx.sqlFormatter"));
         assertEquals("SQL Highlighting & Validation", findConfigurableDisplayName(rootConfigurables, "mybatisx.sqlHighlighting"));
         assertEquals("Data Sources", findConfigurableDisplayName(rootConfigurables, "mybatisx.dataSources"));
+        assertEquals("Result Copy / Extractors", findConfigurableDisplayName(rootConfigurables, "mybatisx.dataExtractor"));
+        assertEquals("Excel Export", findConfigurableDisplayName(rootConfigurables, "mybatisx.excelExport"));
         assertEquals("Templates Settings", findConfigurableDisplayName(rootConfigurables, "mybatisx.templateSettings"));
         assertEquals("Type Mapping Settings", findConfigurableDisplayName(rootConfigurables, "mybatisx.typeMappingSettings"));
     }

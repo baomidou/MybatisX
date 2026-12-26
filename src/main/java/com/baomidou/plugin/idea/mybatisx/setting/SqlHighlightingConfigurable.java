@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.setting;
 
+import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.XmlComparisonFixStrategy;
@@ -24,11 +25,18 @@ public class SqlHighlightingConfigurable implements SearchableConfigurable {
     public static final String ID = "mybatisx.sqlHighlighting";
 
     private final MybatisXSettings settings;
+    private final @Nullable SettingsSessionContext sessionContext;
     private SqlHighlightingSettingsPanel panel;
     private Runnable languageChangeListener;
+    private SettingsSessionContext.SqlDialectDraftListener dialectDraftListener;
 
     public SqlHighlightingConfigurable() {
+        this(null);
+    }
+
+    public SqlHighlightingConfigurable(@Nullable SettingsSessionContext sessionContext) {
         this.settings = MybatisXSettings.getInstance();
+        this.sessionContext = sessionContext;
     }
 
     @Override
@@ -54,8 +62,19 @@ public class SqlHighlightingConfigurable implements SearchableConfigurable {
             };
             settings.addLanguageChangeListener(languageChangeListener);
         }
+        if (sessionContext != null && dialectDraftListener == null) {
+            dialectDraftListener = (dialect, custom, source) -> {
+                if (panel != null) {
+                    panel.updateInheritedDialect(dialect, custom);
+                }
+            };
+            sessionContext.addSqlDialectListener(dialectDraftListener);
+        }
         panel.applyTexts();
         panel.loadFrom(settings);
+        if (sessionContext != null) {
+            panel.updateInheritedDialect(sessionContext.getSqlDialectDraft(), sessionContext.getCustomDialectsDraftCopy());
+        }
         return panel.getRootPanel();
     }
 
@@ -67,6 +86,7 @@ public class SqlHighlightingConfigurable implements SearchableConfigurable {
         return panel.getSqlHighlightingMode() != settings.getSqlHighlightingModeOption()
             || panel.isHighlightStandaloneSqlFiles() != settings.isSqlHighlightStandaloneSqlFiles()
             || panel.getSqlValidationMode() != settings.getSqlValidationModeOption()
+            || panel.isValidateTagSqlSyntax() != MybatisXDataSourceState.isValidateTagSqlSyntaxSafe()
             || panel.getXmlComparisonFixStrategy() != settings.getXmlComparisonFixStrategyOption()
             || !Objects.equals(panel.getSelectedAnalysisDialect(), normalizeDialect(settings.getSqlAnalysisDialect()));
     }
@@ -79,12 +99,14 @@ public class SqlHighlightingConfigurable implements SearchableConfigurable {
         SqlHighlightingMode prevHighlight = settings.getSqlHighlightingModeOption();
         boolean prevStandalone = settings.isSqlHighlightStandaloneSqlFiles();
         SqlValidationMode prevValidation = settings.getSqlValidationModeOption();
+        boolean prevValidateTagSql = MybatisXDataSourceState.isValidateTagSqlSyntaxSafe();
         XmlComparisonFixStrategy prevFixStrategy = settings.getXmlComparisonFixStrategyOption();
         String prevDialect = normalizeDialect(settings.getSqlAnalysisDialect());
 
         SqlHighlightingMode nextHighlight = panel.getSqlHighlightingMode();
         boolean nextStandalone = panel.isHighlightStandaloneSqlFiles();
         SqlValidationMode nextValidation = panel.getSqlValidationMode();
+        boolean nextValidateTagSql = panel.isValidateTagSqlSyntax();
         XmlComparisonFixStrategy nextFixStrategy = panel.getXmlComparisonFixStrategy();
         String nextDialect = panel.getSelectedAnalysisDialect();
 
@@ -94,9 +116,16 @@ public class SqlHighlightingConfigurable implements SearchableConfigurable {
         settings.setXmlComparisonFixStrategyOption(nextFixStrategy);
         settings.setSqlAnalysisDialect(nextDialect.isEmpty() ? null : nextDialect);
 
+        boolean tagValidationChanged = prevValidateTagSql != nextValidateTagSql;
+        if (tagValidationChanged) {
+            MybatisXDataSourceState dsState = MybatisXDataSourceState.getInstance();
+            dsState.setValidateTagSqlSyntax(nextValidateTagSql);
+            dsState.notifyChanged();
+        }
+
         boolean highlightChanged = prevHighlight != nextHighlight || prevStandalone != nextStandalone;
         boolean dialectChanged = !Objects.equals(prevDialect, nextDialect);
-        boolean validationChanged = prevValidation != nextValidation || prevFixStrategy != nextFixStrategy;
+        boolean validationChanged = prevValidation != nextValidation || prevFixStrategy != nextFixStrategy || tagValidationChanged;
         if (highlightChanged || dialectChanged || validationChanged) {
             SqlLanguageResolver.invalidateAndRefreshEditors(highlightChanged || dialectChanged);
         }
@@ -107,6 +136,9 @@ public class SqlHighlightingConfigurable implements SearchableConfigurable {
         if (panel != null) {
             panel.applyTexts();
             panel.loadFrom(settings);
+            if (sessionContext != null) {
+                panel.updateInheritedDialect(sessionContext.getSqlDialectDraft(), sessionContext.getCustomDialectsDraftCopy());
+            }
         }
     }
 
@@ -115,6 +147,10 @@ public class SqlHighlightingConfigurable implements SearchableConfigurable {
         if (languageChangeListener != null) {
             settings.removeLanguageChangeListener(languageChangeListener);
             languageChangeListener = null;
+        }
+        if (sessionContext != null && dialectDraftListener != null) {
+            sessionContext.removeSqlDialectListener(dialectDraftListener);
+            dialectDraftListener = null;
         }
         if (panel != null) {
             panel.dispose();

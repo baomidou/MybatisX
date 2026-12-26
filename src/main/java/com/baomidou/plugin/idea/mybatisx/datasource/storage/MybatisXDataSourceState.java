@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.datasource.storage;
 
+import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DbmsType;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.MybatisXDataSourceConfig;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.UrlParamEntry;
@@ -39,6 +40,8 @@ public final class MybatisXDataSourceState implements PersistentStateComponent<M
     private List<DbmsDefaultUrlParams> customDefaultUrlParams = new ArrayList<>();
     private String customDriverDownloadRepoUrl = "";
     private String customDriversDir = "";
+    private String dataSourceProviderMode = "";
+    private boolean validateTagSqlSyntax = true;
     private boolean showInUltimateWhenDatabasePluginPresent = true;
 
     @Transient
@@ -156,6 +159,42 @@ public final class MybatisXDataSourceState implements PersistentStateComponent<M
 
     public void setCustomDriversDir(@Nullable String customDriversDir) {
         this.customDriversDir = customDriversDir == null ? "" : customDriversDir.trim();
+    }
+
+    public @NotNull String getDataSourceProviderMode() {
+        return dataSourceProviderMode == null ? "" : dataSourceProviderMode;
+    }
+
+    public void setDataSourceProviderMode(@Nullable String dataSourceProviderMode) {
+        this.dataSourceProviderMode = dataSourceProviderMode == null ? "" : dataSourceProviderMode.trim();
+    }
+
+    public @NotNull DataSourceProviderMode resolveProviderMode(boolean databasePluginAvailable) {
+        return DataSourceProviderMode.resolveEffective(dataSourceProviderMode, databasePluginAvailable);
+    }
+
+    public void setProviderMode(@Nullable DataSourceProviderMode mode) {
+        this.dataSourceProviderMode = mode == null ? "" : mode.name();
+    }
+
+    public boolean isValidateTagSqlSyntax() {
+        return validateTagSqlSyntax;
+    }
+
+    public void setValidateTagSqlSyntax(boolean validateTagSqlSyntax) {
+        this.validateTagSqlSyntax = validateTagSqlSyntax;
+    }
+
+    public static boolean isValidateTagSqlSyntaxSafe() {
+        if (ApplicationManager.getApplication() == null) {
+            return true;
+        }
+        try {
+            MybatisXDataSourceState state = getInstance();
+            return state == null || state.isValidateTagSqlSyntax();
+        } catch (RuntimeException ignored) {
+            return true;
+        }
     }
 
     public boolean isShowInUltimateWhenDatabasePluginPresent() {

@@ -5,6 +5,7 @@ import com.baomidou.plugin.idea.mybatisx.datasource.driver.JdbcDriverManager.Dri
 import com.baomidou.plugin.idea.mybatisx.datasource.exec.StandaloneConnectionManager;
 import com.baomidou.plugin.idea.mybatisx.datasource.exec.StandaloneConnectionManager.ConnectionTestResult;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.AuthType;
+import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DbmsType;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.JdbcUrlComposer;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.MybatisXDataSourceConfig;
@@ -22,6 +23,8 @@ import com.baomidou.plugin.idea.mybatisx.datasource.storage.DataSourceSecretStor
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
 import com.baomidou.plugin.idea.mybatisx.datasource.ui.SpringImportDataSourceDialog.ImportedDataSource;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.setting.DataSourceQueryConfigurable;
+import com.baomidou.plugin.idea.mybatisx.setting.SettingsSessionContext;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.DataGripExtractorPaths;
 import com.baomidou.plugin.idea.mybatisx.ui.HelpTutorialButton;
 import com.intellij.icons.AllIcons;
@@ -127,6 +130,8 @@ public final class DataSourceSettingsPanel {
         final String mavenRepo;
         final String driversDir;
         final boolean showInUltimate;
+        final @NotNull DataSourceProviderMode providerMode;
+        final boolean validateTagSqlSyntax;
         final int activeMainTab;
         final int activeDetailTab;
 
@@ -140,14 +145,44 @@ public final class DataSourceSettingsPanel {
                         boolean showInUltimate,
                         int activeMainTab,
                         int activeDetailTab) {
+            this(
+                dataSources,
+                defaultsByDbms,
+                pendingSecrets,
+                deletedIds,
+                selectedDsId,
+                mavenRepo,
+                driversDir,
+                showInUltimate,
+                DataSourceProviderMode.resolveEffective(null, DataGripExtractorPaths.isDatabasePluginAvailable()),
+                true,
+                activeMainTab,
+                activeDetailTab
+            );
+        }
+
+        WorkingSnapshot(@NotNull List<MybatisXDataSourceConfig> dataSources,
+                        @NotNull Map<DbmsType, List<UrlParamEntry>> defaultsByDbms,
+                        @NotNull Map<String, TransientSecrets> pendingSecrets,
+                        @NotNull Set<String> deletedIds,
+                        @Nullable String selectedDsId,
+                        @NotNull String mavenRepo,
+                        @NotNull String driversDir,
+                        boolean showInUltimate,
+                        @NotNull DataSourceProviderMode providerMode,
+                        boolean validateTagSqlSyntax,
+                        int activeMainTab,
+                        int activeDetailTab) {
             this.dataSources = dataSources;
             this.defaultsByDbms = defaultsByDbms;
-            this.pendingSecrets = pendingSecrets;
+            this.pendingSecrets = new LinkedHashMap<>(pendingSecrets);
             this.deletedIds = deletedIds;
             this.selectedDsId = selectedDsId;
             this.mavenRepo = mavenRepo;
             this.driversDir = driversDir;
             this.showInUltimate = showInUltimate;
+            this.providerMode = providerMode;
+            this.validateTagSqlSyntax = validateTagSqlSyntax;
             this.activeMainTab = activeMainTab;
             this.activeDetailTab = activeDetailTab;
         }
@@ -185,11 +220,21 @@ public final class DataSourceSettingsPanel {
 
     // Root & Top Tabs
     private final JPanel rootPanel;
+    private JPanel envBannerPanel;
+    private final SettingsSessionContext.CascadeDisabledBanner cascadeBanner =
+        new SettingsSessionContext.CascadeDisabledBanner(() ->
+            SettingsSessionContext.navigateToConfigurable(getRootPanel(), DataSourceQueryConfigurable.ID)
+        );
+    private @NotNull DataSourceProviderMode activeProviderMode = DataSourceProviderMode.MYBATISX;
+    private boolean cascadeEnabled = true;
     private final JBLabel envBannerIconLabel = new JBLabel(AllIcons.General.Information);
     private final WrappingHintArea envBannerArea = new WrappingHintArea();
     private final JButton openStandaloneButton = new JButton(AllIcons.Nodes.DataTables);
     private final HelpTutorialButton overviewHelpButton =
         new HelpTutorialButton("tutorial.dataSource.overview.title", "tutorial.dataSource.overview.body");
+    private final JBLabel providerModeLabel = new JBLabel();
+    private final ComboBox<DataSourceProviderMode> providerModeCombo = new ComboBox<>(DataSourceProviderMode.values());
+    private final JBCheckBox validateTagSqlSyntaxCheck = new JBCheckBox("", true);
     private final JBTabbedPane mainTabs = new JBTabbedPane();
 
     // Left list of DataSources
@@ -383,7 +428,12 @@ public final class DataSourceSettingsPanel {
         AdaptiveRootPanel root = new AdaptiveRootPanel();
         root.setBorder(JBUI.Borders.empty(4, 6));
         root.setMinimumSize(JBUI.size(MIN_PANEL_WIDTH, MIN_PANEL_HEIGHT));
-        root.add(buildEnvironmentBanner(), BorderLayout.NORTH);
+        JPanel northHeader = new JPanel(new BorderLayout(0, 0));
+        northHeader.setOpaque(false);
+        this.envBannerPanel = buildEnvironmentBanner();
+        northHeader.add(this.envBannerPanel, BorderLayout.NORTH);
+        northHeader.add(this.cascadeBanner.getPanel(), BorderLayout.SOUTH);
+        root.add(northHeader, BorderLayout.NORTH);
 
         mainTabs.addTab("", buildDataSourcesTab());
         mainTabs.addTab("", buildGlobalDefaultsTab());
@@ -436,6 +486,8 @@ public final class DataSourceSettingsPanel {
             mavenRepoField.getText(),
             driversDirField.getText(),
             showInUltimateCheck.isSelected(),
+            getSelectedProviderMode(),
+            validateTagSqlSyntaxCheck.isSelected(),
             mainTabs.getSelectedIndex(),
             detailTabs.getSelectedIndex()
         );
@@ -471,6 +523,8 @@ public final class DataSourceSettingsPanel {
             mavenRepoField.setText(snapshot.mavenRepo);
             driversDirField.setText(snapshot.driversDir);
             showInUltimateCheck.setSelected(snapshot.showInUltimate);
+            providerModeCombo.setSelectedItem(snapshot.providerMode);
+            validateTagSqlSyntaxCheck.setSelected(snapshot.validateTagSqlSyntax);
             defaultParamsDbmsCombo.setSelectedItem(currentDefaultParamsDbms);
             loadDefaultParamsTableFor(currentDefaultParamsDbms);
             testResultLabel.setText("");
@@ -503,6 +557,8 @@ public final class DataSourceSettingsPanel {
             currentEditingDs = null;
             rightCardLayout.show(rightCardPanel, CARD_EMPTY);
         }
+        rootPanel.revalidate();
+        rootPanel.repaint();
     }
 
     private @Nullable Project resolveActiveProject() {
@@ -583,6 +639,17 @@ public final class DataSourceSettingsPanel {
         oracleModeCombo.setRenderer(SimpleListCellRenderer.create("", mode ->
             MybatisXDataSourceConfig.ORACLE_MODE_SID.equals(mode) ? "SID" : "Service Name"
         ));
+
+        providerModeCombo.setRenderer(SimpleListCellRenderer.create("", mode -> {
+            if (mode == null) {
+                return "";
+            }
+            String text = MybatisXBundle.message(mode.getBundleKey());
+            if (mode == DataSourceProviderMode.DATAGRIP && !databasePluginAvailable) {
+                return MybatisXBundle.message("dataSource.providerMode.datagripUnavailable", text);
+            }
+            return text;
+        }));
     }
 
     private void configureFields() {
@@ -647,6 +714,7 @@ public final class DataSourceSettingsPanel {
         configureAdaptiveCombo(proxyTypeCombo);
         configureAdaptiveCombo(proxyPolicyCombo);
         configureAdaptiveCombo(defaultParamsDbmsCombo);
+        configureAdaptiveCombo(providerModeCombo);
 
         configureAdaptiveCheckBox(useCustomUrlCheck);
         configureAdaptiveCheckBox(readOnlyCheck);
@@ -656,6 +724,7 @@ public final class DataSourceSettingsPanel {
         configureAdaptiveCheckBox(proxyAuthCheck);
         configureAdaptiveCheckBox(applyDefaultUrlParamsCheck);
         configureAdaptiveCheckBox(showInUltimateCheck);
+        configureAdaptiveCheckBox(validateTagSqlSyntaxCheck);
 
         envBannerArea.setFont(JBUI.Fonts.smallFont());
         envBannerArea.setForeground(UIUtil.getLabelForeground());
@@ -725,11 +794,42 @@ public final class DataSourceSettingsPanel {
         return banner;
     }
 
+    private JPanel buildProviderModeBar() {
+        JPanel row = new JPanel(new BorderLayout(JBUI.scale(8), 0));
+        row.setBorder(JBUI.Borders.compound(
+            JBUI.Borders.customLine(JBColor.border()),
+            JBUI.Borders.empty(4, 10)
+        ));
+
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0));
+        left.setOpaque(false);
+        providerModeLabel.setLabelFor(providerModeCombo);
+        left.add(providerModeLabel);
+        left.add(providerModeCombo);
+        row.add(left, BorderLayout.WEST);
+
+        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0));
+        right.setOpaque(false);
+        right.add(validateTagSqlSyntaxCheck);
+        row.add(right, BorderLayout.EAST);
+        return row;
+    }
+
+    private @NotNull DataSourceProviderMode getSelectedProviderMode() {
+        Object sel = providerModeCombo.getSelectedItem();
+        if (sel instanceof DataSourceProviderMode mode) {
+            return mode;
+        }
+        return DataSourceProviderMode.resolveEffective(null, databasePluginAvailable);
+    }
+
     private JComponent buildDataSourcesTab() {
         dsList.setVisibleRowCount(8);
         JPanel leftPanel = ToolbarDecorator.createDecorator(dsList)
             .setAddAction(btn -> addNewDataSource())
+            .setAddActionUpdater(e -> cascadeEnabled)
             .setRemoveAction(btn -> removeSelectedDataSource())
+            .setRemoveActionUpdater(e -> cascadeEnabled && dsList.getSelectedValue() != null)
             .addExtraAction(new DumbAwareAction(
                 () -> MybatisXBundle.message("dataSource.action.duplicate"),
                 PlatformIcons.COPY_ICON
@@ -741,7 +841,7 @@ public final class DataSourceSettingsPanel {
 
                 @Override
                 public void update(@NotNull AnActionEvent e) {
-                    e.getPresentation().setEnabled(dsList.getSelectedValue() != null);
+                    e.getPresentation().setEnabled(cascadeEnabled && dsList.getSelectedValue() != null);
                 }
 
                 @Override
@@ -760,7 +860,7 @@ public final class DataSourceSettingsPanel {
 
                 @Override
                 public void update(@NotNull AnActionEvent e) {
-                    e.getPresentation().setEnabled(resolveActiveProject() != null);
+                    e.getPresentation().setEnabled(cascadeEnabled && resolveActiveProject() != null);
                 }
 
                 @Override
@@ -981,7 +1081,9 @@ public final class DataSourceSettingsPanel {
         driverJarsList.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         JPanel jarsPanel = ToolbarDecorator.createDecorator(driverJarsList)
             .setAddAction(btn -> addDriverJarPath())
+            .setAddActionUpdater(e -> cascadeEnabled)
             .setRemoveAction(btn -> removeSelectedDriverJarPath())
+            .setRemoveActionUpdater(e -> cascadeEnabled && driverJarsList.getSelectedIndex() >= 0)
             .disableUpDownActions()
             .createPanel();
         jarsPanel.setPreferredSize(JBUI.size(260, 105));
@@ -1029,9 +1131,6 @@ public final class DataSourceSettingsPanel {
             .addComponent(globalOptionsSeparator)
             .addLabeledComponent(mavenRepoLabel, mavenRepoField)
             .addLabeledComponent(driversDirLabel, driversDirRow);
-        if (databasePluginAvailable) {
-            fb.addComponent(showInUltimateCheck);
-        }
 
         JPanel panel = fb.getPanel();
         panel.setBorder(JBUI.Borders.empty(8, 10));
@@ -1389,7 +1488,15 @@ public final class DataSourceSettingsPanel {
         envBannerArea.setText(MybatisXBundle.message(
             databasePluginAvailable ? "dataSource.env.ultimateMode" : "dataSource.env.communityMode"
         ));
+        openStandaloneButton.setText(MybatisXBundle.message("dataSource.button.openStandalone"));
+        openStandaloneButton.setToolTipText(MybatisXBundle.message("dataSource.tooltip.openStandalone"));
         overviewHelpButton.applyTexts();
+
+        providerModeLabel.setText(MybatisXBundle.message("dataSource.providerMode.label"));
+        providerModeCombo.setToolTipText(MybatisXBundle.message("dataSource.providerMode.tooltip"));
+        providerModeCombo.repaint();
+        validateTagSqlSyntaxCheck.setText(MybatisXBundle.message("dataSource.validateTagSqlSyntax.label"));
+        validateTagSqlSyntaxCheck.setToolTipText(MybatisXBundle.message("dataSource.validateTagSqlSyntax.tooltip"));
 
         mainTabs.setTitleAt(0, MybatisXBundle.message("dataSource.tab.dataSources"));
         mainTabs.setTitleAt(1, MybatisXBundle.message("dataSource.tab.defaultUrlParams"));
@@ -1407,6 +1514,7 @@ public final class DataSourceSettingsPanel {
         groupField.getEmptyText().setText(MybatisXBundle.message("dataSource.field.groupPlaceholder"));
         dbmsLabel.setText(MybatisXBundle.message("dataSource.field.dbms"));
         useCustomUrlCheck.setText(MybatisXBundle.message("dataSource.field.useCustomUrl"));
+        useCustomUrlCheck.setToolTipText(useCustomUrlCheck.getText());
         hostLabel.setText(MybatisXBundle.message("dataSource.field.host"));
         portLabel.setText(MybatisXBundle.message("dataSource.field.port"));
         databaseLabel.setText(MybatisXBundle.message("dataSource.field.database"));
@@ -1420,6 +1528,7 @@ public final class DataSourceSettingsPanel {
         dbPasswordClearButton.setText(MybatisXBundle.message("dataSource.button.clearSecret"));
         passwordPolicyLabel.setText(MybatisXBundle.message("dataSource.field.passwordPolicy"));
         readOnlyCheck.setText(MybatisXBundle.message("dataSource.field.readOnly"));
+        readOnlyCheck.setToolTipText(readOnlyCheck.getText());
         commentLabel.setText(MybatisXBundle.message("dataSource.field.comment"));
         effectiveUrlPreviewLabel.setText(MybatisXBundle.message("dataSource.field.effectiveUrlPreview"));
 
@@ -1445,9 +1554,11 @@ public final class DataSourceSettingsPanel {
         sshKeepAliveLabel.setText(MybatisXBundle.message("dataSource.ssh.keepAlive"));
         sshPolicyLabel.setText(MybatisXBundle.message("dataSource.field.passwordPolicy"));
         sshUseProxyCheck.setText(MybatisXBundle.message("dataSource.ssh.useProxy"));
+        sshUseProxyCheck.setToolTipText(sshUseProxyCheck.getText());
 
         jumpSectionSeparator.setText(MybatisXBundle.message("dataSource.section.jumpHost"));
         jumpEnabledCheck.setText(MybatisXBundle.message("dataSource.jump.enabled"));
+        jumpEnabledCheck.setToolTipText(jumpEnabledCheck.getText());
         jumpHostLabel.setText(MybatisXBundle.message("dataSource.jump.host"));
         jumpPortLabel.setText(MybatisXBundle.message("dataSource.field.port"));
         jumpUserLabel.setText(MybatisXBundle.message("dataSource.jump.username"));
@@ -1470,6 +1581,7 @@ public final class DataSourceSettingsPanel {
         proxyPolicyLabel.setText(MybatisXBundle.message("dataSource.field.passwordPolicy"));
 
         applyDefaultUrlParamsCheck.setText(MybatisXBundle.message("dataSource.urlParams.applyDefaults"));
+        applyDefaultUrlParamsCheck.setToolTipText(applyDefaultUrlParamsCheck.getText());
         dsUrlParamsHintArea.setText(MybatisXBundle.message("dataSource.urlParams.overrideHint"));
         dsUrlParamsPreviewLabel.setText(MybatisXBundle.message("dataSource.field.effectiveUrlPreview"));
         dsUrlParamsTable.applyTexts();
@@ -1497,8 +1609,42 @@ public final class DataSourceSettingsPanel {
         driversDirField.getEmptyText().setText(JdbcDriverManager.getDriversRootDir().toString());
         browseDriversDirButton.setText(MybatisXBundle.message("dataSource.button.browse"));
         showInUltimateCheck.setText(MybatisXBundle.message("dataSource.defaults.showInUltimate"));
+        showInUltimateCheck.setToolTipText(showInUltimateCheck.getText());
 
+        updateCascadeState();
         updatePasswordPlaceholdersForCurrentDs();
+    }
+
+    public void applyProviderMode(@NotNull DataSourceProviderMode mode) {
+        this.activeProviderMode = mode;
+        this.cascadeEnabled = mode == DataSourceProviderMode.MYBATISX;
+        updateCascadeState();
+    }
+
+    public boolean isCascadeEnabled() {
+        return cascadeEnabled;
+    }
+
+    private void updateCascadeState() {
+        boolean disabled = !cascadeEnabled;
+        if (envBannerPanel != null) {
+            envBannerPanel.setVisible(cascadeEnabled);
+        }
+        String msgKey = activeProviderMode == DataSourceProviderMode.DATAGRIP
+            ? "settings.cascade.disabledByDataGrip.dataSources"
+            : "settings.cascade.disabledByNone.dataSources";
+        cascadeBanner.update(
+            disabled,
+            MybatisXBundle.message(msgKey),
+            MybatisXBundle.message("settings.cascade.switchProviderLink")
+        );
+        openStandaloneButton.setEnabled(cascadeEnabled);
+        SettingsSessionContext.setComponentTreeEnabled(mainTabs, cascadeEnabled);
+        if (cascadeEnabled) {
+            updateEditorFieldStates();
+        }
+        rootPanel.revalidate();
+        rootPanel.repaint();
     }
 
     public void resetFromState() {
@@ -1524,6 +1670,8 @@ public final class DataSourceSettingsPanel {
             mavenRepoField.setText(state.getCustomDriverDownloadRepoUrl());
             driversDirField.setText(state.getCustomDriversDir());
             showInUltimateCheck.setSelected(state.isShowInUltimateWhenDatabasePluginPresent());
+            providerModeCombo.setSelectedItem(state.resolveProviderMode(databasePluginAvailable));
+            validateTagSqlSyntaxCheck.setSelected(state.isValidateTagSqlSyntax());
             defaultParamsDbmsCombo.setSelectedItem(currentDefaultParamsDbms);
             loadDefaultParamsTableFor(currentDefaultParamsDbms);
             testResultLabel.setText("");
@@ -1564,7 +1712,7 @@ public final class DataSourceSettingsPanel {
         if (!Objects.equals(driversDirField.getText().trim(), state.getCustomDriversDir())) {
             return true;
         }
-        return databasePluginAvailable && showInUltimateCheck.isSelected() != state.isShowInUltimateWhenDatabasePluginPresent();
+        return false;
     }
 
     public void applyToState() {
@@ -1599,9 +1747,6 @@ public final class DataSourceSettingsPanel {
         state.replaceDefaultUrlParamsMap(workingDefaultsByDbms);
         state.setCustomDriverDownloadRepoUrl(mavenRepoField.getText());
         state.setCustomDriversDir(driversDirField.getText());
-        if (databasePluginAvailable) {
-            state.setShowInUltimateWhenDatabasePluginPresent(showInUltimateCheck.isSelected());
-        }
 
         // Snapshot secret updates & deletions to apply safely off-EDT
         Set<String> idsToDelete = new LinkedHashSet<>(pendingDeletedIds);
@@ -1787,30 +1932,48 @@ public final class DataSourceSettingsPanel {
         }
         commitCurrentDsEditorToModel();
         SpringImportDataSourceDialog dialog = new SpringImportDataSourceDialog(project);
-        if (!dialog.showAndGet()) {
-            return;
-        }
-        List<MybatisXDataSourceConfig> imported = dialog.buildImportedConfigs();
-        if (imported.isEmpty()) {
-            return;
-        }
-        MybatisXDataSourceConfig lastAdded = null;
-        loadingUi = true;
         try {
-            for (MybatisXDataSourceConfig cfg : imported) {
-                cfg.setName(generateUniqueName(cfg.getName()));
-                workingDataSources.add(cfg);
-                dsListModel.addElement(cfg);
-                lastAdded = cfg;
+            if (!dialog.showAndGet()) {
+                return;
+            }
+            List<ImportedDataSource> imported = dialog.buildImportedDataSources();
+            if (imported.isEmpty()) {
+                return;
+            }
+            MybatisXDataSourceConfig lastAdded = null;
+            loadingUi = true;
+            try {
+                for (ImportedDataSource item : imported) {
+                    MybatisXDataSourceConfig cfg = item.config();
+                    cfg.setName(generateUniqueName(cfg.getName()));
+                    workingDataSources.add(cfg);
+                    dsListModel.addElement(cfg);
+                    char[] pwd = item.takePassword();
+                    if (pwd != null && pwd.length > 0) {
+                        try {
+                            TransientSecrets ts = pendingSecretsByDsId.computeIfAbsent(cfg.getId(), k -> new TransientSecrets());
+                            ts.put(SecretKind.DB_PASSWORD, pwd);
+                        } finally {
+                            Arrays.fill(pwd, '\0');
+                        }
+                    }
+                    item.wipe();
+                    lastAdded = cfg;
+                }
+                if (lastAdded != null) {
+                    dsList.setSelectedValue(lastAdded, true);
+                }
+            } finally {
+                loadingUi = false;
+                for (ImportedDataSource item : imported) {
+                    item.wipe();
+                }
             }
             if (lastAdded != null) {
-                dsList.setSelectedValue(lastAdded, true);
+                loadSelectedDsIntoEditor();
             }
         } finally {
-            loadingUi = false;
-        }
-        if (lastAdded != null) {
-            loadSelectedDsIntoEditor();
+            dialog.wipeSecrets();
         }
     }
 
@@ -1982,6 +2145,10 @@ public final class DataSourceSettingsPanel {
     }
 
     private void updateEditorFieldStates() {
+        if (!cascadeEnabled) {
+            SettingsSessionContext.setComponentTreeEnabled(mainTabs, false);
+            return;
+        }
         MybatisXDataSourceConfig ds = currentEditingDs;
         if (ds == null) {
             return;
@@ -2062,7 +2229,9 @@ public final class DataSourceSettingsPanel {
         MybatisXDataSourceConfig ds = currentEditingDs;
         if (ds == null) {
             effectiveUrlPreviewField.setText("");
+            effectiveUrlPreviewField.setToolTipText(null);
             dsUrlParamsPreviewField.setText("");
+            dsUrlParamsPreviewField.setToolTipText(null);
             urlSanitizeHintArea.setVisible(false);
             return;
         }
@@ -2070,8 +2239,10 @@ public final class DataSourceSettingsPanel {
         String masked = JdbcUrlComposer.composeMaskedDisplayUrl(ds, defaults);
         effectiveUrlPreviewField.setText(masked);
         effectiveUrlPreviewField.setCaretPosition(0);
+        effectiveUrlPreviewField.setToolTipText(masked.isEmpty() ? null : masked);
         dsUrlParamsPreviewField.setText(masked);
         dsUrlParamsPreviewField.setCaretPosition(0);
+        dsUrlParamsPreviewField.setToolTipText(masked.isEmpty() ? null : masked);
 
         boolean urlHasRawSecret = ds.isUseCustomUrl()
             && SecretMasker.extractAndStripUrlSecrets(ds.getCustomJdbcUrl()).hadSecrets();
@@ -2175,15 +2346,19 @@ public final class DataSourceSettingsPanel {
                 if (res.found()) {
                     driverStatusLabel.setForeground(SUCCESS_FG);
                     driverStatusLabel.setIcon(AllIcons.General.InspectionsOK);
-                    driverStatusLabel.setText(MybatisXBundle.message(
+                    String text = MybatisXBundle.message(
                         "dataSource.driver.found",
                         formatDriverSource(res.source()),
                         res.detail() != null ? res.detail() : ""
-                    ));
+                    );
+                    driverStatusLabel.setText(text);
+                    driverStatusLabel.setToolTipText(text);
                 } else {
                     driverStatusLabel.setForeground(WARN_FG);
                     driverStatusLabel.setIcon(AllIcons.General.Warning);
-                    driverStatusLabel.setText(MybatisXBundle.message("dataSource.driver.notFound"));
+                    String text = MybatisXBundle.message("dataSource.driver.notFound");
+                    driverStatusLabel.setText(text);
+                    driverStatusLabel.setToolTipText(text);
                 }
             }, ModalityState.any());
         });
@@ -2217,9 +2392,11 @@ public final class DataSourceSettingsPanel {
                     downloadDriverButton.setEnabled(true);
                     driverStatusLabel.setIcon(AllIcons.General.InspectionsOK);
                     driverStatusLabel.setForeground(SUCCESS_FG);
-                    driverStatusLabel.setText(MybatisXBundle.message(
+                    String text = MybatisXBundle.message(
                         "dataSource.driver.downloadSuccess", downloaded.getFileName().toString()
-                    ));
+                    );
+                    driverStatusLabel.setText(text);
+                    driverStatusLabel.setToolTipText(text);
                 }, ModalityState.any());
             } catch (Exception ex) {
                 String err = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
@@ -2228,7 +2405,9 @@ public final class DataSourceSettingsPanel {
                     downloadDriverButton.setEnabled(dbms.supportsAutoDownload());
                     driverStatusLabel.setIcon(AllIcons.General.Error);
                     driverStatusLabel.setForeground(ERROR_FG);
-                    driverStatusLabel.setText(MybatisXBundle.message("dataSource.driver.downloadFailed", err));
+                    String text = MybatisXBundle.message("dataSource.driver.downloadFailed", err);
+                    driverStatusLabel.setText(text);
+                    driverStatusLabel.setToolTipText(text);
                 }, ModalityState.any());
             }
         });
@@ -2351,6 +2530,7 @@ public final class DataSourceSettingsPanel {
         String preview = JdbcUrlComposer.buildSamplePreviewUrl(currentDefaultParamsDbms, params);
         defaultParamsPreviewField.setText(preview);
         defaultParamsPreviewField.setCaretPosition(0);
+        defaultParamsPreviewField.setToolTipText(preview.isEmpty() ? null : preview);
     }
 
     private void clearAllPasswordInputs() {

@@ -1,7 +1,9 @@
 package com.baomidou.plugin.idea.mybatisx.sqlconvert.db;
 
 import com.baomidou.plugin.idea.mybatisx.datasource.exec.MybatisXStandaloneSqlExecutionBridge;
+import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaMetadata;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.project.Project;
 import org.jetbrains.annotations.NotNull;
@@ -9,7 +11,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collection;
-import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
@@ -27,7 +28,6 @@ import java.util.function.Consumer;
 public final class CompositeSqlExecutionBridge implements SqlExecutionBridge, Disposable {
 
     public static final String STANDALONE_ID_PREFIX = "mybatisx:";
-    private static final String STANDALONE_GROUP_PREFIX = "MyBatisX";
 
     private final Project project;
     private final MybatisXStandaloneSqlExecutionBridge standaloneBridge;
@@ -63,43 +63,55 @@ public final class CompositeSqlExecutionBridge implements SqlExecutionBridge, Di
     }
 
     @Override
+    public @NotNull DataSourceProviderMode getProviderMode() {
+        return resolveActiveProviderMode(ideBridge() != null);
+    }
+
+    @Override
+    public boolean supportsInlineExecution() {
+        return getProviderMode() == DataSourceProviderMode.MYBATISX;
+    }
+
+    @Override
     public boolean supportsOpenInConsole(@NotNull String dataSourceId) {
-        return ideBridge() != null && !isStandaloneId(dataSourceId);
+        return getProviderMode() == DataSourceProviderMode.DATAGRIP
+            && ideBridge() != null
+            && !isStandaloneId(dataSourceId);
     }
 
     @Override
     public @NotNull List<DataSourceDescriptor> listDataSources() {
-        List<DataSourceDescriptor> combined = new ArrayList<>();
         IdeDatabaseSqlExecutionBridge ide = ideBridge();
-        if (ide != null) {
-            combined.addAll(ide.listDataSources());
+        DataSourceProviderMode mode = resolveActiveProviderMode(ide != null);
+        if (mode == DataSourceProviderMode.NONE) {
+            return List.of();
         }
+        if (mode == DataSourceProviderMode.DATAGRIP) {
+            return ide != null ? ide.listDataSources() : List.of();
+        }
+        List<DataSourceDescriptor> standaloneList = standaloneBridge.listDataSources();
+        List<DataSourceDescriptor> wrapped = new ArrayList<>(standaloneList.size());
+        for (DataSourceDescriptor ds : standaloneList) {
+            wrapped.add(new DataSourceDescriptor(
+                STANDALONE_ID_PREFIX + ds.id(),
+                ds.name(),
+                ds.dbmsName(),
+                ds.url(),
+                ds.readOnly(),
+                ds.icon(),
+                ds.groupPath(),
+                ds.schemas()
+            ));
+        }
+        return wrapped;
+    }
 
-        boolean includeStandalone = ide == null
-            || MybatisXDataSourceState.getInstance().isShowInUltimateWhenDatabasePluginPresent();
-        if (includeStandalone) {
-            List<DataSourceDescriptor> standaloneList = standaloneBridge.listDataSources();
-            boolean prefixGroup = ide != null && !combined.isEmpty();
-            for (DataSourceDescriptor ds : standaloneList) {
-                String groupPath = ds.groupPath();
-                if (prefixGroup) {
-                    groupPath = (groupPath == null || groupPath.isBlank())
-                        ? STANDALONE_GROUP_PREFIX
-                        : STANDALONE_GROUP_PREFIX + "/" + groupPath;
-                }
-                combined.add(new DataSourceDescriptor(
-                    STANDALONE_ID_PREFIX + ds.id(),
-                    ds.name(),
-                    ds.dbmsName(),
-                    ds.url(),
-                    ds.readOnly(),
-                    ds.icon(),
-                    groupPath,
-                    ds.schemas()
-                ));
-            }
+    private static @NotNull DataSourceProviderMode resolveActiveProviderMode(boolean databasePluginAvailable) {
+        try {
+            return MybatisXDataSourceState.getInstance().resolveProviderMode(databasePluginAvailable);
+        } catch (Throwable ignored) {
+            return databasePluginAvailable ? DataSourceProviderMode.DATAGRIP : DataSourceProviderMode.MYBATISX;
         }
-        return combined;
     }
 
     @Override
@@ -142,24 +154,57 @@ public final class CompositeSqlExecutionBridge implements SqlExecutionBridge, Di
 
     @Override
     public @NotNull Map<String, Map<String, Integer>> matchTablesByDataSource(@NotNull Collection<String> tableNames) {
-        Map<String, Map<String, Integer>> merged = new LinkedHashMap<>();
         IdeDatabaseSqlExecutionBridge ide = ideBridge();
-        if (ide != null) {
-            merged.putAll(ide.matchTablesByDataSource(tableNames));
+        DataSourceProviderMode mode = resolveActiveProviderMode(ide != null);
+        if (mode == DataSourceProviderMode.NONE) {
+            return Map.of();
         }
-        boolean includeStandalone = ide == null
-            || MybatisXDataSourceState.getInstance().isShowInUltimateWhenDatabasePluginPresent();
-        if (includeStandalone) {
-            merged.putAll(standaloneBridge.getMetadataCache().matchTablesByDataSource(tableNames, STANDALONE_ID_PREFIX));
+        if (mode == DataSourceProviderMode.DATAGRIP) {
+            return ide != null ? ide.matchTablesByDataSource(tableNames) : Map.of();
         }
-        return merged;
+        return standaloneBridge.getMetadataCache().matchTablesByDataSource(tableNames, STANDALONE_ID_PREFIX);
     }
 
     @Override
     public void triggerMetadataRefresh(@NotNull String dataSourceId, @Nullable Runnable onRefreshed) {
+        triggerMetadataRefresh(dataSourceId, null, false, onRefreshed);
+    }
+
+    @Override
+    public void triggerMetadataRefresh(@NotNull String dataSourceId,
+                                       @Nullable String schemaKey,
+                                       boolean force,
+                                       @Nullable Runnable onRefreshed) {
         if (isStandaloneId(dataSourceId)) {
-            standaloneBridge.triggerMetadataRefresh(stripStandalonePrefix(dataSourceId), onRefreshed);
+            standaloneBridge.triggerMetadataRefresh(stripStandalonePrefix(dataSourceId), schemaKey, force, onRefreshed);
         }
+    }
+
+    @Override
+    public boolean isMetadataRefreshing(@NotNull String dataSourceId) {
+        if (isStandaloneId(dataSourceId)) {
+            return standaloneBridge.isMetadataRefreshing(stripStandalonePrefix(dataSourceId));
+        }
+        return false;
+    }
+
+    @Override
+    public int getLoadedTableCount(@NotNull String dataSourceId, @Nullable String schemaKey) {
+        if (isStandaloneId(dataSourceId)) {
+            return standaloneBridge.getLoadedTableCount(stripStandalonePrefix(dataSourceId), schemaKey);
+        }
+        IdeDatabaseSqlExecutionBridge ide = ideBridge();
+        return ide != null ? ide.getLoadedTableCount(dataSourceId, schemaKey) : 0;
+    }
+
+    @Override
+    public @NotNull SqlSchemaMetadata resolveSchemaMetadata(@NotNull String dataSourceId,
+                                                            @Nullable String schemaKey) {
+        if (isStandaloneId(dataSourceId)) {
+            return standaloneBridge.resolveSchemaMetadata(stripStandalonePrefix(dataSourceId), schemaKey);
+        }
+        IdeDatabaseSqlExecutionBridge ide = ideBridge();
+        return ide != null ? ide.resolveSchemaMetadata(dataSourceId, schemaKey) : SqlSchemaMetadata.EMPTY;
     }
 
     @Override
@@ -174,6 +219,9 @@ public final class CompositeSqlExecutionBridge implements SqlExecutionBridge, Di
     @Override
     public @NotNull SqlExecutionOutcome executeSql(@NotNull SqlExecutionRequest request,
                                                    @Nullable Consumer<Runnable> cancelHookRegistrar) {
+        if (getProviderMode() == DataSourceProviderMode.NONE) {
+            return SqlExecutionOutcome.failure("DataSource is disabled in MyBatisX settings.", 0);
+        }
         if (isStandaloneId(request.dataSourceId())) {
             SqlExecutionRequest unwrapped = new SqlExecutionRequest(
                 stripStandalonePrefix(request.dataSourceId()),

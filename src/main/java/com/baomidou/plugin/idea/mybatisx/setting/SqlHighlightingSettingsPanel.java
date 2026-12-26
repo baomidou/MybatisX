@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.setting;
 
+import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode;
@@ -165,6 +166,9 @@ public class SqlHighlightingSettingsPanel {
     private final TitledSeparator validationSeparator = new TitledSeparator();
     private final JBLabel validationModeLabel = new JBLabel();
     private final ComboBox<SqlValidationMode> validationModeCombo = new ComboBox<>(SqlValidationMode.values());
+    private final JBCheckBox validateTagSqlSyntaxCheckBox = new JBCheckBox("", true);
+
+    private final TitledSeparator xmlInspectionSeparator = new TitledSeparator();
     private final JBLabel xmlComparisonFixStrategyLabel = new JBLabel();
     private final ComboBox<XmlComparisonFixStrategy> xmlComparisonFixStrategyCombo = new ComboBox<>(XmlComparisonFixStrategy.values());
 
@@ -231,6 +235,8 @@ public class SqlHighlightingSettingsPanel {
             .addLabeledComponent(colorSchemeLabel, customizeColorsLink)
             .addComponent(validationSeparator)
             .addLabeledComponent(HelpTutorialButton.wrap(validationModeLabel, validationModeHelpButton), validationModeCombo)
+            .addComponent(validateTagSqlSyntaxCheckBox)
+            .addComponent(xmlInspectionSeparator)
             .addLabeledComponent(HelpTutorialButton.wrap(xmlComparisonFixStrategyLabel, xmlComparisonFixStrategyHelpButton), xmlComparisonFixStrategyCombo)
             .addComponent(dialectSeparator)
             .addLabeledComponent(HelpTutorialButton.wrap(dialectLabel, dialectHelpButton), dialectCombo)
@@ -238,7 +244,7 @@ public class SqlHighlightingSettingsPanel {
 
         String initialSample = getSampleText(PreviewSample.MAPPER_VALID);
         JComponent previewComponent;
-        if (ApplicationManager.getApplication() != null) {
+        if (ApplicationManager.getApplication() != null && ApplicationManager.getApplication().isDispatchThread()) {
             previewEditor = createPreviewEditor(initialSample);
             previewComponent = previewEditor.getComponent();
             previewComponent.setPreferredSize(new Dimension(-1, 260));
@@ -320,6 +326,7 @@ public class SqlHighlightingSettingsPanel {
         });
         validationModeCombo.addActionListener(e -> {
             if (!updatingUi) {
+                updateControlStates();
                 schedulePreviewValidation();
             }
         });
@@ -372,6 +379,10 @@ public class SqlHighlightingSettingsPanel {
 
         validationSeparator.setText(MybatisXBundle.message("sqlHighlighting.section.validation"));
         validationModeLabel.setText(MybatisXBundle.message("sqlHighlighting.label.validationMode"));
+        validateTagSqlSyntaxCheckBox.setText(MybatisXBundle.message("dataSource.validateTagSqlSyntax.label"));
+        validateTagSqlSyntaxCheckBox.setToolTipText(MybatisXBundle.message("dataSource.validateTagSqlSyntax.tooltip"));
+
+        xmlInspectionSeparator.setText(MybatisXBundle.message("sqlHighlighting.section.xmlInspection"));
         xmlComparisonFixStrategyLabel.setText(MybatisXBundle.message("sqlHighlighting.label.xmlFixStrategy"));
 
         dialectSeparator.setText(MybatisXBundle.message("sqlHighlighting.section.dialect"));
@@ -384,6 +395,7 @@ public class SqlHighlightingSettingsPanel {
             button.applyTexts();
         }
 
+        updateControlStates();
         highlightingModeCombo.repaint();
         validationModeCombo.repaint();
         xmlComparisonFixStrategyCombo.repaint();
@@ -415,6 +427,7 @@ public class SqlHighlightingSettingsPanel {
             highlightingModeCombo.setSelectedItem(settings.getSqlHighlightingModeOption());
             highlightStandaloneSqlCheckBox.setSelected(settings.isSqlHighlightStandaloneSqlFiles());
             validationModeCombo.setSelectedItem(settings.getSqlValidationModeOption());
+            validateTagSqlSyntaxCheckBox.setSelected(MybatisXDataSourceState.isValidateTagSqlSyntaxSafe());
             xmlComparisonFixStrategyCombo.setSelectedItem(settings.getXmlComparisonFixStrategyOption());
             String explicitDialect = settings.getSqlAnalysisDialect();
             refreshDialectCombo(explicitDialect == null ? FOLLOW_FORMATTER_DIALECT : explicitDialect.trim());
@@ -456,6 +469,25 @@ public class SqlHighlightingSettingsPanel {
 
     public void setSqlValidationMode(@Nullable SqlValidationMode mode) {
         validationModeCombo.setSelectedItem(mode == null ? SqlValidationMode.AUTO : mode);
+        updateControlStates();
+        schedulePreviewValidation();
+    }
+
+    public boolean isValidateTagSqlSyntax() {
+        return validateTagSqlSyntaxCheckBox.isSelected();
+    }
+
+    public void setValidateTagSqlSyntax(boolean enabled) {
+        validateTagSqlSyntaxCheckBox.setSelected(enabled);
+    }
+
+    public void updateInheritedDialect(@Nullable String dialect,
+                                       @Nullable Map<String, CustomDialectConfig> custom) {
+        this.formatterDialect = (dialect == null || dialect.isBlank()) ? "ansi" : dialect.trim();
+        this.customDialects = SettingsSessionContext.deepCopyCustomDialects(custom);
+        refreshDialectCombo(getSelectedAnalysisDialect());
+        dialectCombo.repaint();
+        refreshPreviewHighlighter();
         schedulePreviewValidation();
     }
 
@@ -504,7 +536,36 @@ public class SqlHighlightingSettingsPanel {
 
     private void updateControlStates() {
         boolean highlightingEnabled = getSqlHighlightingMode() != SqlHighlightingMode.DISABLED;
-        highlightStandaloneSqlCheckBox.setEnabled(highlightingEnabled);
+        boolean validationEnabled = getSqlValidationMode() != SqlValidationMode.DISABLED;
+        boolean hasExternalSql = SqlLanguageResolver.hasExternalSqlLanguage();
+
+        boolean standaloneAllowed = highlightingEnabled && !hasExternalSql;
+        highlightStandaloneSqlCheckBox.setEnabled(standaloneAllowed);
+        if (!highlightingEnabled) {
+            highlightStandaloneSqlCheckBox.setToolTipText(MybatisXBundle.message("sqlHighlighting.tooltip.standaloneSqlDisabledByMode"));
+        } else if (hasExternalSql) {
+            highlightStandaloneSqlCheckBox.setToolTipText(MybatisXBundle.message("sqlHighlighting.tooltip.standaloneSqlDisabledByExternal"));
+        } else {
+            highlightStandaloneSqlCheckBox.setToolTipText(MybatisXBundle.message("sqlHighlighting.tooltip.standaloneSql"));
+        }
+
+        customizeColorsLink.setEnabled(highlightingEnabled);
+        customizeColorsLink.setToolTipText(highlightingEnabled
+            ? null
+            : MybatisXBundle.message("sqlHighlighting.tooltip.colorSchemeDisabled"));
+
+        validateTagSqlSyntaxCheckBox.setEnabled(validationEnabled);
+        validateTagSqlSyntaxCheckBox.setToolTipText(MybatisXBundle.message(
+            validationEnabled
+                ? "dataSource.validateTagSqlSyntax.tooltip"
+                : "sqlHighlighting.tooltip.validateTagSqlDisabled"
+        ));
+
+        boolean analysisActive = highlightingEnabled || validationEnabled;
+        dialectCombo.setEnabled(analysisActive);
+        dialectCombo.setToolTipText(analysisActive
+            ? null
+            : MybatisXBundle.message("sqlHighlighting.tooltip.dialectDisabled"));
     }
 
     private void refreshDialectCombo(@NotNull String selected) {

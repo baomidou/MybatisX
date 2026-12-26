@@ -1,7 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.setting;
 
-import com.baomidou.plugin.idea.mybatisx.generate.setting.TemplateSettingsConfigurable;
-import com.baomidou.plugin.idea.mybatisx.generate.typemapping.TypeMappingSettingsConfigurable;
+import com.baomidou.plugin.idea.mybatisx.generate.setting.CodeGenerationGroupConfigurable;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.options.SearchableConfigurable;
@@ -22,6 +21,7 @@ public class MybatisConfigurable implements SearchableConfigurable, Configurable
     private final MybatisXSettings mybatisXSettings;
 
     private MybatisSettingForm mybatisSettingForm;
+    private SettingsSessionContext sessionContext;
     private Configurable[] childConfigurables;
 
     /**
@@ -51,14 +51,11 @@ public class MybatisConfigurable implements SearchableConfigurable, Configurable
     @Override
     public Configurable @NotNull [] getConfigurables() {
         if (childConfigurables == null) {
+            sessionContext = new SettingsSessionContext();
             childConfigurables = new Configurable[]{
-                new SqlFormatterConfigurable(),
-                new SqlHighlightingConfigurable(),
-                new DataExtractorConfigurable(),
-                new ExcelExportConfigurable(),
-                new DataSourceConfigurable(),
-                new TemplateSettingsConfigurable(),
-                new TypeMappingSettingsConfigurable()
+                new DataSourceQueryConfigurable(sessionContext),
+                new SqlLanguageConfigurable(sessionContext),
+                new CodeGenerationGroupConfigurable()
             };
         }
         return childConfigurables;

@@ -13,20 +13,31 @@ import org.jetbrains.annotations.Nullable;
 import javax.swing.JComponent;
 
 /**
- * Global IntelliJ Settings configurable for MybatisX SQL & MyBatis formatter options.
+ * Global IntelliJ Settings configurable for MybatisX SQL & MyBatis formatter options under
+ * {@code Settings -> Tools -> MybatisX -> SQL Language & Editing -> SQL Formatter}.
  */
 public class SqlFormatterConfigurable implements SearchableConfigurable {
+
+    public static final String ID = "mybatisx.sqlFormatter";
+
     private final MybatisXSettings settings;
+    private final @Nullable SettingsSessionContext sessionContext;
     private SqlFormatterSettingsPanel panel;
     private Runnable languageChangeListener;
+    private SettingsSessionContext.SqlDialectDraftListener dialectDraftListener;
 
     public SqlFormatterConfigurable() {
+        this(null);
+    }
+
+    public SqlFormatterConfigurable(@Nullable SettingsSessionContext sessionContext) {
         this.settings = MybatisXSettings.getInstance();
+        this.sessionContext = sessionContext;
     }
 
     @Override
     public @NotNull String getId() {
-        return "mybatisx.sqlFormatter";
+        return ID;
     }
 
     @Override
@@ -38,6 +49,11 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
     public @Nullable JComponent createComponent() {
         if (panel == null) {
             panel = new SqlFormatterSettingsPanel();
+            if (sessionContext != null) {
+                panel.setOnDialectChanged((dialect, custom) ->
+                    sessionContext.updateSqlDialectDraft(dialect, custom, this)
+                );
+            }
         }
         if (languageChangeListener == null) {
             languageChangeListener = () -> {
@@ -47,8 +63,19 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
             };
             settings.addLanguageChangeListener(languageChangeListener);
         }
+        if (sessionContext != null && dialectDraftListener == null) {
+            dialectDraftListener = (dialect, custom, source) -> {
+                if (source != this && panel != null) {
+                    panel.syncExternalDialect(dialect, custom);
+                }
+            };
+            sessionContext.addSqlDialectListener(dialectDraftListener);
+        }
         panel.applyTexts();
         panel.loadFrom(settings.getSqlFormatter());
+        if (sessionContext != null) {
+            panel.syncExternalDialect(sessionContext.getSqlDialectDraft(), sessionContext.getCustomDialectsDraftCopy());
+        }
         panel.setSqlFormattingEnabled(settings.isSqlFormatterEnabled());
         panel.setReformatStatementAtCaretOnly(settings.isReformatStatementAtCaretOnly());
         return panel.getRootPanel();
@@ -79,6 +106,9 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
             settings.setReformatStatementAtCaretOnly(panel.isReformatStatementAtCaretOnly());
             settings.getSqlFormatter().applyFrom(cfg);
             settings.getSqlFormatter().setConfigFileOrder(panel.toSettingsState().getConfigFileOrder());
+            if (sessionContext != null) {
+                sessionContext.updateSqlDialectDraft(cfg.getDialect(), cfg.getCustomDialects(), this);
+            }
 
             boolean dialectChanged = !Objects.equals(prevDialect, settings.getSqlFormatter().getDialect())
                 || !Objects.equals(prevCustom, settings.getSqlFormatter().getCustomDialects());
@@ -97,6 +127,9 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
         if (panel != null) {
             panel.applyTexts();
             panel.loadFrom(settings.getSqlFormatter());
+            if (sessionContext != null) {
+                panel.syncExternalDialect(sessionContext.getSqlDialectDraft(), sessionContext.getCustomDialectsDraftCopy());
+            }
             panel.setSqlFormattingEnabled(settings.isSqlFormatterEnabled());
             panel.setReformatStatementAtCaretOnly(settings.isReformatStatementAtCaretOnly());
         }
@@ -107,6 +140,10 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
         if (languageChangeListener != null) {
             settings.removeLanguageChangeListener(languageChangeListener);
             languageChangeListener = null;
+        }
+        if (sessionContext != null && dialectDraftListener != null) {
+            sessionContext.removeSqlDialectListener(dialectDraftListener);
+            dialectDraftListener = null;
         }
         if (panel != null) {
             panel.dispose();

@@ -2,51 +2,46 @@ package com.baomidou.plugin.idea.mybatisx.setting;
 
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.ui.HelpTutorialButton;
+import com.intellij.openapi.ui.ComboBox;
 import com.intellij.ui.SimpleListCellRenderer;
+import com.intellij.ui.TitledSeparator;
+import com.intellij.ui.components.JBLabel;
+import com.intellij.ui.components.JBRadioButton;
+import com.intellij.ui.components.JBTextField;
+import com.intellij.util.ui.FormBuilder;
+import com.intellij.util.ui.JBUI;
+import com.intellij.util.ui.UIUtil;
 
-import javax.swing.*;
-import javax.swing.border.TitledBorder;
+import javax.swing.ButtonGroup;
+import javax.swing.DefaultComboBoxModel;
+import javax.swing.JComboBox;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JRadioButton;
+import javax.swing.JTextField;
+import java.awt.FlowLayout;
 import java.util.List;
 
 /**
- * The type Mybatis setting form.
+ * Root general settings panel for {@code Settings -> Tools -> MybatisX},
+ * clearly partitioned into three domain sections:
+ * <ol>
+ *   <li>General &amp; Appearance (Interface Language, Mapper Icon)</li>
+ *   <li>New Mapper Pattern Keywords (Insert / Delete / Update / Select)</li>
+ *   <li>SmartJPA Completion &amp; Generation (Force Find Field, JPA Optional Mode)</li>
+ * </ol>
  *
  * @author yanglin
  */
 public class MybatisSettingForm {
 
-    /**
-     * The Insert pattern text field.
-     */
     public JTextField insertPatternTextField;
-
-    /**
-     * The Delete pattern text field.
-     */
     public JTextField deletePatternTextField;
-
-    /**
-     * The Update pattern text field.
-     */
     public JTextField updatePatternTextField;
-
-    /**
-     * The Select pattern text field.
-     */
     public JTextField selectPatternTextField;
-
-    /**
-     * The Main panel.
-     */
     public JPanel mainPanel;
 
-    /**
-     * default icon
-     */
     public JRadioButton defaultRadioButton;
-    /**
-     * Bird Icon
-     */
     public JRadioButton birdRadioButton;
     public JRadioButton yesRadioButton;
     public JRadioButton noRadioButton;
@@ -64,6 +59,10 @@ public class MybatisSettingForm {
     public JLabel languageLabel;
     public JComboBox<PluginLanguage> languageComboBox;
 
+    public final TitledSeparator generalSeparator = new TitledSeparator();
+    public final TitledSeparator patternsSeparator = new TitledSeparator();
+    public final TitledSeparator smartJpaSeparator = new TitledSeparator();
+
     private final HelpTutorialButton patternsHelpButton =
         new HelpTutorialButton("tutorial.mybatis.patterns.title", "tutorial.mybatis.patterns.body");
     private final HelpTutorialButton mapperIconHelpButton =
@@ -80,16 +79,83 @@ public class MybatisSettingForm {
     private boolean updatingUi;
 
     public MybatisSettingForm() {
-        attachHelpButtons();
+        languageLabel = new JBLabel();
+        languageComboBox = new ComboBox<>();
+        mapperIconLabel = new JBLabel();
+        defaultRadioButton = new JBRadioButton();
+        birdRadioButton = new JBRadioButton();
+
+        patternsHintLabel = new JBLabel();
+        patternsHintLabel.setFont(JBUI.Fonts.smallFont());
+        patternsHintLabel.setForeground(UIUtil.getContextHelpForeground());
+        insertLabel = new JBLabel();
+        insertPatternTextField = new JBTextField();
+        deleteLabel = new JBLabel();
+        deletePatternTextField = new JBTextField();
+        updateLabel = new JBLabel();
+        updatePatternTextField = new JBTextField();
+        selectLabel = new JBLabel();
+        selectPatternTextField = new JBTextField();
+
+        forceFindFieldLabel = new JBLabel();
+        yesRadioButton = new JBRadioButton();
+        noRadioButton = new JBRadioButton();
+        jpaOptionalLabel = new JBLabel();
+        jpaOptionalOnRadioButton = new JBRadioButton();
+        jpaOptionalOffRadioButton = new JBRadioButton();
+        jpaOptionalOffRadioButton.setSelected(true);
+
+        ButtonGroup mapperIconGroup = new ButtonGroup();
+        mapperIconGroup.add(defaultRadioButton);
+        mapperIconGroup.add(birdRadioButton);
+
+        ButtonGroup forceFindFieldGroup = new ButtonGroup();
+        forceFindFieldGroup.add(yesRadioButton);
+        forceFindFieldGroup.add(noRadioButton);
+
+        ButtonGroup jpaOptionalGroup = new ButtonGroup();
+        jpaOptionalGroup.add(jpaOptionalOnRadioButton);
+        jpaOptionalGroup.add(jpaOptionalOffRadioButton);
+
         initLanguageComboBox();
+
+        mainPanel = FormBuilder.createFormBuilder()
+            .addComponent(generalSeparator)
+            .addLabeledComponent(languageLabel, languageComboBox)
+            .addLabeledComponent(
+                HelpTutorialButton.wrap(mapperIconLabel, mapperIconHelpButton),
+                radioRow(defaultRadioButton, birdRadioButton)
+            )
+            .addVerticalGap(8)
+            .addComponent(patternsSeparator)
+            .addComponent(HelpTutorialButton.wrap(patternsHintLabel, patternsHelpButton))
+            .addLabeledComponent(insertLabel, insertPatternTextField)
+            .addLabeledComponent(deleteLabel, deletePatternTextField)
+            .addLabeledComponent(updateLabel, updatePatternTextField)
+            .addLabeledComponent(selectLabel, selectPatternTextField)
+            .addVerticalGap(8)
+            .addComponent(smartJpaSeparator)
+            .addLabeledComponent(
+                HelpTutorialButton.wrap(forceFindFieldLabel, forceFindFieldHelpButton),
+                radioRow(yesRadioButton, noRadioButton)
+            )
+            .addLabeledComponent(
+                HelpTutorialButton.wrap(jpaOptionalLabel, jpaOptionalHelpButton),
+                radioRow(jpaOptionalOnRadioButton, jpaOptionalOffRadioButton)
+            )
+            .addComponentFillVertically(new JPanel(), 0)
+            .getPanel();
+        mainPanel.setBorder(JBUI.Borders.empty(6, 10));
+
         applyTexts(MybatisXBundle.getConfiguredLanguage());
     }
 
-    private void attachHelpButtons() {
-        HelpTutorialButton.attachNextTo(patternsHintLabel, patternsHelpButton);
-        HelpTutorialButton.attachNextTo(mapperIconLabel, mapperIconHelpButton);
-        HelpTutorialButton.attachNextTo(forceFindFieldLabel, forceFindFieldHelpButton);
-        HelpTutorialButton.attachNextTo(jpaOptionalLabel, jpaOptionalHelpButton);
+    private static JPanel radioRow(JRadioButton first, JRadioButton second) {
+        JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(12), 0));
+        row.setOpaque(false);
+        row.add(first);
+        row.add(second);
+        return row;
     }
 
     private void initLanguageComboBox() {
@@ -128,9 +194,9 @@ public class MybatisSettingForm {
 
     public void applyTexts(PluginLanguage language) {
         this.displayLanguage = language == null ? PluginLanguage.FOLLOW_IDE : language;
-        if (mainPanel.getBorder() instanceof TitledBorder titledBorder) {
-            titledBorder.setTitle(MybatisXBundle.message(displayLanguage, "settings.mybatisx.borderTitle"));
-        }
+        generalSeparator.setText(MybatisXBundle.message(displayLanguage, "settings.mybatisx.section.general"));
+        patternsSeparator.setText(MybatisXBundle.message(displayLanguage, "settings.mybatisx.borderTitle"));
+        smartJpaSeparator.setText(MybatisXBundle.message(displayLanguage, "settings.mybatisx.section.smartJpa"));
         patternsHintLabel.setText(MybatisXBundle.message(displayLanguage, "settings.mybatisx.patternsHint"));
         insertLabel.setText(MybatisXBundle.message(displayLanguage, "settings.mybatisx.insert"));
         deleteLabel.setText(MybatisXBundle.message(displayLanguage, "settings.mybatisx.delete"));

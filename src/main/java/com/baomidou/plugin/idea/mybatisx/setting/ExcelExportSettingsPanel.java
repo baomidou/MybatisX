@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.setting;
 
+import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.TitledSeparator;
@@ -22,10 +23,18 @@ import java.awt.GridLayout;
  * Settings UI panel for configuring Excel ({@code .xlsx}) export defaults:
  * default export scope (determines primary button text &amp; action) and column header naming
  * (original SQL column name vs. database column comment resolved via table/column lineage).
+ * <p>
+ * Cascaded under {@link DataSourceQueryConfigurable}: active only when
+ * {@link DataSourceProviderMode#MYBATISX} is selected; disabled with an explanatory banner
+ * when DataGrip plugin data sources or {@code NONE} are selected.
  */
 public class ExcelExportSettingsPanel {
 
     private final JPanel rootPanel;
+    private final JPanel contentPanel;
+    private final SettingsSessionContext.CascadeDisabledBanner cascadeBanner;
+    private @NotNull DataSourceProviderMode activeProviderMode = DataSourceProviderMode.MYBATISX;
+    private boolean cascadeEnabled = true;
 
     private final TitledSeparator scopeSeparator = new TitledSeparator();
     private final JBRadioButton scopeAllRadio = new JBRadioButton();
@@ -90,7 +99,11 @@ public class ExcelExportSettingsPanel {
         previewWrapper.setOpaque(false);
         previewWrapper.add(previewCard, BorderLayout.CENTER);
 
-        rootPanel = FormBuilder.createFormBuilder()
+        cascadeBanner = new SettingsSessionContext.CascadeDisabledBanner(() ->
+            SettingsSessionContext.navigateToConfigurable(getRootPanel(), DataSourceQueryConfigurable.ID)
+        );
+
+        contentPanel = FormBuilder.createFormBuilder()
             .addComponent(scopeSeparator)
             .addComponent(scopeAllRadio)
             .addComponent(indentHint(scopeAllHint))
@@ -113,7 +126,11 @@ public class ExcelExportSettingsPanel {
             .addComponent(previewWrapper)
             .addComponentFillVertically(new JPanel(), 0)
             .getPanel();
+
+        rootPanel = new JPanel(new BorderLayout(0, JBUI.scale(8)));
         rootPanel.setBorder(JBUI.Borders.empty(6, 10));
+        rootPanel.add(cascadeBanner.getPanel(), BorderLayout.NORTH);
+        rootPanel.add(contentPanel, BorderLayout.CENTER);
 
         applyTexts();
     }
@@ -153,7 +170,33 @@ public class ExcelExportSettingsPanel {
         exportOriginalSqlHint.setText("<html>" + MybatisXBundle.message("settings.excelExport.exportOriginalSql.hint") + "</html>");
 
         previewSeparator.setText(MybatisXBundle.message("settings.excelExport.section.preview"));
+        updateCascadeState();
         updatePreview();
+    }
+
+    public void applyProviderMode(@NotNull DataSourceProviderMode mode) {
+        this.activeProviderMode = mode;
+        this.cascadeEnabled = mode == DataSourceProviderMode.MYBATISX;
+        updateCascadeState();
+    }
+
+    public boolean isCascadeEnabled() {
+        return cascadeEnabled;
+    }
+
+    private void updateCascadeState() {
+        boolean disabled = !cascadeEnabled;
+        String msgKey = activeProviderMode == DataSourceProviderMode.DATAGRIP
+            ? "settings.cascade.disabledByDataGrip.excelExport"
+            : "settings.cascade.disabledByNone.excelExport";
+        cascadeBanner.update(
+            disabled,
+            MybatisXBundle.message(msgKey),
+            MybatisXBundle.message("settings.cascade.switchProviderLink")
+        );
+        SettingsSessionContext.setComponentTreeEnabled(contentPanel, cascadeEnabled);
+        rootPanel.revalidate();
+        rootPanel.repaint();
     }
 
     public void loadFrom(@Nullable ExcelExportSettingsState state) {

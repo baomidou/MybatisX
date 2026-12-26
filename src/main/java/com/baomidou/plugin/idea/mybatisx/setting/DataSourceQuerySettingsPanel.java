@@ -1,0 +1,274 @@
+package com.baomidou.plugin.idea.mybatisx.setting;
+
+import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
+import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.intellij.icons.AllIcons;
+import com.intellij.ui.JBColor;
+import com.intellij.ui.TitledSeparator;
+import com.intellij.ui.components.ActionLink;
+import com.intellij.ui.components.JBLabel;
+import com.intellij.ui.components.JBRadioButton;
+import com.intellij.util.ui.FormBuilder;
+import com.intellij.util.ui.JBFont;
+import com.intellij.util.ui.JBUI;
+import com.intellij.util.ui.UIUtil;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import javax.swing.ButtonGroup;
+import javax.swing.JPanel;
+import javax.swing.SwingConstants;
+import java.awt.BorderLayout;
+import java.awt.Color;
+import java.awt.FlowLayout;
+import java.awt.GridLayout;
+import java.awt.event.ActionListener;
+import java.util.function.Consumer;
+
+/**
+ * Parent settings panel for {@code Settings -> Tools -> MybatisX -> Data Sources & Query}.
+ * <p>
+ * Selects the active {@link DataSourceProviderMode} (DataGrip plugin / MyBatisX built-in / Disabled)
+ * and visualizes the cascading availability of child pages (MyBatisX Data Sources, Result Copy /
+ * Extractors, and Excel Export) as well as the XML-to-SQL dialog execution mode.
+ */
+public final class DataSourceQuerySettingsPanel {
+
+    private static final Color STATUS_ENABLED_FG = new JBColor(new Color(0x1B7F37), new Color(0x57AB5A));
+    private static final Color STATUS_DISABLED_FG = UIUtil.getContextHelpForeground();
+
+    private final boolean databasePluginAvailable;
+    private final @Nullable Consumer<DataSourceProviderMode> onModeSelected;
+    private final JPanel rootPanel;
+
+    private final JBLabel envBannerLabel = new JBLabel("", AllIcons.General.Information, SwingConstants.LEFT);
+
+    private final TitledSeparator modeSeparator = new TitledSeparator();
+    private final JBRadioButton dataGripRadio = new JBRadioButton();
+    private final JBLabel dataGripHint = new JBLabel();
+    private final JBRadioButton mybatisXRadio = new JBRadioButton();
+    private final JBLabel mybatisXHint = new JBLabel();
+    private final JBRadioButton noneRadio = new JBRadioButton();
+    private final JBLabel noneHint = new JBLabel();
+
+    private final TitledSeparator cascadeSeparator = new TitledSeparator();
+    private final JBLabel dialogBehaviorStatusLabel = new JBLabel();
+    private final JBLabel dataSourcesChildStatusLabel = new JBLabel();
+    private final ActionLink openDataSourcesLink = new ActionLink("", (ActionListener) e ->
+        SettingsSessionContext.navigateToConfigurable(getRootPanel(), DataSourceConfigurable.ID));
+    private final JBLabel extractorChildStatusLabel = new JBLabel();
+    private final ActionLink openExtractorLink = new ActionLink("", (ActionListener) e ->
+        SettingsSessionContext.navigateToConfigurable(getRootPanel(), DataExtractorConfigurable.ID));
+    private final JBLabel excelChildStatusLabel = new JBLabel();
+    private final ActionLink openExcelLink = new ActionLink("", (ActionListener) e ->
+        SettingsSessionContext.navigateToConfigurable(getRootPanel(), ExcelExportConfigurable.ID));
+
+    private boolean updatingUi;
+
+    public DataSourceQuerySettingsPanel(boolean databasePluginAvailable,
+                                        @Nullable Consumer<DataSourceProviderMode> onModeSelected) {
+        this.databasePluginAvailable = databasePluginAvailable;
+        this.onModeSelected = onModeSelected;
+
+        ButtonGroup modeGroup = new ButtonGroup();
+        modeGroup.add(dataGripRadio);
+        modeGroup.add(mybatisXRadio);
+        modeGroup.add(noneRadio);
+
+        dataGripRadio.setEnabled(databasePluginAvailable);
+
+        styleHint(dataGripHint);
+        styleHint(mybatisXHint);
+        styleHint(noneHint);
+
+        ActionListener radioListener = e -> {
+            if (!updatingUi) {
+                DataSourceProviderMode mode = getSelectedMode();
+                updateCascadeSummary();
+                if (this.onModeSelected != null) {
+                    this.onModeSelected.accept(mode);
+                }
+            }
+        };
+        dataGripRadio.addActionListener(radioListener);
+        mybatisXRadio.addActionListener(radioListener);
+        noneRadio.addActionListener(radioListener);
+
+        JPanel envBanner = new JPanel(new BorderLayout(JBUI.scale(6), 0));
+        envBanner.setBackground(SettingsSessionContext.INFO_BANNER_BG);
+        envBanner.setBorder(JBUI.Borders.compound(
+            JBUI.Borders.customLine(JBColor.border()),
+            JBUI.Borders.empty(6, 10)
+        ));
+        envBannerLabel.setFont(JBUI.Fonts.smallFont());
+        envBanner.add(envBannerLabel, BorderLayout.CENTER);
+
+        JPanel summaryCard = new JPanel(new GridLayout(4, 1, 0, JBUI.scale(6)));
+        summaryCard.setBorder(JBUI.Borders.compound(
+            JBUI.Borders.customLine(JBColor.border()),
+            JBUI.Borders.empty(10, 12)
+        ));
+        summaryCard.setBackground(UIUtil.getPanelBackground());
+
+        dialogBehaviorStatusLabel.setFont(JBFont.label());
+        dataSourcesChildStatusLabel.setFont(JBFont.label());
+        extractorChildStatusLabel.setFont(JBFont.label());
+        excelChildStatusLabel.setFont(JBFont.label());
+
+        summaryCard.add(dialogBehaviorStatusLabel);
+        summaryCard.add(buildChildRow(dataSourcesChildStatusLabel, openDataSourcesLink));
+        summaryCard.add(buildChildRow(extractorChildStatusLabel, openExtractorLink));
+        summaryCard.add(buildChildRow(excelChildStatusLabel, openExcelLink));
+
+        rootPanel = FormBuilder.createFormBuilder()
+            .addComponent(envBanner)
+            .addVerticalGap(8)
+            .addComponent(modeSeparator)
+            .addComponent(dataGripRadio)
+            .addComponent(indentHint(dataGripHint))
+            .addVerticalGap(6)
+            .addComponent(mybatisXRadio)
+            .addComponent(indentHint(mybatisXHint))
+            .addVerticalGap(6)
+            .addComponent(noneRadio)
+            .addComponent(indentHint(noneHint))
+            .addVerticalGap(12)
+            .addComponent(cascadeSeparator)
+            .addComponent(summaryCard)
+            .addComponentFillVertically(new JPanel(), 0)
+            .getPanel();
+        rootPanel.setBorder(JBUI.Borders.empty(6, 10));
+
+        setSelectedMode(databasePluginAvailable ? DataSourceProviderMode.DATAGRIP : DataSourceProviderMode.MYBATISX);
+        applyTexts();
+    }
+
+    private static @NotNull JPanel buildChildRow(@NotNull JBLabel statusLabel, @NotNull ActionLink link) {
+        JPanel row = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0));
+        row.setOpaque(false);
+        row.add(statusLabel);
+        row.add(link);
+        return row;
+    }
+
+    private static void styleHint(@NotNull JBLabel label) {
+        label.setFont(JBUI.Fonts.smallFont());
+        label.setForeground(UIUtil.getContextHelpForeground());
+    }
+
+    private static @NotNull JPanel indentHint(@NotNull JBLabel label) {
+        JPanel p = new JPanel(new BorderLayout());
+        p.setOpaque(false);
+        p.setBorder(JBUI.Borders.emptyLeft(24));
+        p.add(label, BorderLayout.CENTER);
+        return p;
+    }
+
+    public @NotNull JPanel getRootPanel() {
+        return rootPanel;
+    }
+
+    public @NotNull DataSourceProviderMode getSelectedMode() {
+        if (noneRadio.isSelected()) {
+            return DataSourceProviderMode.NONE;
+        }
+        if (dataGripRadio.isSelected() && databasePluginAvailable) {
+            return DataSourceProviderMode.DATAGRIP;
+        }
+        return DataSourceProviderMode.MYBATISX;
+    }
+
+    public void setSelectedMode(@NotNull DataSourceProviderMode mode) {
+        DataSourceProviderMode effective = (mode == DataSourceProviderMode.DATAGRIP && !databasePluginAvailable)
+            ? DataSourceProviderMode.MYBATISX
+            : mode;
+        updatingUi = true;
+        try {
+            dataGripRadio.setSelected(effective == DataSourceProviderMode.DATAGRIP);
+            mybatisXRadio.setSelected(effective == DataSourceProviderMode.MYBATISX);
+            noneRadio.setSelected(effective == DataSourceProviderMode.NONE);
+        } finally {
+            updatingUi = false;
+        }
+        updateCascadeSummary();
+    }
+
+    public void applyTexts() {
+        envBannerLabel.setText("<html>" + MybatisXBundle.message(
+            databasePluginAvailable
+                ? "settings.dataSourceQuery.env.ultimate"
+                : "settings.dataSourceQuery.env.community"
+        ) + "</html>");
+
+        modeSeparator.setText(MybatisXBundle.message("settings.dataSourceQuery.section.providerMode"));
+        dataGripRadio.setText(MybatisXBundle.message("dataSource.providerMode.datagrip"));
+        dataGripHint.setText("<html>" + MybatisXBundle.message(
+            databasePluginAvailable
+                ? "settings.dataSourceQuery.mode.datagrip.hint"
+                : "settings.dataSourceQuery.mode.datagrip.unavailableHint"
+        ) + "</html>");
+
+        mybatisXRadio.setText(MybatisXBundle.message("dataSource.providerMode.mybatisx"));
+        mybatisXHint.setText("<html>" + MybatisXBundle.message("settings.dataSourceQuery.mode.mybatisx.hint") + "</html>");
+
+        noneRadio.setText(MybatisXBundle.message("dataSource.providerMode.none"));
+        noneHint.setText("<html>" + MybatisXBundle.message("settings.dataSourceQuery.mode.none.hint") + "</html>");
+
+        cascadeSeparator.setText(MybatisXBundle.message("settings.dataSourceQuery.section.cascadeSummary"));
+
+        String openText = MybatisXBundle.message("settings.common.openSubpage");
+        openDataSourcesLink.setText(openText);
+        openExtractorLink.setText(openText);
+        openExcelLink.setText(openText);
+
+        updateCascadeSummary();
+        rootPanel.revalidate();
+        rootPanel.repaint();
+    }
+
+    private void updateCascadeSummary() {
+        DataSourceProviderMode mode = getSelectedMode();
+        boolean mybatisXActive = mode == DataSourceProviderMode.MYBATISX;
+
+        String dialogKey = switch (mode) {
+            case DATAGRIP -> "settings.dataSourceQuery.summary.dialog.datagrip";
+            case MYBATISX -> "settings.dataSourceQuery.summary.dialog.mybatisx";
+            case NONE -> "settings.dataSourceQuery.summary.dialog.none";
+        };
+        dialogBehaviorStatusLabel.setText(MybatisXBundle.message(dialogKey));
+        dialogBehaviorStatusLabel.setForeground(mode == DataSourceProviderMode.NONE ? STATUS_DISABLED_FG : UIUtil.getLabelForeground());
+
+        String stateBadge = MybatisXBundle.message(
+            mybatisXActive
+                ? "settings.dataSourceQuery.summary.status.enabled"
+                : (mode == DataSourceProviderMode.DATAGRIP
+                    ? "settings.dataSourceQuery.summary.status.disabledByDataGrip"
+                    : "settings.dataSourceQuery.summary.status.disabledByNone")
+        );
+        Color badgeColor = mybatisXActive ? STATUS_ENABLED_FG : STATUS_DISABLED_FG;
+
+        dataSourcesChildStatusLabel.setText(MybatisXBundle.message(
+            "settings.dataSourceQuery.summary.childRow",
+            MybatisXBundle.message("settings.dataSources.displayName"),
+            stateBadge
+        ));
+        dataSourcesChildStatusLabel.setForeground(badgeColor);
+        openDataSourcesLink.setVisible(mybatisXActive);
+
+        extractorChildStatusLabel.setText(MybatisXBundle.message(
+            "settings.dataSourceQuery.summary.childRow",
+            MybatisXBundle.message("settings.dataExtractor.displayName"),
+            stateBadge
+        ));
+        extractorChildStatusLabel.setForeground(badgeColor);
+        openExtractorLink.setVisible(mybatisXActive);
+
+        excelChildStatusLabel.setText(MybatisXBundle.message(
+            "settings.dataSourceQuery.summary.childRow",
+            MybatisXBundle.message("settings.excelExport.displayName"),
+            stateBadge
+        ));
+        excelChildStatusLabel.setForeground(badgeColor);
+        openExcelLink.setVisible(mybatisXActive);
+    }
+}
