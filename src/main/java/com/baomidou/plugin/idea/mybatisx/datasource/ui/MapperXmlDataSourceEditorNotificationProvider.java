@@ -164,6 +164,10 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
             IdeaScopeSyncStatus syncStatus = (mode == DataSourceProviderMode.DATAGRIP && selectedDs != null)
                 ? service.getIdeaSqlResolutionSyncStatus(file, activeStatementId)
                 : IdeaScopeSyncStatus.NOT_APPLICABLE;
+            if (syncStatus == IdeaScopeSyncStatus.OUT_OF_SYNC
+                && service.ensureIdeaSqlResolutionScopeSynced(file, activeStatementId)) {
+                syncStatus = service.getIdeaSqlResolutionSyncStatus(file, activeStatementId);
+            }
 
             BannerSnapshot snapshot = new BannerSnapshot(
                 mode,

@@ -95,6 +95,7 @@ public final class ProjectMapperDataSourceService
     private final Project project;
     private State state = new State();
     private final Set<String> autoSyncedKeys = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private final Set<String> autoSyncedIdeaScopeKeys = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private final Runnable globalDataSourceListener;
     private final Runnable languageChangeListener;
 
@@ -102,6 +103,7 @@ public final class ProjectMapperDataSourceService
         this.project = project;
         this.globalDataSourceListener = () -> {
             autoSyncedKeys.clear();
+            autoSyncedIdeaScopeKeys.clear();
             notifyProjectEditorsAndDaemon();
         };
         this.languageChangeListener = this::notifyProjectEditorsOnly;
@@ -245,6 +247,7 @@ public final class ProjectMapperDataSourceService
         } else if (!normDs.isEmpty() && mode == DataSourceProviderMode.DATAGRIP
             && MybatisXDataSourceState.isSyncIdeaSqlResolutionScopeSafe()
             && getBindingScope() == DataSourceBindingScope.PROJECT) {
+            autoSyncedIdeaScopeKeys.clear();
             SqlExecutionBridge bridge = SqlExecutionBridge.getInstance(project);
             if (bridge != null) {
                 bridge.syncSqlResolutionScope(null, normDs, normSchema.isEmpty() ? null : normSchema);
@@ -273,6 +276,7 @@ public final class ProjectMapperDataSourceService
             changed = map.remove(fileKey) != null;
             if (mode == DataSourceProviderMode.DATAGRIP && file != null
                 && MybatisXDataSourceState.isSyncIdeaSqlResolutionScopeSafe()) {
+                autoSyncedIdeaScopeKeys.clear();
                 SqlExecutionBridge bridge = SqlExecutionBridge.getInstance(project);
                 if (bridge != null) {
                     bridge.clearSqlResolutionScope(file);
@@ -287,6 +291,7 @@ public final class ProjectMapperDataSourceService
                 triggerStandaloneMetadataSync(normDs, normSchema.isEmpty() ? null : normSchema, false);
             } else if (mode == DataSourceProviderMode.DATAGRIP && file != null
                 && MybatisXDataSourceState.isSyncIdeaSqlResolutionScopeSafe()) {
+                autoSyncedIdeaScopeKeys.clear();
                 SqlExecutionBridge bridge = SqlExecutionBridge.getInstance(project);
                 if (bridge != null) {
                     bridge.syncSqlResolutionScope(file, normDs, normSchema.isEmpty() ? null : normSchema);
@@ -335,6 +340,7 @@ public final class ProjectMapperDataSourceService
         }
         if (mode == DataSourceProviderMode.DATAGRIP && file != null
             && MybatisXDataSourceState.isSyncIdeaSqlResolutionScopeSafe()) {
+            autoSyncedIdeaScopeKeys.clear();
             syncFileIfConsistentForTags(mode, file, fileKey);
         }
         if (changed) {
@@ -445,6 +451,54 @@ public final class ProjectMapperDataSourceService
         };
     }
 
+    public boolean ensureIdeaSqlResolutionScopeSynced(@Nullable VirtualFile file, @Nullable String statementId) {
+        DataSourceProviderMode mode = getActiveProviderMode();
+        if (mode != DataSourceProviderMode.DATAGRIP || !MybatisXDataSourceState.isSyncIdeaSqlResolutionScopeSafe()) {
+            return false;
+        }
+        String filePath = file != null ? file.getPath() : null;
+        DataSourceBindingScope scope = getBindingScope();
+        if (scope == DataSourceBindingScope.TAG && hasConflictingTagBindingsInFile(mode, filePath)) {
+            return false;
+        }
+        ResolvedBinding binding = resolveEffectiveBindingForMode(mode, scope, filePath, statementId);
+        if (binding == null) {
+            return false;
+        }
+        SqlExecutionBridge bridge = SqlExecutionBridge.getInstance(project);
+        if (bridge == null) {
+            return false;
+        }
+        VirtualFile targetFile = (scope == DataSourceBindingScope.PROJECT || binding.sourceScope() == DataSourceBindingScope.PROJECT)
+            ? null
+            : file;
+        String targetKey = targetFile == null ? "<PROJECT>" : Objects.toString(normalizeFileKey(targetFile.getPath()), "");
+        String dedupKey = targetKey + "|" + binding.dataSourceId() + "|" + binding.schemaKey();
+        if (autoSyncedIdeaScopeKeys.contains(dedupKey)) {
+            return false;
+        }
+        SqlResolutionSyncState state = bridge.getSqlResolutionScopeState(
+            targetFile,
+            binding.dataSourceId(),
+            binding.normalizedSchemaKey()
+        );
+        if (state == SqlResolutionSyncState.SYNCED) {
+            autoSyncedIdeaScopeKeys.add(dedupKey);
+            return false;
+        }
+        if (state != SqlResolutionSyncState.OUT_OF_SYNC) {
+            return false;
+        }
+        autoSyncedIdeaScopeKeys.add(dedupKey);
+        boolean ok = bridge.syncSqlResolutionScope(targetFile, binding.dataSourceId(), binding.normalizedSchemaKey());
+        if (!ok) {
+            autoSyncedIdeaScopeKeys.remove(dedupKey);
+            return false;
+        }
+        scheduleNotifyProjectEditorsAndDaemon();
+        return true;
+    }
+
     public boolean syncIdeaSqlResolutionScope(@Nullable VirtualFile file, @Nullable String statementId) {
         DataSourceProviderMode mode = getActiveProviderMode();
         if (mode != DataSourceProviderMode.DATAGRIP) {
@@ -465,6 +519,7 @@ public final class ProjectMapperDataSourceService
             : file;
         boolean ok = bridge.syncSqlResolutionScope(targetFile, binding.dataSourceId(), binding.normalizedSchemaKey());
         if (ok) {
+            autoSyncedIdeaScopeKeys.clear();
             notifyProjectEditorsAndDaemon();
         }
         return ok;
@@ -596,6 +651,22 @@ public final class ProjectMapperDataSourceService
         }
     }
 
+    private void scheduleNotifyProjectEditorsAndDaemon() {
+        if (project.isDisposed()) {
+            return;
+        }
+        if (ApplicationManager.getApplication() == null) {
+            notifyProjectEditorsAndDaemon();
+            return;
+        }
+        ApplicationManager.getApplication().invokeLater(() -> {
+            if (!project.isDisposed()) {
+                EditorNotifications.getInstance(project).updateAllNotifications();
+                DaemonCodeAnalyzer.getInstance(project).restart();
+            }
+        }, ModalityState.nonModal());
+    }
+
     private void notifyProjectEditorsOnly() {
         if (project.isDisposed()) {
             return;
@@ -710,5 +781,6 @@ public final class ProjectMapperDataSourceService
         } catch (Throwable ignored) {
         }
         autoSyncedKeys.clear();
+        autoSyncedIdeaScopeKeys.clear();
     }
 }

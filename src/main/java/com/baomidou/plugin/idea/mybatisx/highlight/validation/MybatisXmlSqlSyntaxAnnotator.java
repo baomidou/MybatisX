@@ -3,7 +3,6 @@ package com.baomidou.plugin.idea.mybatisx.highlight.validation;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSourceService;
-import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSourceService.IdeaScopeSyncStatus;
 import com.baomidou.plugin.idea.mybatisx.dom.model.Mapper;
 import com.baomidou.plugin.idea.mybatisx.dom.model.Sql;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode;
@@ -40,8 +39,11 @@ import java.util.function.Function;
 /**
  * Validates complete SQL statements inside MyBatis Mapper XML statement tags
  * ({@code <select>}, {@code <insert>}, {@code <update>}, {@code <delete>}) using Druid
- * for SQL syntax parsing and {@link SqlSchemaValidator} for table/alias/column validation
- * against the project-selected DataSource and Database (DataGrip or MyBatisX standalone).
+ * for SQL syntax parsing and, outside DataGrip mode, {@link SqlSchemaValidator} for
+ * table/alias/column validation against the selected MyBatisX standalone DataSource and Database.
+ * When DataGrip mode is active with the external {@code SQL} language available, table and column
+ * hints, navigation, and resolution are delegated entirely to DataGrip so MyBatisX never emits
+ * duplicate or false-positive table/column errors.
  * <p>
  * Controlled by {@link MybatisXDataSourceState#isValidateTagSqlSyntax()} (default enabled)
  * and {@link SqlValidationMode}. Reusable {@code <sql>} fragments are skipped directly, while
@@ -101,20 +103,14 @@ public class MybatisXmlSqlSyntaxAnnotator implements Annotator, DumbAware {
             ? dsService.resolveEffectiveDialect(filePath, statementId)
             : SqlLanguageResolver.resolveGlobalDialect();
 
-        boolean deferSchemaValidationToDataGrip = false;
-        if (dsService != null
-            && dsService.getActiveProviderMode() == DataSourceProviderMode.DATAGRIP
-            && SqlLanguageResolver.hasExternalSqlLanguage()
-            && SqlLanguageResolver.getValidationMode() == SqlValidationMode.AUTO) {
-            IdeaScopeSyncStatus syncStatus = dsService.getIdeaSqlResolutionSyncStatus(virtualFile, statementId);
-            if (syncStatus == IdeaScopeSyncStatus.SYNCED) {
-                deferSchemaValidationToDataGrip = true;
-            }
-        }
+        boolean runSchemaValidation = shouldRunSchemaValidation(
+            dsService != null ? dsService.getActiveProviderMode() : null,
+            SqlLanguageResolver.hasExternalSqlLanguage()
+        );
 
-        SqlSchemaMetadata schemaMetadata = (dsService != null && !deferSchemaValidationToDataGrip)
+        SqlSchemaMetadata schemaMetadata = (dsService != null && runSchemaValidation)
             ? dsService.resolveEffectiveSchemaMetadata(filePath, statementId)
-            : SqlSchemaMetadata.EMPTY;
+            : null;
 
         SqlSyntaxValidator.ValidationResult result = SqlSyntaxValidator.validateMybatisXmlStatementWithSchema(
             xmlBody,
@@ -129,6 +125,13 @@ public class MybatisXmlSqlSyntaxAnnotator implements Annotator, DumbAware {
         for (SqlSchemaIssue issue : result.schemaIssues()) {
             reportError(holder, bodyStart, bodyEnd, issue.startOffset(), issue.endOffset(), formatSchemaIssue(issue));
         }
+    }
+
+    public static boolean shouldRunSchemaValidation(@Nullable DataSourceProviderMode mode,
+                                                    boolean hasExternalSqlLanguage) {
+        // In DataGrip mode with the external SQL language plugin present, tables and columns
+        // are handled by DataGrip (completion hints, navigation, and native resolution).
+        return !(mode == DataSourceProviderMode.DATAGRIP && hasExternalSqlLanguage);
     }
 
     private static boolean isMapperTagSqlValidationEnabled() {

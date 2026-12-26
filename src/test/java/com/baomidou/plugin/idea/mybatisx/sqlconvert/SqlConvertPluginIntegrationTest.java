@@ -25,6 +25,7 @@ import com.baomidou.plugin.idea.mybatisx.datasource.ui.UrlParamsTablePanel;
 import com.baomidou.plugin.idea.mybatisx.format.config.CaseOption;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
 import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlFileType;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.MybatisXmlSqlSyntaxAnnotator;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaIssue;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaMetadata;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaValidator;
@@ -507,6 +508,32 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
             projectDs.clearTagSelection(DataSourceProviderMode.MYBATISX, null, fileA, "updateOrder");
             projectDs.clearFileSelection(DataSourceProviderMode.MYBATISX, null, fileA);
             projectDs.clearSelection(DataSourceProviderMode.MYBATISX);
+        }
+    }
+
+    public void testDataGripModeSkipsMybatisXSchemaValidation() {
+        assertFalse(MybatisXmlSqlSyntaxAnnotator.shouldRunSchemaValidation(DataSourceProviderMode.DATAGRIP, true));
+        assertTrue(MybatisXmlSqlSyntaxAnnotator.shouldRunSchemaValidation(DataSourceProviderMode.DATAGRIP, false));
+        assertTrue(MybatisXmlSqlSyntaxAnnotator.shouldRunSchemaValidation(DataSourceProviderMode.MYBATISX, true));
+        assertTrue(MybatisXmlSqlSyntaxAnnotator.shouldRunSchemaValidation(DataSourceProviderMode.MYBATISX, false));
+        assertTrue(MybatisXmlSqlSyntaxAnnotator.shouldRunSchemaValidation(DataSourceProviderMode.NONE, true));
+        assertTrue(MybatisXmlSqlSyntaxAnnotator.shouldRunSchemaValidation(null, true));
+
+        ProjectMapperDataSourceService projectDs = ProjectMapperDataSourceService.getInstance(getProject());
+        assertNotNull(projectDs);
+        MybatisXDataSourceState dsState = MybatisXDataSourceState.getInstance();
+        String prevMode = dsState.getDataSourceProviderMode();
+        boolean prevSync = dsState.isSyncIdeaSqlResolutionScope();
+        try {
+            dsState.setProviderMode(DataSourceProviderMode.MYBATISX);
+            assertFalse(projectDs.ensureIdeaSqlResolutionScopeSynced(null, null));
+
+            dsState.setProviderMode(DataSourceProviderMode.DATAGRIP);
+            dsState.setSyncIdeaSqlResolutionScope(false);
+            assertFalse(projectDs.ensureIdeaSqlResolutionScopeSynced(null, null));
+        } finally {
+            dsState.setDataSourceProviderMode(prevMode);
+            dsState.setSyncIdeaSqlResolutionScope(prevSync);
         }
     }
 
