@@ -573,6 +573,57 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
         }
     }
 
+    public void testFormatSqlActionDisplaysReformatCodeShortcutWithoutKeymapConflict() {
+        com.intellij.openapi.actionSystem.AnAction registered =
+            com.intellij.openapi.actionSystem.ActionManager.getInstance()
+                .getAction(com.baomidou.plugin.idea.mybatisx.format.action.FormatSqlAction.ACTION_ID);
+        assertTrue("mybatisx.formatSql should resolve to FormatSqlAction",
+            registered instanceof com.baomidou.plugin.idea.mybatisx.format.action.FormatSqlAction);
+
+        String reformatShortcut = com.intellij.openapi.keymap.KeymapUtil
+            .getFirstKeyboardShortcutText(IdeActions.ACTION_EDITOR_REFORMAT);
+        assertFalse("ReformatCode should have an active keyboard shortcut", reformatShortcut.isEmpty());
+
+        assertEquals("FormatSqlAction should display ReformatCode's active shortcut by default",
+            reformatShortcut,
+            com.intellij.openapi.keymap.KeymapUtil.getShortcutText(registered.getShortcutSet()));
+
+        com.intellij.openapi.keymap.Keymap activeKeymap =
+            com.intellij.openapi.keymap.KeymapManager.getInstance().getActiveKeymap();
+        assertEquals("mybatisx.formatSql must not register a conflicting keymap binding on ReformatCode",
+            0, activeKeymap.getShortcuts(com.baomidou.plugin.idea.mybatisx.format.action.FormatSqlAction.ACTION_ID).length);
+
+        com.intellij.openapi.actionSystem.impl.ActionMenuItem menuItem =
+            new com.intellij.openapi.actionSystem.impl.ActionMenuItem(
+                registered,
+                com.intellij.openapi.actionSystem.DataContext.EMPTY_CONTEXT,
+                com.intellij.openapi.actionSystem.ActionPlaces.EDITOR_POPUP,
+                com.intellij.openapi.actionSystem.ActionUiKind.POPUP,
+                true,
+                false,
+                false
+            );
+        assertEquals("EditorPopupMenu item should show ReformatCode's shortcut text",
+            reformatShortcut, menuItem.getFirstShortcutText());
+
+        // If the user explicitly assigns a custom shortcut to mybatisx.formatSql, prefer it
+        com.intellij.openapi.actionSystem.KeyboardShortcut customShortcut =
+            com.intellij.openapi.actionSystem.KeyboardShortcut.fromString("ctrl alt shift K");
+        assertNotNull(customShortcut);
+        activeKeymap.addShortcut(com.baomidou.plugin.idea.mybatisx.format.action.FormatSqlAction.ACTION_ID, customShortcut);
+        try {
+            assertEquals("Custom mybatisx.formatSql shortcut should take precedence over ReformatCode fallback",
+                com.intellij.openapi.keymap.KeymapUtil.getShortcutText(customShortcut),
+                com.intellij.openapi.keymap.KeymapUtil.getShortcutText(registered.getShortcutSet()));
+        } finally {
+            activeKeymap.removeShortcut(com.baomidou.plugin.idea.mybatisx.format.action.FormatSqlAction.ACTION_ID, customShortcut);
+        }
+
+        assertEquals("Removing custom shortcut should fall back to ReformatCode shortcut again",
+            reformatShortcut,
+            com.intellij.openapi.keymap.KeymapUtil.getShortcutText(registered.getShortcutSet()));
+    }
+
     public void testPostFormatProcessorHasNoDirectKotlinClassReferences() throws Exception {
         for (Class<?> cls : new Class<?>[]{
             com.baomidou.plugin.idea.mybatisx.format.ide.MybatisSqlPostFormatProcessor.class,

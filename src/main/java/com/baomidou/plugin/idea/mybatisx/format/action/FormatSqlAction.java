@@ -16,11 +16,15 @@ import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
+import com.intellij.openapi.actionSystem.IdeActions;
+import com.intellij.openapi.actionSystem.Shortcut;
+import com.intellij.openapi.actionSystem.ShortcutSet;
 import com.intellij.openapi.command.WriteCommandAction;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.editor.SelectionModel;
 import com.intellij.openapi.fileEditor.FileDocumentManager;
+import com.intellij.openapi.keymap.KeymapUtil;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiDocumentManager;
@@ -39,6 +43,30 @@ import java.util.Locale;
  * settings merged with project-level {@code .sqlformat} overrides.
  */
 public class FormatSqlAction extends AnAction {
+
+    public static final String ACTION_ID = "mybatisx.formatSql";
+
+    /**
+     * Displays this action's own keymap shortcut when explicitly configured, otherwise falls back
+     * to the active {@code ReformatCode} shortcut (e.g. {@code Ctrl+Alt+L} / {@code ⌥⌘L}) so popup
+     * menus show the formatting shortcut without adding a conflicting keymap binding.
+     */
+    private static final ShortcutSet DISPLAY_SHORTCUT_SET = () -> {
+        Shortcut[] ownShortcuts = KeymapUtil.getActiveKeymapShortcuts(ACTION_ID).getShortcuts();
+        if (ownShortcuts.length > 0) {
+            return ownShortcuts;
+        }
+        return KeymapUtil.getActiveKeymapShortcuts(IdeActions.ACTION_EDITOR_REFORMAT).getShortcuts();
+    };
+
+    public FormatSqlAction() {
+        super.setShortcutSet(DISPLAY_SHORTCUT_SET);
+    }
+
+    @Override
+    public void setShortcutSet(@NotNull ShortcutSet shortcutSet) {
+        super.setShortcutSet(DISPLAY_SHORTCUT_SET);
+    }
 
     @Override
     public @NotNull ActionUpdateThread getActionUpdateThread() {
