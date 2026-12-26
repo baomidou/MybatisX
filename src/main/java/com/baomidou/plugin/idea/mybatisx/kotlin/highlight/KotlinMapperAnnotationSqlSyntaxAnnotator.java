@@ -4,7 +4,7 @@ import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.AnnotationSqlValidationSupport;
 import com.intellij.lang.annotation.AnnotationHolder;
 import com.intellij.lang.annotation.Annotator;
-import com.intellij.openapi.project.DumbService;
+import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.ElementManipulators;
 import com.intellij.psi.PsiElement;
@@ -33,7 +33,7 @@ import java.util.Set;
  * Loaded only via {@code withKotlin.xml} when {@code org.jetbrains.kotlin} is enabled.
  * Disabled by default; controlled by {@code MybatisXSettings#isSqlSyntaxValidationEnabled()}.
  */
-public class KotlinMapperAnnotationSqlSyntaxAnnotator implements Annotator {
+public class KotlinMapperAnnotationSqlSyntaxAnnotator implements Annotator, DumbAware {
 
     private static final Set<String> STATEMENT_ANNOTATION_NAMES = Set.of("Select", "Insert", "Update", "Delete");
     private static final String MYBATIS_ANNOTATIONS_PKG = "org.apache.ibatis.annotations.";
@@ -46,7 +46,7 @@ public class KotlinMapperAnnotationSqlSyntaxAnnotator implements Annotator {
         if (!(element instanceof KtAnnotationEntry entry)) {
             return;
         }
-        if (DumbService.isDumb(element.getProject()) || !(entry.getContainingFile() instanceof KtFile ktFile)) {
+        if (!(entry.getContainingFile() instanceof KtFile ktFile)) {
             return;
         }
         if (!isStatementAnnotation(entry, ktFile)) {

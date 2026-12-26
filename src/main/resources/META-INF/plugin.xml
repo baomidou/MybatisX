@@ -198,11 +198,14 @@
         <!-- mapper.xml文件 <if test> <foreach collection> 校验 -->
         <annotator language="XML"
                    implementationClass="com.baomidou.plugin.idea.mybatisx.system.annotator.MybatisXmlValidationAnnotator"/>
-        <!-- SQL 语法校验（基于 Druid，默认关闭，在 SQL Formatter 设置中开启） -->
+        <!-- SQL 语法校验（基于 Druid，AUTO 模式下社区版默认启用，在「SQL 着色与校验」设置中控制） -->
         <annotator language="XML"
                    implementationClass="com.baomidou.plugin.idea.mybatisx.highlight.validation.MybatisXmlSqlSyntaxAnnotator"/>
         <annotator language="JAVA"
                    implementationClass="com.baomidou.plugin.idea.mybatisx.highlight.validation.MapperJavaAnnotationSqlSyntaxAnnotator"/>
+        <!-- 注入 <script> XML 内部的 SQL 语法着色（社区版补充，弥补平台禁止嵌套注入的限制） -->
+        <annotator language="XML"
+                   implementationClass="com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXXmlScriptSqlHighlightAnnotator"/>
 
         <!-- 应用服务, 必须放在主文件,否则 XmlAndMapperIconProvider 会加载不到-->
         <applicationService id="baomidou.MybatisSetting"
@@ -213,15 +216,20 @@
 
         <projectService serviceImplementation="com.baomidou.plugin.idea.mybatisx.alias.AnnotationAliasResolver"/>
 
-        <!-- 轻量内置 MyBatisXSql 语言：社区版无外部 SQL 插件时提供 SQL 着色（无扩展名 FileType，不接管独立 .sql 文件） -->
+        <!-- 轻量内置 MyBatisXSql 语言：社区版无外部 SQL 插件时提供 SQL 着色与独立 .sql 文件兜底支持 -->
         <fileType name="MyBatisX SQL"
                   implementationClass="com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlFileType"
                   fieldName="INSTANCE"
                   language="MyBatisXSql"/>
+        <fileTypeOverrider implementation="com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlFileTypeOverrider"/>
+        <editorHighlighterProvider filetype="MyBatisX SQL"
+                                   implementationClass="com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlEditorHighlighterProvider"/>
         <lang.parserDefinition language="MyBatisXSql"
                                implementationClass="com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlParserDefinition"/>
         <lang.syntaxHighlighterFactory language="MyBatisXSql"
                                        implementationClass="com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlSyntaxHighlighterFactory"/>
+        <annotator language="MyBatisXSql"
+                   implementationClass="com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlAnnotator"/>
         <colorSettingsPage implementation="com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlColorSettingsPage"/>
 
         <!-- Mapper 注解(@Select/@Insert/@Update/@Delete) 多行 SQL / <script> XML 语言注入 -->

@@ -229,6 +229,67 @@ public class SqlSyntaxValidatorTest {
     }
 
     @Test
+    public void expandsResolvableIncludesAndHandlesCyclesSafely() {
+        java.util.Map<String, String> fragments = java.util.Map.of(
+            "Base_Column_List", "id, age, content, title, money",
+            "Nested_Cols", "<include refid=\"Base_Column_List\"/>, create_time",
+            "Cycle_A", "<include refid=\"Cycle_B\"/>",
+            "Cycle_B", "<include refid=\"Cycle_A\"/>"
+        );
+
+        String validWithInclude = """
+            SELECT
+                <include refid="Base_Column_List"/>
+            FROM t_blog
+            WHERE id = #{id,jdbcType=NUMERIC}
+            """;
+        assertTrue(SqlSyntaxValidator.validateMybatisXmlStatement(
+            validWithInclude, BuiltInDialects.find("mysql"), fragments::get
+        ).isEmpty());
+
+        String validNestedInclude = """
+            SELECT <include refid="Nested_Cols"/>
+            FROM t_blog
+            WHERE id = #{id}
+            """;
+        assertTrue(SqlSyntaxValidator.validateMybatisXmlStatement(
+            validNestedInclude, BuiltInDialects.find("mysql"), fragments::get
+        ).isEmpty());
+
+        String brokenAfterInclude = """
+            SELECT
+                <include refid="Base_Column_List"/>,
+            FROM t_blog
+            WHERE id = #{id}
+            """;
+        List<SqlSyntaxError> errors = SqlSyntaxValidator.validateMybatisXmlStatement(
+            brokenAfterInclude, BuiltInDialects.find("mysql"), fragments::get
+        );
+        assertFalse("Expected trailing comma error when <include> resolves", errors.isEmpty());
+        SqlSyntaxError err = errors.get(0);
+        assertTrue(err.startOffset() >= 0 && err.endOffset() <= brokenAfterInclude.length());
+        assertEquals("FROM", brokenAfterInclude.substring(err.startOffset(), err.endOffset()));
+
+        // Cyclic includes must safely skip without StackOverflowError or false positives
+        String cyclic = "SELECT <include refid=\"Cycle_A\"/> FROM t_blog";
+        assertTrue(SqlSyntaxValidator.validateMybatisXmlStatement(
+            cyclic, BuiltInDialects.find("mysql"), fragments::get
+        ).isEmpty());
+
+        // Document validation expands local <sql id="..."> inside <mapper>
+        String mapperDoc = """
+            <mapper namespace="demo.BlogMapper">
+                <sql id="Base_Column_List">id, title</sql>
+                <select id="bad">
+                    SELECT <include refid="Base_Column_List"/>, FROM t_blog
+                </select>
+            </mapper>
+            """;
+        List<SqlSyntaxError> docErrors = SqlSyntaxValidator.validateDocumentText(mapperDoc, BuiltInDialects.find("mysql"));
+        assertFalse("Expected document validation to expand <include> and report error", docErrors.isEmpty());
+    }
+
+    @Test
     public void validatesRealSampleMapperStatementsWithoutFalsePositives() throws Exception {
         java.nio.file.Path mapperDir = java.nio.file.Paths.get("sample/mybatis3-demo/src/main/resources/mapper/format-mysql/after");
         if (!java.nio.file.Files.isDirectory(mapperDir)) {

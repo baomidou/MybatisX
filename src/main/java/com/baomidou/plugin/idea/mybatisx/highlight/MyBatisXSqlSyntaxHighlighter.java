@@ -25,7 +25,7 @@ public class MyBatisXSqlSyntaxHighlighter extends SyntaxHighlighterBase {
     public static final TextAttributesKey KEYWORD =
         createTextAttributesKey("MYBATISX_SQL_KEYWORD", DefaultLanguageHighlighterColors.KEYWORD);
     public static final TextAttributesKey FUNCTION =
-        createTextAttributesKey("MYBATISX_SQL_FUNCTION", DefaultLanguageHighlighterColors.PREDEFINED_SYMBOL);
+        createTextAttributesKey("MYBATISX_SQL_FUNCTION", DefaultLanguageHighlighterColors.FUNCTION_CALL);
     public static final TextAttributesKey DATA_TYPE =
         createTextAttributesKey("MYBATISX_SQL_DATA_TYPE", DefaultLanguageHighlighterColors.CLASS_NAME);
     public static final TextAttributesKey IDENTIFIER =
@@ -53,7 +53,7 @@ public class MyBatisXSqlSyntaxHighlighter extends SyntaxHighlighterBase {
     public static final TextAttributesKey BLOCK_COMMENT =
         createTextAttributesKey("MYBATISX_SQL_BLOCK_COMMENT", DefaultLanguageHighlighterColors.BLOCK_COMMENT);
     public static final TextAttributesKey HASH_PLACEHOLDER =
-        createTextAttributesKey("MYBATISX_SQL_HASH_PLACEHOLDER", DefaultLanguageHighlighterColors.MARKUP_ENTITY);
+        createTextAttributesKey("MYBATISX_SQL_HASH_PLACEHOLDER", DefaultLanguageHighlighterColors.METADATA);
     public static final TextAttributesKey DOLLAR_PLACEHOLDER =
         createTextAttributesKey("MYBATISX_SQL_DOLLAR_PLACEHOLDER", DefaultLanguageHighlighterColors.CONSTANT);
     public static final TextAttributesKey BAD_CHARACTER =

@@ -1,7 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.setting;
 
 import com.baomidou.plugin.idea.mybatisx.format.config.ConfigValidationException;
-import com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode;
 import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import java.util.Objects;
@@ -52,8 +51,6 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
         panel.loadFrom(settings.getSqlFormatter());
         panel.setSqlFormattingEnabled(settings.isSqlFormatterEnabled());
         panel.setReformatStatementAtCaretOnly(settings.isReformatStatementAtCaretOnly());
-        panel.setSqlHighlightingMode(settings.getSqlHighlightingModeOption());
-        panel.setSqlSyntaxValidationEnabled(settings.isSqlSyntaxValidationEnabled());
         return panel.getRootPanel();
     }
 
@@ -64,8 +61,6 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
         }
         return panel.isSqlFormattingEnabled() != settings.isSqlFormatterEnabled()
             || panel.isReformatStatementAtCaretOnly() != settings.isReformatStatementAtCaretOnly()
-            || panel.getSqlHighlightingMode() != settings.getSqlHighlightingModeOption()
-            || panel.isSqlSyntaxValidationEnabled() != settings.isSqlSyntaxValidationEnabled()
             || !panel.toSettingsState().normalized().equals(settings.getSqlFormatter().normalized());
     }
 
@@ -77,24 +72,20 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
         try {
             var cfg = panel.toSqlFormatterConfig();
             cfg.resolve();
-            SqlHighlightingMode prevMode = settings.getSqlHighlightingModeOption();
-            SqlHighlightingMode nextMode = panel.getSqlHighlightingMode();
             String prevDialect = settings.getSqlFormatter().getDialect();
             var prevCustom = settings.getSqlFormatter().getCustomDialects();
-            boolean modeChanged = prevMode != nextMode;
-            boolean validationChanged = settings.isSqlSyntaxValidationEnabled() != panel.isSqlSyntaxValidationEnabled();
 
             settings.setEnableSqlFormatter(panel.isSqlFormattingEnabled());
             settings.setReformatStatementAtCaretOnly(panel.isReformatStatementAtCaretOnly());
-            settings.setSqlHighlightingModeOption(nextMode);
-            settings.setEnableSqlSyntaxValidation(panel.isSqlSyntaxValidationEnabled());
             settings.getSqlFormatter().applyFrom(cfg);
             settings.getSqlFormatter().setConfigFileOrder(panel.toSettingsState().getConfigFileOrder());
 
             boolean dialectChanged = !Objects.equals(prevDialect, settings.getSqlFormatter().getDialect())
                 || !Objects.equals(prevCustom, settings.getSqlFormatter().getCustomDialects());
-            if (modeChanged || dialectChanged || validationChanged) {
-                SqlLanguageResolver.invalidateAndRefreshEditors(modeChanged);
+            if (dialectChanged) {
+                boolean followsFormatterDialect = settings.getSqlAnalysisDialect() == null
+                    || settings.getSqlAnalysisDialect().isBlank();
+                SqlLanguageResolver.invalidateAndRefreshEditors(followsFormatterDialect);
             }
         } catch (ConfigValidationException ex) {
             throw new ConfigurationException(ex.getMessage());
@@ -108,8 +99,6 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
             panel.loadFrom(settings.getSqlFormatter());
             panel.setSqlFormattingEnabled(settings.isSqlFormatterEnabled());
             panel.setReformatStatementAtCaretOnly(settings.isReformatStatementAtCaretOnly());
-            panel.setSqlHighlightingMode(settings.getSqlHighlightingModeOption());
-            panel.setSqlSyntaxValidationEnabled(settings.isSqlSyntaxValidationEnabled());
         }
     }
 

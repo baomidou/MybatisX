@@ -17,7 +17,6 @@ import com.baomidou.plugin.idea.mybatisx.format.config.SelectColumnsMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SemicolonMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig.ResolvedFormatConfig;
-import com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.StylePreset;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
@@ -220,9 +219,6 @@ public class SqlFormatterSettingsPanel {
     private final JBCheckBox formatDynamicTagsCheckBox = new JBCheckBox();
     private final JBCheckBox formatAnnotationSqlCheckBox = new JBCheckBox();
     private final JBCheckBox reformatStatementAtCaretOnlyCheckBox = new JBCheckBox("", true);
-    private final JBLabel highlightingModeLabel = new JBLabel();
-    private final ComboBox<SqlHighlightingMode> highlightingModeCombo = new ComboBox<>(SqlHighlightingMode.values());
-    private final JBCheckBox enableSqlSyntaxValidationCheckBox = new JBCheckBox("", false);
 
     // Advanced Settings table (fine-grained options + custom dialects dialog)
     private final JBLabel advancedHintLabel = new JBLabel();
@@ -254,10 +250,6 @@ public class SqlFormatterSettingsPanel {
         new HelpTutorialButton("tutorial.sqlFormatter.dynamicTags.title", "tutorial.sqlFormatter.dynamicTags.body");
     private final HelpTutorialButton caretStatementHelpButton =
         new HelpTutorialButton("tutorial.sqlFormatter.caretStatement.title", "tutorial.sqlFormatter.caretStatement.body");
-    private final HelpTutorialButton highlightingModeHelpButton =
-        new HelpTutorialButton("tutorial.sqlFormatter.highlightingMode.title", "tutorial.sqlFormatter.highlightingMode.body");
-    private final HelpTutorialButton syntaxValidationHelpButton =
-        new HelpTutorialButton("tutorial.sqlFormatter.syntaxValidation.title", "tutorial.sqlFormatter.syntaxValidation.body");
     private final HelpTutorialButton advancedHelpButton =
         new HelpTutorialButton("tutorial.sqlFormatter.advanced.title", "tutorial.sqlFormatter.advanced.body");
     private final HelpTutorialButton customDialectsHelpButton =
@@ -271,8 +263,6 @@ public class SqlFormatterSettingsPanel {
         logicalOperatorHelpButton,
         dynamicTagsHelpButton,
         caretStatementHelpButton,
-        highlightingModeHelpButton,
-        syntaxValidationHelpButton,
         advancedHelpButton,
         customDialectsHelpButton
     );
@@ -416,10 +406,6 @@ public class SqlFormatterSettingsPanel {
             mode == null ? "" : MybatisXBundle.message("sqlFormatter.enum.previewMode." + mode.name())
         ));
         previewModeCombo.setSelectedItem(PreviewMode.SELECT);
-        highlightingModeCombo.setRenderer(SimpleListCellRenderer.create("", mode ->
-            mode == null ? "" : MybatisXBundle.message("sqlFormatter.highlightingMode." + mode.name())
-        ));
-        highlightingModeCombo.setSelectedItem(SqlHighlightingMode.AUTO);
     }
 
     /**
@@ -456,9 +442,6 @@ public class SqlFormatterSettingsPanel {
         formatAnnotationSqlCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.formatAnnotationSql"));
         reformatStatementAtCaretOnlyCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.reformatStatementAtCaretOnly"));
         reformatStatementAtCaretOnlyCheckBox.setToolTipText(MybatisXBundle.message("sqlFormatter.tooltip.reformatStatementAtCaretOnly"));
-        highlightingModeLabel.setText(MybatisXBundle.message("sqlFormatter.label.highlightingMode"));
-        enableSqlSyntaxValidationCheckBox.setText(MybatisXBundle.message("sqlFormatter.checkbox.syntaxValidation"));
-        enableSqlSyntaxValidationCheckBox.setToolTipText(MybatisXBundle.message("sqlFormatter.tooltip.syntaxValidation"));
 
         advancedHintLabel.setText(MybatisXBundle.message("sqlFormatter.advanced.hint"));
         advancedSearchField.getEmptyText().setText(MybatisXBundle.message("sqlFormatter.advanced.searchPlaceholder"));
@@ -484,7 +467,6 @@ public class SqlFormatterSettingsPanel {
         insertColumnsCombo.repaint();
         logicalOperatorCombo.repaint();
         previewModeCombo.repaint();
-        highlightingModeCombo.repaint();
         advancedSettingsTable.repaint();
 
         rootPanel.revalidate();
@@ -508,26 +490,6 @@ public class SqlFormatterSettingsPanel {
         reformatStatementAtCaretOnlyCheckBox.setSelected(enabled);
     }
 
-    public @NotNull SqlHighlightingMode getSqlHighlightingMode() {
-        Object selected = highlightingModeCombo.getSelectedItem();
-        return selected instanceof SqlHighlightingMode mode ? mode : SqlHighlightingMode.AUTO;
-    }
-
-    public void setSqlHighlightingMode(@Nullable SqlHighlightingMode mode) {
-        highlightingModeCombo.setSelectedItem(mode == null ? SqlHighlightingMode.AUTO : mode);
-    }
-
-    public boolean isSqlSyntaxValidationEnabled() {
-        return enableSqlSyntaxValidationCheckBox.isSelected();
-    }
-
-    public void setSqlSyntaxValidationEnabled(boolean enabled) {
-        enableSqlSyntaxValidationCheckBox.setSelected(enabled);
-        if (!updatingUi) {
-            updatePreview();
-        }
-    }
-
     private JPanel buildBasicPanel() {
         JPanel presetRow = new JPanel(new BorderLayout(6, 0));
         presetRow.add(presetCombo, BorderLayout.CENTER);
@@ -538,7 +500,6 @@ public class SqlFormatterSettingsPanel {
         selectColumnsLabel.setLabelFor(selectColumnsCombo);
         insertColumnsLabel.setLabelFor(insertColumnsCombo);
         logicalOperatorLabel.setLabelFor(logicalOperatorCombo);
-        highlightingModeLabel.setLabelFor(highlightingModeCombo);
 
         JPanel panel = FormBuilder.createFormBuilder()
             .addComponent(basicGeneralSeparator)
@@ -556,8 +517,6 @@ public class SqlFormatterSettingsPanel {
             .addComponent(HelpTutorialButton.wrap(formatDynamicTagsCheckBox, dynamicTagsHelpButton))
             .addComponent(formatAnnotationSqlCheckBox)
             .addComponent(HelpTutorialButton.wrap(reformatStatementAtCaretOnlyCheckBox, caretStatementHelpButton))
-            .addLabeledComponent(HelpTutorialButton.wrap(highlightingModeLabel, highlightingModeHelpButton), highlightingModeCombo)
-            .addComponent(HelpTutorialButton.wrap(enableSqlSyntaxValidationCheckBox, syntaxValidationHelpButton))
             .addComponentFillVertically(new JPanel(), 0)
             .getPanel();
         panel.setBorder(JBUI.Borders.emptyTop(4));
@@ -651,7 +610,6 @@ public class SqlFormatterSettingsPanel {
 
         formatDynamicTagsCheckBox.addActionListener(previewTrigger);
         formatAnnotationSqlCheckBox.addActionListener(previewTrigger);
-        enableSqlSyntaxValidationCheckBox.addActionListener(previewTrigger);
         previewModeCombo.addActionListener(e -> {
             if (!updatingUi) {
                 loadPreviewSample((PreviewMode) previewModeCombo.getSelectedItem());
@@ -1006,7 +964,7 @@ public class SqlFormatterSettingsPanel {
         final Integer previewAdaptiveWidth;
         final PreviewMode selectedPreviewMode = (PreviewMode) previewModeCombo.getSelectedItem();
         final String previewSource = getPreviewSourceText();
-        final boolean syntaxValidationEnabled = enableSqlSyntaxValidationCheckBox.isSelected();
+        final boolean syntaxValidationEnabled = SqlLanguageResolver.isSqlSyntaxValidationEnabled();
         final SqlDialect previewDialect = resolvePreviewDialect();
         try {
             cfg = toSqlFormatterConfig();

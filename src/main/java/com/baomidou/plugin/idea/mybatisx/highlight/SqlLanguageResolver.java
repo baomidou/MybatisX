@@ -2,6 +2,7 @@ package com.baomidou.plugin.idea.mybatisx.highlight;
 
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode;
+import com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.DialectRegistry;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
@@ -78,40 +79,80 @@ public final class SqlLanguageResolver {
     }
 
     /**
-     * Returns {@code true} when Druid-based SQL syntax validation is enabled (default {@code false}).
+     * Returns {@code true} when standalone {@code .sql} files should use {@link MyBatisXSqlFileType}
+     * (Community Edition / no external SQL language plugin only).
      */
-    public static boolean isSqlSyntaxValidationEnabled() {
-        if (ApplicationManager.getApplication() == null) {
+    public static boolean shouldHighlightStandaloneSqlFiles() {
+        if (ApplicationManager.getApplication() == null || hasExternalSqlLanguage()) {
+            return false;
+        }
+        if (getHighlightingMode() == SqlHighlightingMode.DISABLED) {
             return false;
         }
         try {
-            return MybatisXSettings.getInstance().isSqlSyntaxValidationEnabled();
+            return MybatisXSettings.getInstance().isSqlHighlightStandaloneSqlFiles();
         } catch (RuntimeException ignored) {
-            return false;
+            return true;
+        }
+    }
+
+    public static @NotNull SqlValidationMode getValidationMode() {
+        if (ApplicationManager.getApplication() == null) {
+            return SqlValidationMode.AUTO;
+        }
+        try {
+            return MybatisXSettings.getInstance().getSqlValidationModeOption();
+        } catch (RuntimeException ignored) {
+            return SqlValidationMode.AUTO;
         }
     }
 
     /**
-     * Resolves the global {@link SqlDialect} configured in {@link MybatisXSettings} (including custom dialects),
-     * cached by value so lexer invocations stay allocation-light and perform zero file I/O.
+     * Returns {@code true} when Druid-based SQL syntax validation is active:
+     * <ul>
+     *   <li>{@link SqlValidationMode#DISABLED}: {@code false}</li>
+     *   <li>{@link SqlValidationMode#ALWAYS}: {@code true}</li>
+     *   <li>{@link SqlValidationMode#AUTO}: {@code true} only when no external {@code SQL} plugin is installed</li>
+     * </ul>
+     */
+    public static boolean isSqlSyntaxValidationEnabled() {
+        SqlValidationMode mode = getValidationMode();
+        if (mode == SqlValidationMode.DISABLED) {
+            return false;
+        }
+        if (mode == SqlValidationMode.ALWAYS) {
+            return true;
+        }
+        return !hasExternalSqlLanguage();
+    }
+
+    /**
+     * Resolves the global {@link SqlDialect} used by SQL highlighting and syntax validation:
+     * prefers {@link MybatisXSettings#getSqlAnalysisDialect()} when explicitly set, otherwise follows
+     * the SQL Formatter dialect (including custom dialects). Cached by value with zero file I/O.
      */
     public static @NotNull SqlDialect resolveGlobalDialect() {
         if (ApplicationManager.getApplication() == null) {
             return BuiltInDialects.ansi();
         }
+        MybatisXSettings settings;
         SqlFormatterSettingsState state;
         try {
-            state = MybatisXSettings.getInstance().getSqlFormatter();
+            settings = MybatisXSettings.getInstance();
+            state = settings.getSqlFormatter();
         } catch (RuntimeException ignored) {
             return BuiltInDialects.ansi();
         }
-        if (state == null) {
-            return BuiltInDialects.ansi();
+        String explicitDialect = settings.getSqlAnalysisDialect();
+        String dialectName;
+        if (explicitDialect != null && !explicitDialect.isBlank()) {
+            dialectName = explicitDialect.trim();
+        } else if (state != null && state.getDialect() != null && !state.getDialect().isBlank()) {
+            dialectName = state.getDialect().trim();
+        } else {
+            dialectName = "ansi";
         }
-        String dialectName = (state.getDialect() == null || state.getDialect().isBlank())
-            ? "ansi"
-            : state.getDialect().trim();
-        Map<String, SqlFormatterSettingsState.CustomDialectState> rawCustom = state.getCustomDialects();
+        Map<String, SqlFormatterSettingsState.CustomDialectState> rawCustom = state == null ? null : state.getCustomDialects();
         int customHash = rawCustom == null ? 0 : rawCustom.hashCode();
         DialectSnapshot snap = cachedDialect;
         if (snap != null

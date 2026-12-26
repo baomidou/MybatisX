@@ -14,9 +14,13 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -31,6 +35,7 @@ public final class SqlSyntaxValidator {
     private static final String[] WHERE_PREFIX_OVERRIDES = {"AND", "OR"};
     private static final String[] SET_SUFFIX_OVERRIDES = {","};
     private static final Set<String> NUMERIC_PARAM_PREV_KEYWORDS = Set.of("LIMIT", "OFFSET", "FETCH");
+    private static final int MAX_INCLUDE_DEPTH = 8;
 
     private static final Pattern DRUID_POS_PATTERN = Pattern.compile("\\bpos\\s+(\\d+)");
     private static final Pattern DRUID_LINE_PATTERN = Pattern.compile("\\bline\\s+(\\d+)");
@@ -66,11 +71,23 @@ public final class SqlSyntaxValidator {
      * Validates a MyBatis XML statement body (inside {@code <select>}, {@code <insert>}, {@code <update>},
      * {@code <delete>}, or {@code <script>...</script>}).
      * <p>
-     * Statements containing {@code <include>} tags are skipped conservatively because the referenced
-     * {@code <sql>} fragment is not expanded here.
+     * Statements containing {@code <include>} tags are skipped conservatively when no {@code includeResolver}
+     * is supplied.
      */
     public static @NotNull List<SqlSyntaxError> validateMybatisXmlStatement(@Nullable String xmlBody,
                                                                             @Nullable SqlDialect dialect) {
+        return validateMybatisXmlStatement(xmlBody, dialect, null);
+    }
+
+    /**
+     * Validates a MyBatis XML statement body with optional {@code <include refid="..."/>} expansion.
+     * Any {@code <include>} whose {@code refid} resolves via {@code includeResolver} is expanded recursively
+     * (with cycle protection) and mapped back to the {@code <include>} tag offset; unresolved includes
+     * fall back to conservative skipping to avoid false positives.
+     */
+    public static @NotNull List<SqlSyntaxError> validateMybatisXmlStatement(@Nullable String xmlBody,
+                                                                            @Nullable SqlDialect dialect,
+                                                                            @Nullable Function<String, String> includeResolver) {
         if (xmlBody == null || xmlBody.isBlank()) {
             return List.of();
         }
@@ -82,7 +99,7 @@ public final class SqlSyntaxValidator {
         SqlDialect resolved = dialect == null ? BuiltInDialects.ansi() : dialect;
         MappedSqlBuilder builder = new MappedSqlBuilder(xmlBody.length());
         List<SqlSyntaxError> errors = new ArrayList<>();
-        NormalizeState state = new NormalizeState();
+        NormalizeState state = new NormalizeState(includeResolver);
 
         walkXmlNodes(scan.getNodes(), xmlBody, resolved, builder, errors, state);
         if (state.skipValidation) {
@@ -140,6 +157,8 @@ public final class SqlSyntaxValidator {
                                                                         @NotNull String originalText,
                                                                         int baseShift,
                                                                         @Nullable SqlDialect dialect) {
+        Map<String, String> localSqlFragments = collectSqlFragmentsFromNodes(nodes, originalText, baseShift);
+        Function<String, String> includeResolver = localSqlFragments.isEmpty() ? null : localSqlFragments::get;
         List<SqlSyntaxError> allErrors = new ArrayList<>();
         int cursor = 0;
         for (MybatisXmlNode node : nodes) {
@@ -156,7 +175,11 @@ public final class SqlSyntaxValidator {
                     int docBodyEnd = docBodyStart + bodyLen;
                     if (docBodyStart >= 0 && docBodyEnd <= originalText.length() && docBodyEnd > docBodyStart) {
                         String body = originalText.substring(docBodyStart, docBodyEnd);
-                        allErrors.addAll(shiftErrors(validateMybatisXmlStatement(body, dialect), originalText, docBodyStart));
+                        allErrors.addAll(shiftErrors(
+                            validateMybatisXmlStatement(body, dialect, includeResolver),
+                            originalText,
+                            docBodyStart
+                        ));
                     }
                 }
                 cursor += openLen + bodyLen + closeLen;
@@ -165,6 +188,36 @@ public final class SqlSyntaxValidator {
             }
         }
         return allErrors;
+    }
+
+    private static @NotNull Map<String, String> collectSqlFragmentsFromNodes(@NotNull List<MybatisXmlNode> nodes,
+                                                                             @NotNull String originalText,
+                                                                             int baseShift) {
+        Map<String, String> fragments = new HashMap<>();
+        int cursor = 0;
+        for (MybatisXmlNode node : nodes) {
+            if (node.getKind() == MybatisXmlNode.Kind.STATEMENT_ELEMENT && !node.isSelfClosing()) {
+                String tag = node.getTagName() == null ? "" : node.getTagName().toLowerCase(Locale.ROOT);
+                int openLen = node.getOpenTag().length();
+                int bodyLen = 0;
+                for (MybatisXmlNode child : node.getChildren()) {
+                    bodyLen += totalNodeLength(child);
+                }
+                int closeLen = node.getCloseTag() == null ? 0 : node.getCloseTag().length();
+                if ("sql".equals(tag)) {
+                    String id = readXmlAttribute(node.getOpenTag(), "id");
+                    int docBodyStart = cursor + openLen + baseShift;
+                    int docBodyEnd = docBodyStart + bodyLen;
+                    if (id != null && !id.isBlank() && docBodyStart >= 0 && docBodyEnd <= originalText.length() && docBodyEnd >= docBodyStart) {
+                        fragments.put(id.trim(), originalText.substring(docBodyStart, docBodyEnd));
+                    }
+                }
+                cursor += openLen + bodyLen + closeLen;
+            } else {
+                cursor += totalNodeLength(node);
+            }
+        }
+        return fragments;
     }
 
     private static @NotNull List<SqlSyntaxError> shiftErrors(@NotNull List<SqlSyntaxError> errors,
@@ -371,7 +424,52 @@ public final class SqlSyntaxValidator {
         state.cursor = openEnd;
 
         if ("include".equals(tag)) {
-            state.skipValidation = true;
+            int tagEnd = node.isSelfClosing() ? openEnd : openEnd + subtreeLengthWithoutOpen(node);
+            if (!node.isSelfClosing()) {
+                state.cursor = tagEnd;
+            }
+            String refid = readXmlAttribute(openTag, "refid");
+            if (state.includeResolver == null || refid == null || refid.isBlank()
+                || state.includeDepth >= MAX_INCLUDE_DEPTH) {
+                state.skipValidation = true;
+                return;
+            }
+            String key = refid.trim();
+            if (!state.activeIncludes.add(key)) {
+                state.skipValidation = true;
+                return;
+            }
+            try {
+                String fragment = state.includeResolver.apply(key);
+                if (fragment == null) {
+                    state.skipValidation = true;
+                    return;
+                }
+                MybatisXmlScanner.ScanResult fragScan = new MybatisXmlScanner().scanSqlFragment(fragment);
+                if (!fragScan.isValid()) {
+                    state.skipValidation = true;
+                    return;
+                }
+                builder.ensureWhitespaceSeparator(openStart);
+                int prevAnchorStart = builder.getFixedAnchorStart();
+                int prevAnchorEnd = builder.getFixedAnchorEnd();
+                if (prevAnchorStart < 0) {
+                    builder.setFixedAnchor(openStart, tagEnd);
+                }
+                int savedCursor = state.cursor;
+                state.cursor = 0;
+                state.includeDepth++;
+                try {
+                    walkXmlNodes(fragScan.getNodes(), fragment, dialect, builder, errors, state);
+                } finally {
+                    state.includeDepth--;
+                    state.cursor = savedCursor;
+                    builder.setFixedAnchor(prevAnchorStart, prevAnchorEnd);
+                }
+                builder.ensureWhitespaceSeparator(tagEnd);
+            } finally {
+                state.activeIncludes.remove(key);
+            }
             return;
         }
         if ("bind".equals(tag) || "selectkey".equals(tag)) {
@@ -716,7 +814,18 @@ public final class SqlSyntaxValidator {
     }
 
     private static final class NormalizeState {
+        final @Nullable Function<String, String> includeResolver;
+        final Set<String> activeIncludes = new HashSet<>();
+        int includeDepth;
         int cursor;
         boolean skipValidation;
+
+        NormalizeState() {
+            this(null);
+        }
+
+        NormalizeState(@Nullable Function<String, String> includeResolver) {
+            this.includeResolver = includeResolver;
+        }
     }
 }

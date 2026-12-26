@@ -13,9 +13,29 @@ final class MappedSqlBuilder {
     private int[] origStarts = new int[64];
     private int[] origEnds = new int[64];
     private final int sourceLength;
+    private int fixedAnchorStart = -1;
+    private int fixedAnchorEnd = -1;
 
     MappedSqlBuilder(int sourceLength) {
         this.sourceLength = Math.max(0, sourceLength);
+    }
+
+    int getFixedAnchorStart() {
+        return fixedAnchorStart;
+    }
+
+    int getFixedAnchorEnd() {
+        return fixedAnchorEnd;
+    }
+
+    void setFixedAnchor(int start, int end) {
+        if (start < 0) {
+            this.fixedAnchorStart = -1;
+            this.fixedAnchorEnd = -1;
+        } else {
+            this.fixedAnchorStart = clamp(start);
+            this.fixedAnchorEnd = Math.max(this.fixedAnchorStart, clamp(end));
+        }
     }
 
     int length() {
@@ -43,8 +63,13 @@ final class MappedSqlBuilder {
         int idx = sql.length();
         ensureCapacity(idx + 1);
         sql.append(ch);
-        origStarts[idx] = clamp(origStart);
-        origEnds[idx] = Math.max(origStarts[idx], clamp(origEnd));
+        if (fixedAnchorStart >= 0) {
+            origStarts[idx] = fixedAnchorStart;
+            origEnds[idx] = fixedAnchorEnd;
+        } else {
+            origStarts[idx] = clamp(origStart);
+            origEnds[idx] = Math.max(origStarts[idx], clamp(origEnd));
+        }
     }
 
     void appendSlice(String src, int start, int end, int baseOffset) {
@@ -57,8 +82,13 @@ final class MappedSqlBuilder {
         for (int i = s; i < e; i++) {
             int idx = sql.length();
             sql.append(src.charAt(i));
-            origStarts[idx] = clamp(baseOffset + i);
-            origEnds[idx] = clamp(baseOffset + i + 1);
+            if (fixedAnchorStart >= 0) {
+                origStarts[idx] = fixedAnchorStart;
+                origEnds[idx] = fixedAnchorEnd;
+            } else {
+                origStarts[idx] = clamp(baseOffset + i);
+                origEnds[idx] = clamp(baseOffset + i + 1);
+            }
         }
     }
 
@@ -66,8 +96,8 @@ final class MappedSqlBuilder {
         if (text == null || text.isEmpty()) {
             return;
         }
-        int s = clamp(anchorStart);
-        int e = Math.max(s, clamp(anchorEnd));
+        int s = fixedAnchorStart >= 0 ? fixedAnchorStart : clamp(anchorStart);
+        int e = fixedAnchorStart >= 0 ? fixedAnchorEnd : Math.max(s, clamp(anchorEnd));
         ensureCapacity(sql.length() + text.length());
         for (int i = 0; i < text.length(); i++) {
             int idx = sql.length();

@@ -53,6 +53,7 @@ public class MybatisConfigurable implements SearchableConfigurable, Configurable
         if (childConfigurables == null) {
             childConfigurables = new Configurable[]{
                 new SqlFormatterConfigurable(),
+                new SqlHighlightingConfigurable(),
                 new TemplateSettingsConfigurable(),
                 new TypeMappingSettingsConfigurable()
             };

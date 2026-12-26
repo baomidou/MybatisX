@@ -55,8 +55,21 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private String sqlHighlightingMode;
     /**
-     * 是否启用 SQL 语法校验（基于 Druid 解析器，默认关闭）
+     * 社区版无外部 SQL 插件时，是否为独立 .sql 文件启用内置 SQL 着色与校验（默认开启）
      */
+    private Boolean sqlHighlightStandaloneSqlFiles;
+    /**
+     * SQL 语法校验模式（AUTO / ALWAYS / DISABLED，默认 AUTO：无 SQL 插件时自动启用）
+     */
+    private String sqlValidationMode;
+    /**
+     * SQL 着色与语法校验使用的方言（为空表示跟随 SQL 格式化配置的方言）
+     */
+    private String sqlAnalysisDialect;
+    /**
+     * @deprecated Unified into {@link #sqlValidationMode}; kept for XML migration compatibility.
+     */
+    @Deprecated
     private Boolean enableSqlSyntaxValidation;
     /**
      * SQL 格式化全局配置
@@ -114,8 +127,13 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         if (service.sqlHighlightingMode == null) {
             service.sqlHighlightingMode = com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode.AUTO.name();
         }
-        if (service.enableSqlSyntaxValidation == null) {
-            service.enableSqlSyntaxValidation = Boolean.FALSE;
+        if (service.sqlHighlightStandaloneSqlFiles == null) {
+            service.sqlHighlightStandaloneSqlFiles = Boolean.TRUE;
+        }
+        if (service.sqlValidationMode == null) {
+            service.sqlValidationMode = Boolean.TRUE.equals(service.enableSqlSyntaxValidation)
+                ? com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode.ALWAYS.name()
+                : com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode.AUTO.name();
         }
         if (service.sqlFormatter == null) {
             service.sqlFormatter = new SqlFormatterSettingsState();
@@ -137,6 +155,26 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         this.sqlHighlightingMode = (mode == null
             ? com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode.AUTO
             : mode).name();
+    }
+
+    public com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode getSqlValidationModeOption() {
+        if (sqlValidationMode == null || sqlValidationMode.isBlank()) {
+            return Boolean.TRUE.equals(enableSqlSyntaxValidation)
+                ? com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode.ALWAYS
+                : com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode.AUTO;
+        }
+        return com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode.fromString(sqlValidationMode);
+    }
+
+    public void setSqlValidationModeOption(com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode mode) {
+        this.sqlValidationMode = (mode == null
+            ? com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode.AUTO
+            : mode).name();
+        this.enableSqlSyntaxValidation = null;
+    }
+
+    public boolean isSqlHighlightStandaloneSqlFiles() {
+        return !Boolean.FALSE.equals(sqlHighlightStandaloneSqlFiles);
     }
 
     public PluginLanguage getLanguageOption() {
@@ -184,7 +222,7 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
     }
 
     public boolean isSqlSyntaxValidationEnabled() {
-        return Boolean.TRUE.equals(enableSqlSyntaxValidation);
+        return getSqlValidationModeOption() != com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode.DISABLED;
     }
 
     public SqlFormatterSettingsState getSqlFormatter() {
@@ -203,6 +241,8 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
     @Override
     public void loadState(@NotNull MybatisXSettings state) {
         Boolean legacyFlag = state.getUseJdk17TextBlock();
+        Boolean legacySqlValidation = state.getEnableSqlSyntaxValidation();
+        String incomingValidationMode = state.getSqlValidationMode();
         XmlSerializerUtil.copyBean(state, this);
         // One-time silent migration from legacy useJdk17TextBlock=false to unified annotationSqlStyle
         if (Boolean.FALSE.equals(this.useJdk17TextBlock) || Boolean.FALSE.equals(legacyFlag)) {
@@ -212,6 +252,13 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
                 );
             }
             this.useJdk17TextBlock = null;
+        }
+        // One-time silent migration from legacy boolean enableSqlSyntaxValidation to 3-state SqlValidationMode
+        if (incomingValidationMode == null || incomingValidationMode.isBlank()) {
+            this.sqlValidationMode = (Boolean.TRUE.equals(legacySqlValidation) || Boolean.TRUE.equals(this.enableSqlSyntaxValidation))
+                ? com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode.ALWAYS.name()
+                : com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode.AUTO.name();
+            this.enableSqlSyntaxValidation = null;
         }
     }
 

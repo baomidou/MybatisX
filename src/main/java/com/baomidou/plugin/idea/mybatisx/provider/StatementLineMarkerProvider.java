@@ -11,10 +11,12 @@ import com.baomidou.plugin.idea.mybatisx.model.MapperNamespace;
 import com.baomidou.plugin.idea.mybatisx.util.MapperUtils;
 import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
 import com.google.common.collect.ImmutableSet;
+import com.intellij.lang.injection.InjectedLanguageManager;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.util.IconLoader;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiElement;
+import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiMethod;
 import com.intellij.psi.PsiWhiteSpace;
 import com.intellij.psi.xml.XmlTag;
@@ -46,9 +48,12 @@ public class StatementLineMarkerProvider extends SimpleLineMarkerProvider<XmlTok
 
     @Override
     public boolean isTheElement(@NotNull PsiElement element) {
-        return element instanceof XmlToken
-            && isTargetType((XmlToken) element)
-            && MapperUtils.isElementWithinMybatisFile(element);
+        if (!(element instanceof XmlToken token) || !isTargetType(token) || !MapperUtils.isElementWithinMybatisFile(token)) {
+            return false;
+        }
+        PsiFile containingFile = token.getContainingFile();
+        return containingFile != null
+            && !InjectedLanguageManager.getInstance(token.getProject()).isInjectedFragment(containingFile);
     }
 
     @Override
