@@ -4,7 +4,6 @@ import com.baomidou.plugin.idea.mybatisx.dom.model.IdDomElement;
 import com.baomidou.plugin.idea.mybatisx.dom.model.Mapper;
 import com.baomidou.plugin.idea.mybatisx.util.JavaUtils;
 import com.baomidou.plugin.idea.mybatisx.model.MapperNamespace;
-import com.baomidou.plugin.idea.mybatisx.model.MapperStatementId;
 import com.baomidou.plugin.idea.mybatisx.util.MapperUtils;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.JavaPsiFacade;
@@ -19,17 +18,18 @@ import com.intellij.psi.PsiMethod;
 import com.intellij.psi.PsiType;
 import com.intellij.psi.impl.source.PsiClassReferenceType;
 import com.intellij.psi.search.searches.ClassInheritorsSearch;
-import com.intellij.psi.util.ClassUtil;
+import com.intellij.psi.util.CachedValueProvider;
+import com.intellij.psi.util.CachedValuesManager;
+import com.intellij.psi.util.PsiModificationTracker;
 import com.intellij.util.CommonProcessors;
 import com.intellij.util.Processor;
-import com.intellij.util.Query;
 import com.intellij.util.xml.DomElement;
 import org.jetbrains.annotations.NotNull;
 
 import java.io.Serial;
 import java.io.Serializable;
-import java.util.Collection;
-import java.util.HashSet;
+import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.Optional;
 import java.util.Set;
 
@@ -108,22 +108,36 @@ public class JavaService implements Serializable {
         if (null == psiClass) {
             return;
         }
-        Collection<Mapper> mappers = MapperUtils.findMappers(psiMethod.getProject());
+        // 只在当前类及其子类对应 namespace 的 Mapper 中查找，避免遍历全项目所有语句
+        Set<MapperNamespace> namespaces = new LinkedHashSet<>();
+        namespaces.add(MapperNamespace.fromPsiClass(psiClass));
+        namespaces.addAll(getInheritorNamespaces(psiClass));
 
-        Set<MapperStatementId> ids = new HashSet<>();
-        ids.add(MapperStatementId.ofMethod(psiMethod));
-        final Query<PsiClass> search = ClassInheritorsSearch.search(psiClass);
-        final Collection<PsiClass> allChildren = search.findAll();
-
-        for (PsiClass psiElement : allChildren) {
-            ids.add(MapperStatementId.of(MapperNamespace.fromPsiClass(psiElement), psiMethod.getName()));
+        String methodName = psiMethod.getName();
+        for (MapperNamespace namespace : namespaces) {
+            for (Mapper mapper : MapperUtils.findMappers(project, namespace)) {
+                for (IdDomElement idDom : mapper.getDaoElements()) {
+                    if (methodName.equals(MapperUtils.getId(idDom)) && !processor.process(idDom)) {
+                        return;
+                    }
+                }
+            }
         }
+    }
 
-        mappers.stream()
-            .flatMap(mapper -> mapper.getDaoElements().stream())
-            .filter(idDom -> ids.contains(MapperUtils.getIdSignature(idDom)))
-            .forEach(processor::process);
-
+    /**
+     * 子类 namespace 集合，按 PsiClass 缓存，Java 结构变化时自动失效（避免每个方法都执行一次继承搜索）
+     */
+    @NotNull
+    private static Set<MapperNamespace> getInheritorNamespaces(@NotNull PsiClass psiClass) {
+        return CachedValuesManager.getCachedValue(psiClass, () -> {
+            Set<MapperNamespace> result = new LinkedHashSet<>();
+            for (PsiClass inheritor : ClassInheritorsSearch.search(psiClass).findAll()) {
+                result.add(MapperNamespace.fromPsiClass(inheritor));
+            }
+            return CachedValueProvider.Result.create(Collections.unmodifiableSet(result),
+                PsiModificationTracker.MODIFICATION_COUNT);
+        });
     }
 
 
@@ -135,9 +149,9 @@ public class JavaService implements Serializable {
      */
     public void processClass(@NotNull PsiClass clazz, @NotNull Processor<Mapper> processor) {
         MapperNamespace targetNs = MapperNamespace.fromPsiClass(clazz);
-        for (Mapper mapper : MapperUtils.findMappers(clazz.getProject())) {
-            if (MapperUtils.getNamespace(mapper).equals(targetNs)) {
-                processor.process(mapper);
+        for (Mapper mapper : MapperUtils.findMappers(clazz.getProject(), targetNs)) {
+            if (!processor.process(mapper)) {
+                return;
             }
         }
     }

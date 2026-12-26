@@ -109,6 +109,11 @@ val druidExcludedPrefixes = listOf(
     "META-INF/maven/"
 )
 
+// Retained because Druid's StringUtils, SQLUtils, and SQLSelectListCache call LogFactory in <clinit>.
+val druidIncludedPrefixes = listOf(
+    "com/alibaba/druid/support/logging/"
+)
+
 fun excludedPrefixesForNestedJar(entryName: String): List<String> {
     val fileName = entryName.substringAfterLast('/')
     return when {
@@ -120,11 +125,20 @@ fun excludedPrefixesForNestedJar(entryName: String): List<String> {
     }
 }
 
+fun includedPrefixesForNestedJar(entryName: String): List<String> {
+    val fileName = entryName.substringAfterLast('/')
+    return when {
+        fileName.startsWith("druid-") -> druidIncludedPrefixes
+        else -> emptyList()
+    }
+}
+
 fun recompressZipStream(
     input: java.io.InputStream,
     output: java.io.OutputStream,
     recompressNestedJars: Boolean,
-    excludedPrefixes: List<String> = emptyList()
+    excludedPrefixes: List<String> = emptyList(),
+    includedPrefixes: List<String> = emptyList()
 ) {
     val tmpZip = File.createTempFile("mybatisx-recomp-", ".zip")
     try {
@@ -135,7 +149,8 @@ fun recompressZipStream(
                 val entries = zipFile.entries()
                 while (entries.hasMoreElements()) {
                     val entry = entries.nextElement()
-                    if (excludedPrefixes.any { entry.name.startsWith(it) }) {
+                    if (excludedPrefixes.any { entry.name.startsWith(it) } &&
+                        includedPrefixes.none { entry.name.startsWith(it) }) {
                         continue
                     }
                     val newEntry = ZipEntry(entry.name)
@@ -155,7 +170,8 @@ fun recompressZipStream(
                                 entryStream,
                                 jarBytes,
                                 recompressNestedJars = false,
-                                excludedPrefixes = excludedPrefixesForNestedJar(entry.name)
+                                excludedPrefixes = excludedPrefixesForNestedJar(entry.name),
+                                includedPrefixes = includedPrefixesForNestedJar(entry.name)
                             )
                             zos.write(jarBytes.toByteArray())
                         } else {

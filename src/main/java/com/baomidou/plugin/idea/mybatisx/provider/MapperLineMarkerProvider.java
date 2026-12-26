@@ -36,12 +36,17 @@ public class MapperLineMarkerProvider extends RelatedItemLineMarkerProvider {
     @NotNull
     private AbstractElementFilter determineElementFilter(@NotNull PsiElement element) {
         AbstractElementFilter filter = null;
-        if (element instanceof PsiClass) {
-            filter = new PsiClassAbstractElementFilter();
+        // 只有接口才可能是 Mapper，非接口直接跳过，避免任何 XML 检索
+        if (element instanceof PsiClass psiClass) {
+            if (psiClass.isInterface() && !psiClass.isAnnotationType()) {
+                filter = new PsiClassAbstractElementFilter();
+            }
         }
         if (filter == null && element instanceof PsiMethod psiMethod) {
+            PsiClass containingClass = psiMethod.getContainingClass();
             // default 方法不产生跳转到 xml 的 marker
-            if (!psiMethod.hasModifierProperty(com.intellij.psi.PsiModifier.DEFAULT) && psiMethod.getBody() == null) {
+            if (containingClass != null && containingClass.isInterface() && !containingClass.isAnnotationType()
+                && !psiMethod.hasModifierProperty(com.intellij.psi.PsiModifier.DEFAULT) && psiMethod.getBody() == null) {
                 filter = new PsiMethodAbstractElementFilter();
             }
         }

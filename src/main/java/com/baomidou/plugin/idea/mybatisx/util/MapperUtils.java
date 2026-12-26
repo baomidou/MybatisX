@@ -13,13 +13,20 @@ import com.google.common.collect.Lists;
 import com.intellij.ide.fileTemplates.FileTemplate;
 import com.intellij.ide.fileTemplates.FileTemplateManager;
 import com.intellij.ide.fileTemplates.FileTemplateUtil;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.roots.ProjectRootManager;
+import com.intellij.openapi.util.Key;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiDirectory;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiMethod;
+import com.intellij.psi.util.CachedValue;
+import com.intellij.psi.util.CachedValueProvider;
+import com.intellij.psi.util.CachedValuesManager;
+import com.intellij.psi.util.PsiModificationTracker;
 import com.intellij.psi.xml.XmlElement;
 import com.intellij.psi.xml.XmlTag;
 import com.intellij.util.Processor;
@@ -31,9 +38,12 @@ import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
@@ -45,6 +55,12 @@ import java.util.Properties;
  * @author yanglin
  */
 public final class MapperUtils {
+
+    /**
+     * 项目级 namespace -> Mapper 索引缓存，PSI 或项目结构变化时自动失效
+     */
+    private static final Key<CachedValue<Map<String, List<Mapper>>>> MAPPER_NAMESPACE_INDEX =
+        Key.create("mybatisx.mapperNamespaceIndex");
 
     private MapperUtils() {
         throw new UnsupportedOperationException();
@@ -137,13 +153,44 @@ public final class MapperUtils {
     @NotNull
     @NonNls
     public static Collection<Mapper> findMappers(@NotNull Project project, @NotNull MapperNamespace namespace) {
-        List<Mapper> result = Lists.newArrayList();
-        for (Mapper mapper : findMappers(project)) {
-            if (getNamespace(mapper).equals(namespace)) {
+        if (namespace.isEmpty()) {
+            return Collections.emptyList();
+        }
+        List<Mapper> mappers = getMapperNamespaceIndex(project).get(namespace.getCanonicalName());
+        if (mappers == null) {
+            return Collections.emptyList();
+        }
+        List<Mapper> result = Lists.newArrayListWithCapacity(mappers.size());
+        for (Mapper mapper : mappers) {
+            if (mapper.isValid()) {
                 result.add(mapper);
             }
         }
         return result;
+    }
+
+    /**
+     * 获取 namespace -> Mapper 索引：全项目 Mapper XML 只扫描一次，后续按 namespace 直接命中。
+     * 索引键使用 XML 中 namespace 的原始文本归一化结果，避免逐个解析 PsiClass 引用。
+     */
+    @NotNull
+    private static Map<String, List<Mapper>> getMapperNamespaceIndex(@NotNull Project project) {
+        if (DumbService.isDumb(project)) {
+            // 索引未就绪时不缓存空结果，避免 dumb 模式结束后仍命中空索引
+            return Collections.emptyMap();
+        }
+        return CachedValuesManager.getManager(project).getCachedValue(project, MAPPER_NAMESPACE_INDEX, () -> {
+            Map<String, List<Mapper>> index = new HashMap<>();
+            for (Mapper mapper : findMappers(project)) {
+                String key = mapper.getNamespace() == null ? "" :
+                    MapperNamespace.of(mapper.getNamespace().getStringValue()).getCanonicalName();
+                if (!key.isEmpty()) {
+                    index.computeIfAbsent(key, k -> new ArrayList<>(1)).add(mapper);
+                }
+            }
+            return CachedValueProvider.Result.create(Collections.unmodifiableMap(index),
+                PsiModificationTracker.MODIFICATION_COUNT, ProjectRootManager.getInstance(project));
+        }, false);
     }
 
     @NotNull
@@ -183,10 +230,8 @@ public final class MapperUtils {
             return null;
         }
         MapperNamespace targetNs = MapperNamespace.fromPsiClass(containingClass);
-        for (Mapper mapper : findMappers(project)) {
-            if (getNamespace(mapper).equals(targetNs)) {
-                return findTagByMapper(mapper, psiMethod.getName());
-            }
+        for (Mapper mapper : findMappers(project, targetNs)) {
+            return findTagByMapper(mapper, psiMethod.getName());
         }
         return null;
     }
