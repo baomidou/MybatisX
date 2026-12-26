@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.injection;
 
+import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
 import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.diagnostic.Logger;
@@ -45,6 +46,19 @@ public final class IdeaBuiltInSqlInjectionManager {
     );
 
     private static volatile Boolean cachedAvailable;
+    private static final Object AUTO_DISABLE_LOCK = new Object();
+
+    /**
+     * Decision outcome for one-time startup migration of IDEA built-in MyBatis XML SQL injection rules.
+     */
+    public enum AutoDisableDecision {
+        /** Do nothing and keep the migration flag unchanged (already migrated, unavailable, or no rules yet). */
+        SKIP,
+        /** Rules exist and are already disabled; record migration complete without modifying rules. */
+        MARK_ONLY,
+        /** Rules exist and at least one is enabled; disable them and record migration complete. */
+        DISABLE_AND_MARK
+    }
 
     private IdeaBuiltInSqlInjectionManager() {
     }
@@ -145,6 +159,67 @@ public final class IdeaBuiltInSqlInjectionManager {
             return IntelliLangAccess.hasAnyRule(project) && !IntelliLangAccess.hasEnabledRules(project);
         } catch (Throwable ex) {
             LOG.debug("Failed to inspect disabled state of built-in MyBatis SQL injection rules", ex);
+            return false;
+        }
+    }
+
+    /**
+     * Pure decision helper for one-time startup migration.
+     * Marks migration complete once IntelliLang is available and matching rules exist;
+     * disables rules only when at least one is still enabled.
+     */
+    public static @NotNull AutoDisableDecision decideOneTimeAutoDisable(boolean alreadyMigrated,
+                                                                        boolean intelliLangAvailable,
+                                                                        boolean hasAnyRule,
+                                                                        boolean hasEnabledRule) {
+        if (alreadyMigrated || !intelliLangAvailable || !hasAnyRule) {
+            return AutoDisableDecision.SKIP;
+        }
+        return hasEnabledRule
+            ? AutoDisableDecision.DISABLE_AND_MARK
+            : AutoDisableDecision.MARK_ONLY;
+    }
+
+    /**
+     * Runs a one-time automatic disable of IDEA's built-in MyBatis/iBatis XML SQL injection rules
+     * for users upgrading from older versions. Once executed, manual re-enable in Settings is preserved.
+     *
+     * @return {@code true} if any injection rule was disabled by this invocation
+     */
+    public static boolean autoDisableOnceIfNeeded(@Nullable Project project) {
+        if (ApplicationManager.getApplication() == null) {
+            return false;
+        }
+        synchronized (AUTO_DISABLE_LOCK) {
+            MybatisXDataSourceState state;
+            try {
+                state = MybatisXDataSourceState.getInstance();
+            } catch (RuntimeException ignored) {
+                return false;
+            }
+            if (state == null || state.isAutoDisabledIdeaSqlInjectionOnce()) {
+                return false;
+            }
+            boolean available = isAvailable();
+            boolean hasAny = available && hasAnyMybatisMapperSqlInjectionRule(project);
+            boolean hasEnabled = hasAny && hasEnabledMybatisMapperSqlInjection(project);
+            AutoDisableDecision decision = decideOneTimeAutoDisable(
+                false,
+                available,
+                hasAny,
+                hasEnabled
+            );
+            if (decision == AutoDisableDecision.SKIP) {
+                return false;
+            }
+            state.setAutoDisabledIdeaSqlInjectionOnce(true);
+            if (decision == AutoDisableDecision.DISABLE_AND_MARK) {
+                boolean modified = setMybatisMapperSqlInjectionEnabled(project, false);
+                if (modified) {
+                    LOG.info("Auto-disabled IDEA built-in MyBatis/iBatis XML SQL injection rules once.");
+                }
+                return modified;
+            }
             return false;
         }
     }

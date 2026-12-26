@@ -37,7 +37,7 @@ public class MyBatisXXmlScriptSqlHighlightAnnotator implements Annotator, DumbAw
         if (!(element instanceof XmlText xmlText)) {
             return;
         }
-        if (!SqlLanguageResolver.shouldInjectFallbackSql()) {
+        if (!SqlLanguageResolver.shouldInjectFallbackSql(xmlText.getProject())) {
             return;
         }
         PsiFile containingFile = xmlText.getContainingFile();

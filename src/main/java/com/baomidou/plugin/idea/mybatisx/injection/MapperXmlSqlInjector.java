@@ -45,7 +45,7 @@ public class MapperXmlSqlInjector implements MultiHostInjector {
 
     @Override
     public void getLanguagesToInject(@NotNull MultiHostRegistrar registrar, @NotNull PsiElement context) {
-        if (!SqlLanguageResolver.shouldInjectFallbackSql()) {
+        if (!SqlLanguageResolver.shouldInjectFallbackSql(context.getProject())) {
             return;
         }
         if (!(context instanceof XmlText xmlText) || !(xmlText instanceof PsiLanguageInjectionHost host) || !host.isValidHost()) {

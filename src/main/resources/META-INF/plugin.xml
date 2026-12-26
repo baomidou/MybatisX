@@ -328,6 +328,8 @@
                                     order="first"/>
         <!-- Mapper XML 语句标签内文本节点在无 SQL 插件（或 ALWAYS 模式）时注入 MyBatisXSql 着色 -->
         <multiHostInjector implementation="com.baomidou.plugin.idea.mybatisx.injection.MapperXmlSqlInjector"/>
+        <!-- 老用户升级后一次性自动禁用 IDEA 内置 MyBatis/iBatis XML SQL 注入（保留设置页手动恢复） -->
+        <postStartupActivity implementation="com.baomidou.plugin.idea.mybatisx.injection.IdeaBuiltInSqlInjectionAutoDisableActivity"/>
 
         <notificationGroup displayType="BALLOON" id="MybatisX Notification" isLogByDefault="true"/>
 

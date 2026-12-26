@@ -8,6 +8,7 @@ import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSou
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.injection.IdeaBuiltInSqlInjectionManager;
 import com.baomidou.plugin.idea.mybatisx.setting.DataSourceQueryConfigurable;
+import com.baomidou.plugin.idea.mybatisx.setting.SettingsSessionContext;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.DataSourceDescriptor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.SchemaDescriptor;
@@ -407,7 +408,52 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
 
         bar.add(left, BorderLayout.CENTER);
         bar.add(right, BorderLayout.EAST);
-        return bar;
+
+        if (!snapshot.ideaBuiltInSqlInjectionEnabled()) {
+            return bar;
+        }
+
+        JPanel container = new JPanel(new BorderLayout());
+        container.add(bar, BorderLayout.CENTER);
+        container.add(buildIdeaSqlInjectionWarningStrip(project), BorderLayout.SOUTH);
+        return container;
+    }
+
+    private static @NotNull JComponent buildIdeaSqlInjectionWarningStrip(@NotNull Project project) {
+        JPanel strip = new JPanel(new BorderLayout(JBUI.scale(8), 0));
+        strip.setBackground(SettingsSessionContext.WARN_BANNER_BG);
+        strip.setBorder(JBUI.Borders.compound(
+            JBUI.Borders.customLineBottom(JBColor.border()),
+            JBUI.Borders.empty(3, 8)
+        ));
+
+        String tooltip = MybatisXBundle.message("xmlDataSource.tooltip.ideaSqlInjectionEnabled");
+        JBLabel warnLabel = new JBLabel(
+            "<html>" + MybatisXBundle.message("xmlDataSource.status.ideaSqlInjectionEnabled") + "</html>",
+            AllIcons.General.Warning,
+            JBLabel.LEFT
+        );
+        warnLabel.setFont(JBUI.Fonts.smallFont());
+        warnLabel.setForeground(WARN_FG);
+        warnLabel.setToolTipText(tooltip);
+        strip.add(warnLabel, BorderLayout.CENTER);
+
+        ActionLink disableLink = new ActionLink(
+            MybatisXBundle.message("xmlDataSource.action.disableIdeaSqlInjection"),
+            (ActionListener) e -> {
+                if (!project.isDisposed()) {
+                    MybatisXDataSourceState state = MybatisXDataSourceState.getInstance();
+                    if (state != null) {
+                        state.setAutoDisabledIdeaSqlInjectionOnce(true);
+                    }
+                    IdeaBuiltInSqlInjectionManager.setMybatisMapperSqlInjectionEnabled(project, false);
+                }
+            }
+        );
+        disableLink.setFont(JBUI.Fonts.smallFont());
+        disableLink.setToolTipText(tooltip);
+        strip.add(disableLink, BorderLayout.EAST);
+        return strip;
     }
 
     private static void applySelectionForScope(@NotNull ProjectMapperDataSourceService service,
@@ -533,30 +579,6 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
             emptyMeta.setFont(JBUI.Fonts.smallFont());
             emptyMeta.setForeground(WARN_FG);
             target.add(emptyMeta);
-        }
-
-        if (snapshot.ideaBuiltInSqlInjectionEnabled()) {
-            JBLabel injWarn = new JBLabel(
-                MybatisXBundle.message("xmlDataSource.status.ideaSqlInjectionEnabled"),
-                AllIcons.General.Warning,
-                JBLabel.LEFT
-            );
-            injWarn.setFont(JBUI.Fonts.smallFont());
-            injWarn.setForeground(WARN_FG);
-            injWarn.setToolTipText(MybatisXBundle.message("xmlDataSource.tooltip.ideaSqlInjectionEnabled"));
-            target.add(injWarn);
-
-            ActionLink disableLink = new ActionLink(
-                MybatisXBundle.message("xmlDataSource.action.disableIdeaSqlInjection"),
-                (ActionListener) e -> {
-                    if (!project.isDisposed()) {
-                        IdeaBuiltInSqlInjectionManager.setMybatisMapperSqlInjectionEnabled(project, false);
-                    }
-                }
-            );
-            disableLink.setFont(JBUI.Fonts.smallFont());
-            disableLink.setToolTipText(MybatisXBundle.message("xmlDataSource.tooltip.ideaSqlInjectionEnabled"));
-            target.add(disableLink);
         }
     }
 

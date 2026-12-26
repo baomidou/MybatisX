@@ -44,6 +44,7 @@ public final class MybatisXDataSourceState implements PersistentStateComponent<M
     private String dataSourceProviderMode = "";
     private String dataSourceBindingScope = "";
     private boolean syncIdeaSqlResolutionScope = false;
+    private boolean autoDisabledIdeaSqlInjectionOnce = false;
     private boolean validateTagSqlSyntax = true;
     private boolean showInUltimateWhenDatabasePluginPresent = true;
 
@@ -226,6 +227,14 @@ public final class MybatisXDataSourceState implements PersistentStateComponent<M
         } catch (RuntimeException ignored) {
             return false;
         }
+    }
+
+    public boolean isAutoDisabledIdeaSqlInjectionOnce() {
+        return autoDisabledIdeaSqlInjectionOnce;
+    }
+
+    public void setAutoDisabledIdeaSqlInjectionOnce(boolean autoDisabledIdeaSqlInjectionOnce) {
+        this.autoDisabledIdeaSqlInjectionOnce = autoDisabledIdeaSqlInjectionOnce;
     }
 
     public boolean isValidateTagSqlSyntax() {

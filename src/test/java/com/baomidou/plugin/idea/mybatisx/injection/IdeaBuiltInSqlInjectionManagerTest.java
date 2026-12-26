@@ -2,10 +2,12 @@ package com.baomidou.plugin.idea.mybatisx.injection;
 
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode;
 import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
+import com.baomidou.plugin.idea.mybatisx.injection.IdeaBuiltInSqlInjectionManager.AutoDisableDecision;
 import org.junit.Test;
 
 import java.util.List;
 
+import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
@@ -74,5 +76,29 @@ public class IdeaBuiltInSqlInjectionManagerTest {
         assertTrue(SqlLanguageResolver.shouldInjectFallbackSql(SqlHighlightingMode.AUTO, false, false));
         assertFalse(SqlLanguageResolver.shouldInjectFallbackSql(SqlHighlightingMode.AUTO, true, false));
         assertTrue(SqlLanguageResolver.shouldInjectFallbackSql(SqlHighlightingMode.AUTO, true, true));
+    }
+
+    @Test
+    public void testDecideOneTimeAutoDisable() {
+        assertEquals(
+            AutoDisableDecision.SKIP,
+            IdeaBuiltInSqlInjectionManager.decideOneTimeAutoDisable(true, true, true, true)
+        );
+        assertEquals(
+            AutoDisableDecision.SKIP,
+            IdeaBuiltInSqlInjectionManager.decideOneTimeAutoDisable(false, false, true, true)
+        );
+        assertEquals(
+            AutoDisableDecision.SKIP,
+            IdeaBuiltInSqlInjectionManager.decideOneTimeAutoDisable(false, true, false, false)
+        );
+        assertEquals(
+            AutoDisableDecision.MARK_ONLY,
+            IdeaBuiltInSqlInjectionManager.decideOneTimeAutoDisable(false, true, true, false)
+        );
+        assertEquals(
+            AutoDisableDecision.DISABLE_AND_MARK,
+            IdeaBuiltInSqlInjectionManager.decideOneTimeAutoDisable(false, true, true, true)
+        );
     }
 }

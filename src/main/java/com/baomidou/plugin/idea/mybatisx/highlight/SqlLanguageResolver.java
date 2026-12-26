@@ -105,10 +105,14 @@ public final class SqlLanguageResolver {
      * MyBatis/iBatis XML SQL injection rules are explicitly disabled).
      */
     public static boolean shouldInjectFallbackSql() {
+        return shouldInjectFallbackSql(null);
+    }
+
+    public static boolean shouldInjectFallbackSql(@Nullable Project project) {
         return shouldInjectFallbackSql(
             getHighlightingMode(),
             hasExternalSqlLanguage(),
-            IdeaBuiltInSqlInjectionManager.areMybatisMapperSqlInjectionsDisabled(null)
+            IdeaBuiltInSqlInjectionManager.areMybatisMapperSqlInjectionsDisabled(project)
         );
     }
 

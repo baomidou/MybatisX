@@ -2,9 +2,15 @@ package com.baomidou.plugin.idea.mybatisx.setting;
 
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceBindingScope;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
+import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.injection.IdeaBuiltInSqlInjectionManager;
 import com.intellij.icons.AllIcons;
+import com.intellij.ide.DataManager;
+import com.intellij.openapi.actionSystem.CommonDataKeys;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.project.ProjectManager;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.TitledSeparator;
 import com.intellij.ui.components.ActionLink;
@@ -127,8 +133,15 @@ public final class DataSourceQuerySettingsPanel {
         ideaSqlInjectionStatusLabel.setFont(JBFont.label());
         injectionTopRow.add(ideaSqlInjectionStatusLabel);
         ideaSqlInjectionToggleLink.addActionListener(e -> {
-            boolean currentlyEnabled = IdeaBuiltInSqlInjectionManager.hasEnabledMybatisMapperSqlInjection(null);
-            IdeaBuiltInSqlInjectionManager.setMybatisMapperSqlInjectionEnabled(null, !currentlyEnabled);
+            Project project = resolveActiveProject();
+            boolean currentlyEnabled = IdeaBuiltInSqlInjectionManager.hasEnabledMybatisMapperSqlInjection(project);
+            if (ApplicationManager.getApplication() != null) {
+                MybatisXDataSourceState state = MybatisXDataSourceState.getInstance();
+                if (state != null) {
+                    state.setAutoDisabledIdeaSqlInjectionOnce(true);
+                }
+            }
+            IdeaBuiltInSqlInjectionManager.setMybatisMapperSqlInjectionEnabled(project, !currentlyEnabled);
             updateIdeaSqlInjectionControls();
         });
         injectionTopRow.add(ideaSqlInjectionToggleLink);
@@ -370,12 +383,13 @@ public final class DataSourceQuerySettingsPanel {
     }
 
     public void updateIdeaSqlInjectionControls() {
-        boolean hasRule = IdeaBuiltInSqlInjectionManager.hasAnyMybatisMapperSqlInjectionRule(null);
+        Project project = resolveActiveProject();
+        boolean hasRule = IdeaBuiltInSqlInjectionManager.hasAnyMybatisMapperSqlInjectionRule(project);
         ideaSqlInjectionPanel.setVisible(hasRule);
         if (!hasRule) {
             return;
         }
-        boolean enabled = IdeaBuiltInSqlInjectionManager.hasEnabledMybatisMapperSqlInjection(null);
+        boolean enabled = IdeaBuiltInSqlInjectionManager.hasEnabledMybatisMapperSqlInjection(project);
         if (enabled) {
             ideaSqlInjectionStatusLabel.setText(MybatisXBundle.message("settings.dataSourceQuery.ideaSqlInjection.enabled"));
             ideaSqlInjectionStatusLabel.setIcon(AllIcons.General.Warning);
@@ -388,6 +402,25 @@ public final class DataSourceQuerySettingsPanel {
         ideaSqlInjectionHintLabel.setText("<html>" + MybatisXBundle.message("settings.dataSourceQuery.ideaSqlInjection.hint") + "</html>");
         ideaSqlInjectionPanel.revalidate();
         ideaSqlInjectionPanel.repaint();
+    }
+
+    private @Nullable Project resolveActiveProject() {
+        if (ApplicationManager.getApplication() == null) {
+            return null;
+        }
+        try {
+            Project fromContext = CommonDataKeys.PROJECT.getData(DataManager.getInstance().getDataContext(rootPanel));
+            if (fromContext != null && !fromContext.isDisposed()) {
+                return fromContext;
+            }
+            for (Project open : ProjectManager.getInstance().getOpenProjects()) {
+                if (!open.isDisposed()) {
+                    return open;
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return null;
     }
 
     private void updateCascadeSummary() {
