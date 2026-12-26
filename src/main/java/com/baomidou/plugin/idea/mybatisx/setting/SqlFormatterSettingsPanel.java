@@ -18,7 +18,6 @@ import com.baomidou.plugin.idea.mybatisx.format.config.SemicolonMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig.ResolvedFormatConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.StylePreset;
-import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
 import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
 import com.baomidou.plugin.idea.mybatisx.highlight.XmlAndMyBatisSqlEditorHighlighter;
@@ -52,7 +51,6 @@ import com.intellij.openapi.ide.CopyPasteManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.ui.ComboBox;
-import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.ui.ValidationInfo;
 import com.intellij.openapi.util.text.StringUtil;
@@ -62,7 +60,7 @@ import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.JBIntSpinner;
 import com.intellij.ui.SimpleListCellRenderer;
 import com.intellij.ui.TitledSeparator;
-import com.intellij.ui.ToolbarDecorator;
+import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBOptionButton;
@@ -198,11 +196,13 @@ public class SqlFormatterSettingsPanel {
     private final TitledSeparator basicMybatisSeparator = new TitledSeparator();
 
     private final JBLabel dialectLabel = new JBLabel();
+    private final JBLabel inheritedDialectValueLabel = new JBLabel("ansi");
+    private final ActionLink editDialectLink = new ActionLink("", (ActionListener) e ->
+        SettingsSessionContext.navigateToConfigurable(getRootPanel(), SqlLanguageConfigurable.ID));
     private final JBLabel presetLabel = new JBLabel();
     private final JBLabel indentSizeLabel = new JBLabel();
     private final JBLabel keywordCaseLabel = new JBLabel();
 
-    private final ComboBox<String> dialectCombo = new ComboBox<>();
     private final ComboBox<StylePreset> presetCombo = new ComboBox<>(StylePreset.values());
     private final JBIntSpinner indentSizeSpinner = new JBIntSpinner(4, 1, 16);
     private final ComboBox<CaseOption> keywordCaseCombo = new ComboBox<>(CaseOption.values());
@@ -220,19 +220,17 @@ public class SqlFormatterSettingsPanel {
     private final JBCheckBox formatAnnotationSqlCheckBox = new JBCheckBox("", true);
     private final JBCheckBox reformatStatementAtCaretOnlyCheckBox = new JBCheckBox("", true);
 
-    // Advanced Settings table (fine-grained options + custom dialects dialog)
+    // Advanced Settings table (fine-grained options)
     private final JBLabel advancedHintLabel = new JBLabel();
     private final JBTextField advancedSearchField = new JBTextField();
     private final JButton resetAdvancedButton = new JButton();
-    private final JButton customDialectsButton = new JButton();
     private final Map<AdvancedSettingId, Object> advancedValues = new EnumMap<>(AdvancedSettingId.class);
     private final AdvancedSettingsTableModel advancedTableModel = new AdvancedSettingsTableModel();
     private final JBTable advancedSettingsTable = new JBTable(advancedTableModel);
 
-    private final JBLabel customDialectsDescLabel = new JBLabel();
+    // Read-only mirror of the global SQL dialect & custom dialects managed by SqlLanguageConfigurable
+    private String inheritedDialect = "ansi";
     private final Map<String, CustomDialectConfig> customDialects = new LinkedHashMap<>();
-    private final CustomDialectTableModel customDialectTableModel = new CustomDialectTableModel();
-    private final JBTable customDialectTable = new JBTable(customDialectTableModel);
 
     private final HelpTutorialButton overviewHelpButton =
         new HelpTutorialButton("tutorial.sqlFormatter.overview.title", "tutorial.sqlFormatter.overview.body");
@@ -252,8 +250,6 @@ public class SqlFormatterSettingsPanel {
         new HelpTutorialButton("tutorial.sqlFormatter.caretStatement.title", "tutorial.sqlFormatter.caretStatement.body");
     private final HelpTutorialButton advancedHelpButton =
         new HelpTutorialButton("tutorial.sqlFormatter.advanced.title", "tutorial.sqlFormatter.advanced.body");
-    private final HelpTutorialButton customDialectsHelpButton =
-        new HelpTutorialButton("tutorial.sqlFormatter.customDialects.title", "tutorial.sqlFormatter.customDialects.body");
     private final List<HelpTutorialButton> helpButtons = List.of(
         overviewHelpButton,
         dialectHelpButton,
@@ -263,8 +259,7 @@ public class SqlFormatterSettingsPanel {
         logicalOperatorHelpButton,
         dynamicTagsHelpButton,
         caretStatementHelpButton,
-        advancedHelpButton,
-        customDialectsHelpButton
+        advancedHelpButton
     );
 
     private final JBLabel livePreviewLabel = new JBLabel();
@@ -291,10 +286,8 @@ public class SqlFormatterSettingsPanel {
     private volatile boolean disposed;
     private boolean updatingUi;
     private boolean updatingPreviewSource;
-    private @Nullable java.util.function.BiConsumer<String, Map<String, CustomDialectConfig>> onDialectChanged;
 
     public SqlFormatterSettingsPanel() {
-        dialectCombo.setEditable(true);
         installEnumRenderers();
         initDefaultAdvancedValues();
 
@@ -375,7 +368,6 @@ public class SqlFormatterSettingsPanel {
 
         installListeners();
         applyTexts();
-        refreshDialectCombo("ansi");
         applyPresetBaseline(StylePreset.STANDARD);
         updateFormattingEnabledState();
     }
@@ -429,6 +421,8 @@ public class SqlFormatterSettingsPanel {
         basicMybatisSeparator.setText(MybatisXBundle.message("sqlFormatter.basic.section.mybatis"));
 
         dialectLabel.setText(MybatisXBundle.message("sqlFormatter.label.dialect"));
+        editDialectLink.setText(MybatisXBundle.message("settings.common.editGlobalDialect"));
+        inheritedDialectValueLabel.setText(inheritedDialect);
         presetLabel.setText(MybatisXBundle.message("sqlFormatter.label.preset"));
         updateIndentSizeLabel();
         keywordCaseLabel.setText(MybatisXBundle.message("sqlFormatter.label.keywordCase"));
@@ -447,12 +441,9 @@ public class SqlFormatterSettingsPanel {
         advancedHintLabel.setText(MybatisXBundle.message("sqlFormatter.advanced.hint"));
         advancedSearchField.getEmptyText().setText(MybatisXBundle.message("sqlFormatter.advanced.searchPlaceholder"));
         resetAdvancedButton.setText(MybatisXBundle.message("sqlFormatter.advanced.button.reset"));
-        customDialectsButton.setText(MybatisXBundle.message("sqlFormatter.advanced.button.customDialects"));
         advancedTableModel.fireTableStructureChanged();
         configureAdvancedTableColumns();
 
-        customDialectsDescLabel.setText(MybatisXBundle.message("sqlFormatter.customDialects.description"));
-        customDialectTableModel.fireTableStructureChanged();
         livePreviewLabel.setText(MybatisXBundle.message("sqlFormatter.label.livePreview"));
         previewOriginalLabel.setText(MybatisXBundle.message("sqlFormatter.label.previewOriginal"));
         previewFormattedLabel.setText(MybatisXBundle.message("sqlFormatter.label.previewFormatted"));
@@ -491,18 +482,18 @@ public class SqlFormatterSettingsPanel {
         reformatStatementAtCaretOnlyCheckBox.setSelected(enabled);
     }
 
-    public void setOnDialectChanged(@Nullable java.util.function.BiConsumer<String, Map<String, CustomDialectConfig>> onDialectChanged) {
-        this.onDialectChanged = onDialectChanged;
+    public @NotNull String getInheritedDialect() {
+        return inheritedDialect;
     }
 
     public void syncExternalDialect(@Nullable String dialect, @Nullable Map<String, CustomDialectConfig> custom) {
         boolean prevUpdating = updatingUi;
         updatingUi = true;
         try {
+            inheritedDialect = (dialect == null || dialect.isBlank()) ? "ansi" : dialect.trim();
             customDialects.clear();
             customDialects.putAll(SettingsSessionContext.deepCopyCustomDialects(custom));
-            customDialectTableModel.fireTableDataChanged();
-            refreshDialectCombo(dialect);
+            inheritedDialectValueLabel.setText(inheritedDialect);
         } finally {
             updatingUi = prevUpdating;
         }
@@ -531,7 +522,12 @@ public class SqlFormatterSettingsPanel {
         presetRow.add(presetCombo, BorderLayout.CENTER);
         presetRow.add(resetPresetButton, BorderLayout.EAST);
 
-        dialectLabel.setLabelFor(dialectCombo);
+        JPanel inheritedDialectRow = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0));
+        inheritedDialectRow.setOpaque(false);
+        inheritedDialectValueLabel.setFont(com.intellij.util.ui.JBFont.label().asBold());
+        inheritedDialectRow.add(inheritedDialectValueLabel);
+        inheritedDialectRow.add(editDialectLink);
+
         presetLabel.setLabelFor(presetCombo);
         selectColumnsLabel.setLabelFor(selectColumnsCombo);
         insertColumnsLabel.setLabelFor(insertColumnsCombo);
@@ -539,7 +535,7 @@ public class SqlFormatterSettingsPanel {
 
         JPanel panel = FormBuilder.createFormBuilder()
             .addComponent(basicGeneralSeparator)
-            .addLabeledComponent(HelpTutorialButton.wrap(dialectLabel, dialectHelpButton), dialectCombo)
+            .addLabeledComponent(HelpTutorialButton.wrap(dialectLabel, dialectHelpButton), inheritedDialectRow)
             .addLabeledComponent(HelpTutorialButton.wrap(presetLabel, presetHelpButton), presetRow)
             .addLabeledComponent(indentSizeLabel, indentSizeSpinner)
             .addLabeledComponent(keywordCaseLabel, keywordCaseCombo)
@@ -570,7 +566,6 @@ public class SqlFormatterSettingsPanel {
         toolbar.add(advancedSearchField, BorderLayout.CENTER);
         JPanel rightActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, 6, 0));
         rightActions.add(resetAdvancedButton);
-        rightActions.add(customDialectsButton);
         toolbar.add(rightActions, BorderLayout.EAST);
 
         JPanel header = new JPanel(new BorderLayout(0, 6));
@@ -610,13 +605,6 @@ public class SqlFormatterSettingsPanel {
         };
 
         enableSqlFormatCheckBox.addActionListener(e -> updateFormattingEnabledState());
-        dialectCombo.addActionListener(e -> {
-            if (!updatingUi) {
-                refreshPreviewHighlighters();
-                updatePreview();
-                notifyDialectChanged();
-            }
-        });
         presetCombo.addActionListener(e -> {
             if (!updatingUi) {
                 applyPresetBaseline((StylePreset) presetCombo.getSelectedItem());
@@ -690,7 +678,6 @@ public class SqlFormatterSettingsPanel {
             }
         });
         resetAdvancedButton.addActionListener(e -> resetAdvancedSettings());
-        customDialectsButton.addActionListener(e -> openCustomDialectsDialog());
     }
 
     private void applyPresetBaseline(StylePreset preset) {
@@ -741,61 +728,15 @@ public class SqlFormatterSettingsPanel {
         updatePreview();
     }
 
-    private void openCustomDialectsDialog() {
-        customDialectTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        customDialectTable.setFillsViewportHeight(true);
-        JPanel decoratorPanel = ToolbarDecorator.createDecorator(customDialectTable)
-            .setAddAction(button -> addCustomDialect())
-            .setEditAction(button -> editSelectedCustomDialect())
-            .setRemoveAction(button -> removeSelectedCustomDialect())
-            .createPanel();
-
-        JPanel content = new JPanel(new BorderLayout(0, 6));
-        content.add(HelpTutorialButton.wrap(customDialectsDescLabel, customDialectsHelpButton), BorderLayout.NORTH);
-        content.add(decoratorPanel, BorderLayout.CENTER);
-        content.setPreferredSize(new Dimension(620, 280));
-
-        DialogWrapper dialog = new DialogWrapper(rootPanel, true) {
-            {
-                setTitle(MybatisXBundle.message("sqlFormatter.advanced.dialog.customDialectsTitle"));
-                setOKButtonText(MybatisXBundle.message("common.button.ok"));
-                init();
-            }
-
-            @Override
-            protected @Nullable JComponent createCenterPanel() {
-                return content;
-            }
-
-            @Override
-            protected javax.swing.Action @NotNull [] createActions() {
-                return new javax.swing.Action[]{getOKAction()};
-            }
-        };
-        dialog.show();
-    }
-
     private void updateFormattingEnabledState() {
         boolean enabled = enableSqlFormatCheckBox.isSelected();
         if (!enabled && advancedSettingsTable.isEditing() && advancedSettingsTable.getCellEditor() != null) {
             advancedSettingsTable.getCellEditor().cancelCellEditing();
         }
         exportSqlFormatButton.setEnabled(enabled);
-        setComponentTreeEnabled(tabbedPane, enabled);
-        setComponentTreeEnabled(previewPanel, enabled);
+        SettingsSessionContext.setComponentTreeEnabled(tabbedPane, enabled, editDialectLink);
+        SettingsSessionContext.setComponentTreeEnabled(previewPanel, enabled);
         advancedSettingsTable.repaint();
-    }
-
-    private static void setComponentTreeEnabled(Component root, boolean enabled) {
-        if (root == null || root instanceof HelpTutorialButton) {
-            return;
-        }
-        root.setEnabled(enabled);
-        if (root instanceof java.awt.Container container) {
-            for (Component child : container.getComponents()) {
-                setComponentTreeEnabled(child, enabled);
-            }
-        }
     }
 
     private void refreshDependentAdvancedRows() {
@@ -844,103 +785,6 @@ public class SqlFormatterSettingsPanel {
         indentSizeLabel.setText(MybatisXBundle.message(
             useTabs ? "sqlFormatter.label.tabWidth" : "sqlFormatter.label.indentSize"
         ));
-    }
-
-    private void addCustomDialect() {
-        CustomDialectEditorDialog dialog = new CustomDialectEditorDialog(rootPanel, null, null, collectKnownDialectIds(null));
-        if (dialog.showAndGet()) {
-            String name = dialog.getDialectName();
-            customDialects.put(name, dialog.toCustomDialectConfig());
-            customDialectTableModel.fireTableDataChanged();
-            refreshDialectCombo(getSelectedDialect());
-            refreshPreviewHighlighters();
-            updatePreview();
-            notifyDialectChanged();
-        }
-    }
-
-    private void editSelectedCustomDialect() {
-        int row = customDialectTable.getSelectedRow();
-        if (row < 0) {
-            return;
-        }
-        String oldName = customDialectTableModel.getKeyAt(row);
-        CustomDialectConfig existing = customDialects.get(oldName);
-        CustomDialectEditorDialog dialog = new CustomDialectEditorDialog(rootPanel, oldName, existing, collectKnownDialectIds(oldName));
-        if (dialog.showAndGet()) {
-            String newName = dialog.getDialectName();
-            if (!oldName.equals(newName)) {
-                customDialects.remove(oldName);
-            }
-            customDialects.put(newName, dialog.toCustomDialectConfig());
-            customDialectTableModel.fireTableDataChanged();
-            refreshDialectCombo(getSelectedDialect());
-            refreshPreviewHighlighters();
-            updatePreview();
-            notifyDialectChanged();
-        }
-    }
-
-    private java.util.Set<String> collectKnownDialectIds(@Nullable String excludeCustomName) {
-        java.util.Set<String> ids = new java.util.LinkedHashSet<>(BuiltInDialects.all().keySet());
-        for (String key : customDialects.keySet()) {
-            if (excludeCustomName == null || !key.equalsIgnoreCase(excludeCustomName)) {
-                ids.add(key.toLowerCase(Locale.ROOT));
-            }
-        }
-        return ids;
-    }
-
-    private void removeSelectedCustomDialect() {
-        int row = customDialectTable.getSelectedRow();
-        if (row < 0) {
-            return;
-        }
-        String key = customDialectTableModel.getKeyAt(row);
-        customDialects.remove(key);
-        customDialectTableModel.fireTableDataChanged();
-        refreshDialectCombo(getSelectedDialect());
-        refreshPreviewHighlighters();
-        updatePreview();
-        notifyDialectChanged();
-    }
-
-    private void notifyDialectChanged() {
-        if (onDialectChanged != null) {
-            onDialectChanged.accept(getSelectedDialect(), SettingsSessionContext.deepCopyCustomDialects(customDialects));
-        }
-    }
-
-    private void refreshDialectCombo(String selected) {
-        boolean prevUpdating = updatingUi;
-        updatingUi = true;
-        try {
-            DefaultComboBoxModel<String> model = new DefaultComboBoxModel<>();
-            for (String builtIn : BuiltInDialects.all().keySet()) {
-                model.addElement(builtIn);
-            }
-            for (String custom : customDialects.keySet()) {
-                if (model.getIndexOf(custom) < 0) {
-                    model.addElement(custom);
-                }
-            }
-            dialectCombo.setModel(model);
-            String target = (selected == null || selected.isBlank()) ? "ansi" : selected.trim();
-            dialectCombo.setSelectedItem(target);
-        } finally {
-            updatingUi = prevUpdating;
-        }
-    }
-
-    private String getSelectedDialect() {
-        Object editorItem = dialectCombo.isEditable()
-            ? dialectCombo.getEditor().getItem()
-            : dialectCombo.getSelectedItem();
-        if (editorItem == null) {
-            editorItem = dialectCombo.getSelectedItem();
-        }
-        String val = editorItem == null ? "ansi" : String.valueOf(editorItem).trim();
-        return val.isEmpty() ? "ansi" : val;
     }
 
     private void copyAsYaml() {
@@ -1052,6 +896,7 @@ public class SqlFormatterSettingsPanel {
         final String previewSource = getPreviewSourceText();
         final boolean syntaxValidationEnabled = SqlLanguageResolver.isSqlSyntaxValidationEnabled();
         final SqlDialect previewDialect = resolvePreviewDialect();
+        final Project previewProject = resolveActiveProject();
         try {
             cfg = toSqlFormatterConfig();
             previewAdaptiveWidth = computePreviewAdaptiveColumns();
@@ -1094,8 +939,8 @@ public class SqlFormatterSettingsPanel {
             List<SqlSyntaxError> sourceErrors = List.of();
             List<SqlSyntaxError> formattedErrors = List.of();
             if (syntaxValidationEnabled && !disposed && generation == previewGeneration.get()) {
-                sourceErrors = SqlSyntaxValidator.validateDocumentText(previewSource, previewDialect);
-                formattedErrors = SqlSyntaxValidator.validateDocumentText(resultText, previewDialect);
+                sourceErrors = SqlSyntaxValidator.validateDocumentText(previewSource, previewDialect, previewProject);
+                formattedErrors = SqlSyntaxValidator.validateDocumentText(resultText, previewDialect, previewProject);
             }
             if (disposed || generation != previewGeneration.get()) {
                 return;
@@ -1171,7 +1016,7 @@ public class SqlFormatterSettingsPanel {
     }
 
     private @NotNull SqlDialect resolvePreviewDialect() {
-        return SqlLanguageResolver.resolveDialect(getSelectedDialect(), customDialects);
+        return SqlLanguageResolver.resolveDialect(inheritedDialect, customDialects);
     }
 
     private void refreshPreviewHighlighters() {
@@ -1335,12 +1180,14 @@ public class SqlFormatterSettingsPanel {
         }
         updatingUi = true;
         try {
+            inheritedDialect = (resolved.getDialect() == null || resolved.getDialect().isBlank())
+                ? "ansi"
+                : resolved.getDialect().trim();
             customDialects.clear();
             for (Map.Entry<String, CustomDialectConfig> entry : resolved.getCustomDialects().entrySet()) {
                 customDialects.put(entry.getKey(), entry.getValue().mutableCopy());
             }
-            customDialectTableModel.fireTableDataChanged();
-            refreshDialectCombo(resolved.getDialect());
+            inheritedDialectValueLabel.setText(inheritedDialect);
 
             presetCombo.setSelectedItem(resolved.getPreset());
             indentSizeSpinner.setNumber(resolved.getIndentSize());
@@ -1368,7 +1215,7 @@ public class SqlFormatterSettingsPanel {
 
     public SqlFormatterConfig toSqlFormatterConfig() {
         SqlFormatterConfig cfg = SqlFormatterConfig.defaults();
-        cfg.setDialect(getSelectedDialect());
+        cfg.setDialect(inheritedDialect);
         for (Map.Entry<String, CustomDialectConfig> entry : customDialects.entrySet()) {
             cfg.putCustomDialect(entry.getKey(), entry.getValue().mutableCopy());
         }
@@ -1969,58 +1816,6 @@ public class SqlFormatterSettingsPanel {
                 case INT -> intSpinner.getNumber();
                 case STRING -> textField.getText();
             };
-        }
-    }
-
-    private final class CustomDialectTableModel extends AbstractTableModel {
-        private final String[] columnKeys = {
-            "sqlFormatter.customDialects.column.name",
-            "sqlFormatter.customDialects.column.extends",
-            "sqlFormatter.customDialects.column.idQuote",
-            "sqlFormatter.customDialects.column.strQuote",
-            "sqlFormatter.customDialects.column.extraKeywords",
-            "sqlFormatter.customDialects.column.extraFunctions"
-        };
-
-        @Override
-        public int getRowCount() {
-            return customDialects.size();
-        }
-
-        @Override
-        public int getColumnCount() {
-            return columnKeys.length;
-        }
-
-        @Override
-        public String getColumnName(int column) {
-            return MybatisXBundle.message(columnKeys[column]);
-        }
-
-        String getKeyAt(int row) {
-            return new ArrayList<>(customDialects.keySet()).get(row);
-        }
-
-        @Override
-        public Object getValueAt(int rowIndex, int columnIndex) {
-            String key = getKeyAt(rowIndex);
-            CustomDialectConfig cfg = customDialects.get(key);
-            if (cfg == null) {
-                return "";
-            }
-            return switch (columnIndex) {
-                case 0 -> key;
-                case 1 -> safeStr(cfg.getExtendsDialect());
-                case 2 -> safeStr(cfg.getIdentifierQuote());
-                case 3 -> safeStr(cfg.getStringQuote());
-                case 4 -> String.join(", ", cfg.getExtraKeywords());
-                case 5 -> String.join(", ", cfg.getExtraFunctions());
-                default -> "";
-            };
-        }
-
-        private String safeStr(String s) {
-            return s == null ? "" : s;
         }
     }
 }

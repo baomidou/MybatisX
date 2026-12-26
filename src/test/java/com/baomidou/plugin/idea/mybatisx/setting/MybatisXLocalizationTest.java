@@ -163,8 +163,8 @@ public class MybatisXLocalizationTest extends LightJavaCodeInsightFixtureTestCas
             assertEquals("配置键 (.sqlformat)", advancedModel.getColumnName(1));
             assertEquals("配置值", advancedModel.getColumnName(2));
             assertEquals("配置含义", advancedModel.getColumnName(3));
-            TableModel dialectModel = extractField(formatterPanel, "customDialectTableModel", TableModel.class);
-            assertEquals("名称", dialectModel.getColumnName(0));
+            com.intellij.ui.components.ActionLink editDialectLink = extractField(formatterPanel, "editDialectLink", com.intellij.ui.components.ActionLink.class);
+            assertEquals("修改全局方言...", editDialectLink.getText());
 
             myFixture.configureByText("LangTestMapper.xml", "<mapper namespace=\"a\"><select id=\"x\">select 1</select></mapper>");
             var formatPresentation = myFixture.testAction(new FormatSqlAction());
@@ -195,7 +195,7 @@ public class MybatisXLocalizationTest extends LightJavaCodeInsightFixtureTestCas
             assertEquals("Config Key (.sqlformat)", advancedModel.getColumnName(1));
             assertEquals("Value", advancedModel.getColumnName(2));
             assertEquals("Meaning", advancedModel.getColumnName(3));
-            assertEquals("Name", dialectModel.getColumnName(0));
+            assertEquals("Change global dialect...", editDialectLink.getText());
 
             formatPresentation = myFixture.testAction(new FormatSqlAction());
             assertEquals("Format SQL (MyBatisX)", formatPresentation.getText());
@@ -277,6 +277,7 @@ public class MybatisXLocalizationTest extends LightJavaCodeInsightFixtureTestCas
         settings.setLanguageOption(PluginLanguage.CHINESE);
         assertEquals("数据源与查询", findConfigurableDisplayName(rootConfigurables, "mybatisx.dataSourceQuery"));
         assertEquals("SQL 语言与编辑", findConfigurableDisplayName(rootConfigurables, "mybatisx.sqlLanguage"));
+        assertEquals("SQL 智能补全", findConfigurableDisplayName(rootConfigurables, "mybatisx.sqlCompletion"));
         assertEquals("代码生成", findConfigurableDisplayName(rootConfigurables, "mybatisx.codeGeneration"));
         assertEquals("SQL 格式化", findConfigurableDisplayName(rootConfigurables, "mybatisx.sqlFormatter"));
         assertEquals("SQL 着色与校验", findConfigurableDisplayName(rootConfigurables, "mybatisx.sqlHighlighting"));
@@ -289,6 +290,7 @@ public class MybatisXLocalizationTest extends LightJavaCodeInsightFixtureTestCas
         settings.setLanguageOption(PluginLanguage.ENGLISH);
         assertEquals("Data Sources & Query", findConfigurableDisplayName(rootConfigurables, "mybatisx.dataSourceQuery"));
         assertEquals("SQL Language & Editing", findConfigurableDisplayName(rootConfigurables, "mybatisx.sqlLanguage"));
+        assertEquals("SQL Smart Completion", findConfigurableDisplayName(rootConfigurables, "mybatisx.sqlCompletion"));
         assertEquals("Code Generation", findConfigurableDisplayName(rootConfigurables, "mybatisx.codeGeneration"));
         assertEquals("SQL Formatter", findConfigurableDisplayName(rootConfigurables, "mybatisx.sqlFormatter"));
         assertEquals("SQL Highlighting & Validation", findConfigurableDisplayName(rootConfigurables, "mybatisx.sqlHighlighting"));

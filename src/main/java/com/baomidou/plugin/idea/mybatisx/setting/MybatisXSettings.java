@@ -67,6 +67,14 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private String xmlComparisonFixStrategy;
     /**
+     * 是否在 Mapper XML 日期/时间参数占位符右侧显示实际传参粒度行内提示（默认开启）
+     */
+    private Boolean enableDateParamInlayHints;
+    /**
+     * Mapper XML 日期/时间参数行内提示的展示风格（FORMAT / EXAMPLE / LABEL，默认 FORMAT）
+     */
+    private String dateParamHintDisplayStyle;
+    /**
      * @deprecated Unified into {@link #sqlValidationMode}; kept for XML migration compatibility.
      */
     @Deprecated
@@ -92,6 +100,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      * Mapper XML 通用智能补全（{@code <if>} 类型判空、常用动态标签与 SQL 语法模板库）配置
      */
     private SqlCompletionSettingsState sqlCompletion;
+    /**
+     * SQL 关键字与数据库版本高亮规则配置（默认兜底版本与自定义关键字版本表）
+     */
+    private SqlKeywordVersionSettingsState sqlKeywordVersion;
     /**
      * Alibaba Druid SQL 解析器运行时配置（默认使用内置版本，可按需覆盖为本地 JAR 或下载版本）
      */
@@ -163,6 +175,12 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         if (service.xmlComparisonFixStrategy == null) {
             service.xmlComparisonFixStrategy = com.baomidou.plugin.idea.mybatisx.format.config.XmlComparisonFixStrategy.ENTITY.name();
         }
+        if (service.enableDateParamInlayHints == null) {
+            service.enableDateParamInlayHints = Boolean.TRUE;
+        }
+        if (service.dateParamHintDisplayStyle == null) {
+            service.dateParamHintDisplayStyle = DateParamHintDisplayStyle.FORMAT.name();
+        }
         if (service.sqlFormatter == null) {
             service.sqlFormatter = new SqlFormatterSettingsState();
         }
@@ -209,6 +227,22 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         this.xmlComparisonFixStrategy = (strategy == null
             ? com.baomidou.plugin.idea.mybatisx.format.config.XmlComparisonFixStrategy.ENTITY
             : strategy).name();
+    }
+
+    public boolean isDateParamInlayHintsEnabled() {
+        return !Boolean.FALSE.equals(enableDateParamInlayHints);
+    }
+
+    public void setDateParamInlayHintsEnabled(boolean enabled) {
+        this.enableDateParamInlayHints = enabled;
+    }
+
+    public @NotNull DateParamHintDisplayStyle getDateParamHintDisplayStyleOption() {
+        return DateParamHintDisplayStyle.fromString(dateParamHintDisplayStyle);
+    }
+
+    public void setDateParamHintDisplayStyleOption(@Nullable DateParamHintDisplayStyle style) {
+        this.dateParamHintDisplayStyle = (style == null ? DateParamHintDisplayStyle.FORMAT : style).name();
     }
 
     public boolean isSqlHighlightStandaloneSqlFiles() {
@@ -317,6 +351,19 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         this.sqlCompletion = sqlCompletion == null
             ? new SqlCompletionSettingsState()
             : sqlCompletion.copy();
+    }
+
+    public @NotNull SqlKeywordVersionSettingsState getSqlKeywordVersion() {
+        if (sqlKeywordVersion == null) {
+            sqlKeywordVersion = new SqlKeywordVersionSettingsState();
+        }
+        return sqlKeywordVersion;
+    }
+
+    public void setSqlKeywordVersion(@Nullable SqlKeywordVersionSettingsState sqlKeywordVersion) {
+        this.sqlKeywordVersion = sqlKeywordVersion == null
+            ? new SqlKeywordVersionSettingsState()
+            : sqlKeywordVersion.copy();
     }
 
     public @NotNull com.baomidou.plugin.idea.mybatisx.highlight.validation.druid.DruidRuntimeConfig getDruidRuntime() {

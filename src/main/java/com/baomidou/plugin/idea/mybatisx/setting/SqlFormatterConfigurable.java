@@ -1,9 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.setting;
 
 import com.baomidou.plugin.idea.mybatisx.format.config.ConfigValidationException;
-import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
-import java.util.Objects;
 import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.openapi.options.SearchableConfigurable;
 import org.jetbrains.annotations.Nls;
@@ -49,11 +47,6 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
     public @Nullable JComponent createComponent() {
         if (panel == null) {
             panel = new SqlFormatterSettingsPanel();
-            if (sessionContext != null) {
-                panel.setOnDialectChanged((dialect, custom) ->
-                    sessionContext.updateSqlDialectDraft(dialect, custom, this)
-                );
-            }
         }
         if (languageChangeListener == null) {
             languageChangeListener = () -> {
@@ -86,9 +79,14 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
         if (panel == null) {
             return false;
         }
+        SqlFormatterSettingsState draftState = panel.toSettingsState().normalized();
+        SqlFormatterSettingsState savedState = settings.getSqlFormatter().normalized();
+        // Dialect and custom dialects are owned exclusively by SqlLanguageConfigurable
+        draftState.setDialect(savedState.getDialect());
+        draftState.setCustomDialects(savedState.getCustomDialects());
         return panel.isSqlFormattingEnabled() != settings.isSqlFormatterEnabled()
             || panel.isReformatStatementAtCaretOnly() != settings.isReformatStatementAtCaretOnly()
-            || !panel.toSettingsState().normalized().equals(settings.getSqlFormatter().normalized());
+            || !draftState.equals(savedState);
     }
 
     @Override
@@ -99,24 +97,16 @@ public class SqlFormatterConfigurable implements SearchableConfigurable {
         try {
             var cfg = panel.toSqlFormatterConfig();
             cfg.resolve();
-            String prevDialect = settings.getSqlFormatter().getDialect();
-            var prevCustom = settings.getSqlFormatter().getCustomDialects();
+            SqlFormatterSettingsState target = settings.getSqlFormatter();
+            String ownedDialect = target.getDialect();
+            var ownedCustomDialects = target.getCustomDialects();
 
             settings.setEnableSqlFormatter(panel.isSqlFormattingEnabled());
             settings.setReformatStatementAtCaretOnly(panel.isReformatStatementAtCaretOnly());
-            settings.getSqlFormatter().applyFrom(cfg);
-            settings.getSqlFormatter().setConfigFileOrder(panel.toSettingsState().getConfigFileOrder());
-            if (sessionContext != null) {
-                sessionContext.updateSqlDialectDraft(cfg.getDialect(), cfg.getCustomDialects(), this);
-            }
-
-            boolean dialectChanged = !Objects.equals(prevDialect, settings.getSqlFormatter().getDialect())
-                || !Objects.equals(prevCustom, settings.getSqlFormatter().getCustomDialects());
-            if (dialectChanged) {
-                boolean followsFormatterDialect = settings.getSqlAnalysisDialect() == null
-                    || settings.getSqlAnalysisDialect().isBlank();
-                SqlLanguageResolver.invalidateAndRefreshEditors(followsFormatterDialect);
-            }
+            target.applyFrom(cfg);
+            target.setDialect(ownedDialect);
+            target.setCustomDialects(ownedCustomDialects);
+            target.setConfigFileOrder(panel.toSettingsState().getConfigFileOrder());
         } catch (ConfigValidationException ex) {
             throw new ConfigurationException(ex.getMessage());
         }

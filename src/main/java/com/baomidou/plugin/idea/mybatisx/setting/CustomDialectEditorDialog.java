@@ -20,7 +20,7 @@ import java.util.Set;
 
 /**
  * Reusable modal editor dialog for adding or editing a custom SQL dialect definition.
- * Shared between {@link SqlLanguageSettingsPanel} and {@link SqlFormatterSettingsPanel}.
+ * Used by {@link SqlLanguageSettingsPanel}.
  */
 final class CustomDialectEditorDialog extends DialogWrapper {
 

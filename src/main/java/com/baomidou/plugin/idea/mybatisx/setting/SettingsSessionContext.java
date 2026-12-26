@@ -44,7 +44,7 @@ import java.util.function.Consumer;
  *       immediately enables/disables child pages ("MyBatisX Data Sources", "Result Copy / Extractors",
  *       and "Excel Export").</li>
  *   <li>Editing the shared global SQL dialect or custom dialects on "SQL Language &amp; Editing"
- *       or "SQL Formatter" immediately syncs across both pages and "SQL Highlighting &amp; Validation".</li>
+ *       immediately broadcasts read-only updates to "SQL Formatter" and "SQL Highlighting &amp; Validation".</li>
  * </ul>
  */
 public final class SettingsSessionContext {
@@ -56,9 +56,17 @@ public final class SettingsSessionContext {
     private volatile @NotNull DataSourceProviderMode providerModeDraft;
     private final List<Consumer<DataSourceProviderMode>> providerModeListeners = new CopyOnWriteArrayList<>();
 
+    private volatile boolean validateTagSqlSyntaxDraft;
+    private final List<ValidateTagSqlSyntaxDraftListener> validateTagSqlSyntaxListeners = new CopyOnWriteArrayList<>();
+
     private @NotNull String sqlDialectDraft;
     private final Map<String, CustomDialectConfig> customDialectsDraft = new LinkedHashMap<>();
     private final List<SqlDialectDraftListener> sqlDialectListeners = new CopyOnWriteArrayList<>();
+
+    @FunctionalInterface
+    public interface ValidateTagSqlSyntaxDraftListener {
+        void onValidateTagSqlSyntaxDraftChanged(boolean enabled, @Nullable Object source);
+    }
 
     @FunctionalInterface
     public interface SqlDialectDraftListener {
@@ -70,6 +78,7 @@ public final class SettingsSessionContext {
     public SettingsSessionContext() {
         this.databasePluginAvailable = DataGripExtractorPaths.isDatabasePluginAvailable();
         this.providerModeDraft = resolvePersistedProviderMode(databasePluginAvailable);
+        this.validateTagSqlSyntaxDraft = MybatisXDataSourceState.isValidateTagSqlSyntaxSafe();
         this.sqlDialectDraft = "ansi";
         resetSqlDialectFromState(null);
     }
@@ -109,6 +118,32 @@ public final class SettingsSessionContext {
 
     public void removeProviderModeListener(@NotNull Consumer<DataSourceProviderMode> listener) {
         providerModeListeners.remove(listener);
+    }
+
+    public boolean isValidateTagSqlSyntaxDraft() {
+        return validateTagSqlSyntaxDraft;
+    }
+
+    public void setValidateTagSqlSyntaxDraft(boolean enabled, @Nullable Object source) {
+        if (this.validateTagSqlSyntaxDraft == enabled) {
+            return;
+        }
+        this.validateTagSqlSyntaxDraft = enabled;
+        for (ValidateTagSqlSyntaxDraftListener listener : validateTagSqlSyntaxListeners) {
+            listener.onValidateTagSqlSyntaxDraftChanged(enabled, source);
+        }
+    }
+
+    public void resetValidateTagSqlSyntaxFromState(@Nullable Object source) {
+        setValidateTagSqlSyntaxDraft(MybatisXDataSourceState.isValidateTagSqlSyntaxSafe(), source);
+    }
+
+    public void addValidateTagSqlSyntaxListener(@NotNull ValidateTagSqlSyntaxDraftListener listener) {
+        validateTagSqlSyntaxListeners.add(listener);
+    }
+
+    public void removeValidateTagSqlSyntaxListener(@NotNull ValidateTagSqlSyntaxDraftListener listener) {
+        validateTagSqlSyntaxListeners.remove(listener);
     }
 
     public synchronized @NotNull String getSqlDialectDraft() {

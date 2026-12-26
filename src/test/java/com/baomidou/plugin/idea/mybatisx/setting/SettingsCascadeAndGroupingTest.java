@@ -85,7 +85,7 @@ public class SettingsCascadeAndGroupingTest extends LightJavaCodeInsightFixtureT
         List<String> sqlChildIds = Arrays.stream(((Configurable.Composite) groups[1]).getConfigurables())
             .map(c -> ((SearchableConfigurable) c).getId())
             .toList();
-        assertEquals(List.of(SqlFormatterConfigurable.ID, SqlHighlightingConfigurable.ID), sqlChildIds);
+        assertEquals(List.of(SqlCompletionConfigurable.ID, SqlFormatterConfigurable.ID, SqlHighlightingConfigurable.ID), sqlChildIds);
 
         List<String> codeGenChildIds = Arrays.stream(((Configurable.Composite) groups[2]).getConfigurables())
             .map(c -> ((SearchableConfigurable) c).getId())
@@ -130,6 +130,27 @@ public class SettingsCascadeAndGroupingTest extends LightJavaCodeInsightFixtureT
             assertFalse("DataSource panel must be disabled in NONE mode", dsPanel.isCascadeEnabled());
             assertFalse("DataExtractor panel must be disabled in NONE mode", extractorPanel.isCascadeEnabled());
             assertFalse("ExcelExport panel must be disabled in NONE mode", excelPanel.isCascadeEnabled());
+
+            // Validate tag SQL syntax switch lives in Data Sources & Query (default ON) and syncs live with SQL Highlighting
+            SqlHighlightingConfigurable hlConfigurable = new SqlHighlightingConfigurable(ctx);
+            try {
+                hlConfigurable.createComponent();
+                DataSourceQuerySettingsPanel queryPanel = extractField(parent, "panel", DataSourceQuerySettingsPanel.class);
+                SqlHighlightingSettingsPanel hlPanel = extractField(hlConfigurable, "panel", SqlHighlightingSettingsPanel.class);
+
+                assertTrue("Validate tag SQL syntax must default to enabled", queryPanel.isValidateTagSqlSyntax());
+                assertTrue(hlPanel.isValidateTagSqlSyntax());
+
+                ctx.setValidateTagSqlSyntaxDraft(false, null);
+                assertFalse("DataSourceQuerySettingsPanel must sync draft=false", queryPanel.isValidateTagSqlSyntax());
+                assertFalse("SqlHighlightingSettingsPanel must sync draft=false", hlPanel.isValidateTagSqlSyntax());
+
+                ctx.setValidateTagSqlSyntaxDraft(true, null);
+                assertTrue("DataSourceQuerySettingsPanel must sync draft=true", queryPanel.isValidateTagSqlSyntax());
+                assertTrue("SqlHighlightingSettingsPanel must sync draft=true", hlPanel.isValidateTagSqlSyntax());
+            } finally {
+                hlConfigurable.disposeUIResources();
+            }
         } finally {
             parent.disposeUIResources();
             dsChild.disposeUIResources();
@@ -172,11 +193,13 @@ public class SettingsCascadeAndGroupingTest extends LightJavaCodeInsightFixtureT
         SettingsSessionContext ctx = new SettingsSessionContext();
         SqlLanguageConfigurable parent = new SqlLanguageConfigurable(ctx);
         Configurable[] children = parent.getConfigurables();
-        SqlFormatterConfigurable formatterChild = (SqlFormatterConfigurable) children[0];
-        SqlHighlightingConfigurable highlightingChild = (SqlHighlightingConfigurable) children[1];
+        SqlCompletionConfigurable completionChild = (SqlCompletionConfigurable) children[0];
+        SqlFormatterConfigurable formatterChild = (SqlFormatterConfigurable) children[1];
+        SqlHighlightingConfigurable highlightingChild = (SqlHighlightingConfigurable) children[2];
 
         try {
             parent.createComponent();
+            completionChild.createComponent();
             formatterChild.createComponent();
             highlightingChild.createComponent();
 
@@ -184,24 +207,33 @@ public class SettingsCascadeAndGroupingTest extends LightJavaCodeInsightFixtureT
             ctx.updateSqlDialectDraft("dm8", Map.of("dm8", dm8), null);
 
             SqlLanguageSettingsPanel langPanel = extractField(parent, "panel", SqlLanguageSettingsPanel.class);
+            SqlCompletionSettingsPanel compPanel = extractField(completionChild, "panel", SqlCompletionSettingsPanel.class);
             SqlFormatterSettingsPanel fmtPanel = extractField(formatterChild, "panel", SqlFormatterSettingsPanel.class);
             SqlHighlightingSettingsPanel hlPanel = extractField(highlightingChild, "panel", SqlHighlightingSettingsPanel.class);
 
             assertEquals("dm8", langPanel.getSelectedDialect());
+            assertEquals("dm8", compPanel.getInheritedDialect());
+            assertEquals("dm8", fmtPanel.getInheritedDialect());
             assertEquals("dm8", fmtPanel.toSqlFormatterConfig().getDialect());
             assertTrue(fmtPanel.toSqlFormatterConfig().getCustomDialects().containsKey("dm8"));
+            assertEquals("dm8", hlPanel.getInheritedDialect());
 
-            ComboBox<?> hlDialectCombo = extractField(hlPanel, "dialectCombo", ComboBox.class);
-            boolean hasDm8Option = false;
-            for (int i = 0; i < hlDialectCombo.getItemCount(); i++) {
-                if ("dm8".equals(hlDialectCombo.getItemAt(i))) {
-                    hasDm8Option = true;
-                    break;
-                }
-            }
-            assertTrue("Highlighting dialect combo must include custom dialect added via SQL Language parent", hasDm8Option);
+            assertTrue("Only SQL Language parent should report modified when dialect changes", parent.isModified());
+            assertFalse("SQL Completion child must not report modified for parent dialect change", completionChild.isModified());
+            assertFalse("SQL Formatter child must not report modified for parent dialect change", formatterChild.isModified());
+            assertFalse("SQL Highlighting child must not report modified for parent dialect change", highlightingChild.isModified());
+
+            ActionLink compEditLink = extractField(compPanel, "editDialectLink", ActionLink.class);
+            ActionLink fmtEditLink = extractField(fmtPanel, "editDialectLink", ActionLink.class);
+            ActionLink hlEditLink = extractField(hlPanel, "editDialectLink", ActionLink.class);
+            compPanel.setSmartCompletionEnabled(false);
+            fmtPanel.setSqlFormattingEnabled(false);
+            assertTrue("editDialectLink on SQL Completion must stay enabled when completion is disabled", compEditLink.isEnabled());
+            assertTrue("editDialectLink on SQL Formatter must stay enabled when formatting is disabled", fmtEditLink.isEnabled());
+            assertTrue("editDialectLink on SQL Highlighting must stay enabled", hlEditLink.isEnabled());
         } finally {
             parent.disposeUIResources();
+            completionChild.disposeUIResources();
             formatterChild.disposeUIResources();
             highlightingChild.disposeUIResources();
         }
@@ -243,21 +275,25 @@ public class SettingsCascadeAndGroupingTest extends LightJavaCodeInsightFixtureT
         try {
             JBCheckBox standaloneCheck = extractField(panel, "highlightStandaloneSqlCheckBox", JBCheckBox.class);
             ActionLink colorLink = extractField(panel, "customizeColorsLink", ActionLink.class);
+            com.intellij.ui.components.JBTextField mysqlVerField = extractField(panel, "mysqlVersionField", com.intellij.ui.components.JBTextField.class);
+            javax.swing.JButton keywordTableBtn = extractField(panel, "configureKeywordTableButton", javax.swing.JButton.class);
             JBCheckBox validateTagCheck = extractField(panel, "validateTagSqlSyntaxCheckBox", JBCheckBox.class);
             ComboBox<?> xmlFixCombo = extractField(panel, "xmlComparisonFixStrategyCombo", ComboBox.class);
-            ComboBox<?> dialectCombo = extractField(panel, "dialectCombo", ComboBox.class);
+            ActionLink editDialectLink = extractField(panel, "editDialectLink", ActionLink.class);
 
             panel.setSqlHighlightingMode(SqlHighlightingMode.DISABLED);
             panel.setSqlValidationMode(SqlValidationMode.ALWAYS);
             assertFalse(standaloneCheck.isEnabled());
             assertFalse(colorLink.isEnabled());
+            assertFalse(mysqlVerField.isEnabled());
+            assertFalse(keywordTableBtn.isEnabled());
             assertTrue(validateTagCheck.isEnabled());
-            assertTrue(dialectCombo.isEnabled());
+            assertTrue(editDialectLink.isEnabled());
             assertTrue(xmlFixCombo.isEnabled());
 
             panel.setSqlValidationMode(SqlValidationMode.DISABLED);
             assertFalse("validateTagSqlSyntaxCheckBox must disable when validationMode=DISABLED", validateTagCheck.isEnabled());
-            assertFalse("dialectCombo must disable when both highlighting and validation are DISABLED", dialectCombo.isEnabled());
+            assertTrue("editDialectLink stays enabled even when highlighting and validation are DISABLED", editDialectLink.isEnabled());
             assertTrue("XML comparison fix strategy remains enabled independently of Druid validation", xmlFixCombo.isEnabled());
         } finally {
             panel.dispose();
@@ -271,7 +307,13 @@ public class SettingsCascadeAndGroupingTest extends LightJavaCodeInsightFixtureT
             DataSourceQuerySettingsPanel.class,
             SqlLanguageConfigurable.class,
             SqlLanguageSettingsPanel.class,
+            SqlCompletionConfigurable.class,
+            SqlCompletionSettingsPanel.class,
+            IfTestRuleEditorDialog.class,
+            SqlSnippetTemplateEditorDialog.class,
             CustomDialectEditorDialog.class,
+            KeywordVersionConfigDialog.class,
+            SqlKeywordVersionSettingsState.class,
             CodeGenerationGroupConfigurable.class
         };
         for (Class<?> clazz : classes) {

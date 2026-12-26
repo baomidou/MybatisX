@@ -5,8 +5,8 @@ import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.XmlComparisonFixStrategy;
-import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlKeywordVersionRegistry;
 import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlColorSettingsPage;
 import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
 import com.baomidou.plugin.idea.mybatisx.highlight.XmlAndMyBatisSqlEditorHighlighter;
@@ -16,6 +16,9 @@ import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.ui.HelpTutorialButton;
 import com.intellij.application.options.colors.ColorAndFontOptions;
 import com.intellij.ide.DataManager;
+import com.intellij.openapi.actionSystem.CommonDataKeys;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.project.ProjectManager;
 import com.intellij.ide.highlighter.XmlFileHighlighter;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.editor.Document;
@@ -45,13 +48,14 @@ import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTextArea;
+import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import javax.swing.DefaultComboBoxModel;
+import javax.swing.JButton;
 import javax.swing.JComponent;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
@@ -70,21 +74,21 @@ import java.util.Map;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 /**
  * Swing settings panel for configuring MyBatisX built-in SQL syntax highlighting,
  * standalone {@code .sql} file fallback support in Community Edition, Druid SQL syntax validation,
- * dialect override, and an interactive highlighting & validation preview.
+ * read-only global SQL dialect display, and an interactive highlighting & validation preview.
  */
 public class SqlHighlightingSettingsPanel {
-
-    public static final String FOLLOW_FORMATTER_DIALECT = "";
 
     public enum PreviewSample {
         MAPPER_VALID,
         MAPPER_ERROR,
         ANNOTATION_SCRIPT,
-        PLAIN_SQL
+        PLAIN_SQL,
+        VERSIONED_KEYWORDS
     }
 
     private static final String SAMPLE_MAPPER_VALID = """
@@ -148,6 +152,21 @@ public class SqlHighlightingSettingsPanel {
           AND u.age >= 18
         ORDER BY u.id DESC;""";
 
+    private static final String SAMPLE_VERSIONED_KEYWORDS = """
+        -- Version-gated keywords & functions preview (try changing default version: 5.6 / 5.7 / 8.0 / 9.0)
+        WITH active_records AS (
+            SELECT
+                r.id,
+                JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.epc')) AS epc,
+                JSON_VALUE(r.payload, '$.status') AS status_val,
+                ROW_NUMBER() OVER (PARTITION BY r.biz_no ORDER BY r.id DESC) AS rn
+            FROM ftw_data_change_record r
+            WHERE r.deleted = 0
+        )
+        SELECT id, epc, status_val
+        FROM active_records
+        WHERE rn = 1;""";
+
     private static final Color STATUS_OK_COLOR = new JBColor(new Color(0x1B7F37), new Color(0x57AB5A));
     private static final Color STATUS_ERROR_COLOR = new JBColor(new Color(0xC62828), new Color(0xF75464));
 
@@ -171,10 +190,29 @@ public class SqlHighlightingSettingsPanel {
     private final TitledSeparator xmlInspectionSeparator = new TitledSeparator();
     private final JBLabel xmlComparisonFixStrategyLabel = new JBLabel();
     private final ComboBox<XmlComparisonFixStrategy> xmlComparisonFixStrategyCombo = new ComboBox<>(XmlComparisonFixStrategy.values());
+    private final JBCheckBox enableDateParamInlayHintsCheckBox = new JBCheckBox("", true);
+    private final JBLabel dateParamHintDisplayStyleLabel = new JBLabel();
+    private final ComboBox<DateParamHintDisplayStyle> dateParamHintDisplayStyleCombo =
+        new ComboBox<>(DateParamHintDisplayStyle.values());
 
     private final TitledSeparator dialectSeparator = new TitledSeparator();
     private final JBLabel dialectLabel = new JBLabel();
-    private final ComboBox<String> dialectCombo = new ComboBox<>();
+    private final JBLabel inheritedDialectValueLabel = new JBLabel("ansi");
+    private final ActionLink editDialectLink = new ActionLink("", (ActionListener) e ->
+        SettingsSessionContext.navigateToConfigurable(getRootPanel(), SqlLanguageConfigurable.ID));
+
+    private final TitledSeparator keywordVersionSeparator = new TitledSeparator();
+    private final JBLabel defaultVersionsLabel = new JBLabel();
+    private final JBLabel mysqlVersionLabel = new JBLabel("MySQL:");
+    private final JBTextField mysqlVersionField = new JBTextField(7);
+    private final JBLabel postgresqlVersionLabel = new JBLabel("PostgreSQL:");
+    private final JBTextField postgresqlVersionField = new JBTextField(7);
+    private final JBLabel oracleVersionLabel = new JBLabel("Oracle:");
+    private final JBTextField oracleVersionField = new JBTextField(7);
+    private final JBLabel defaultVersionsHintLabel = new JBLabel();
+    private final JBLabel keywordTableLabel = new JBLabel();
+    private final JBLabel keywordTableSummaryLabel = new JBLabel();
+    private final JButton configureKeywordTableButton = new JButton();
 
     private final HelpTutorialButton highlightingModeHelpButton =
         new HelpTutorialButton("tutorial.sqlHighlighting.mode.title", "tutorial.sqlHighlighting.mode.body");
@@ -184,14 +222,20 @@ public class SqlHighlightingSettingsPanel {
         new HelpTutorialButton("tutorial.sqlHighlighting.validationMode.title", "tutorial.sqlHighlighting.validationMode.body");
     private final HelpTutorialButton xmlComparisonFixStrategyHelpButton =
         new HelpTutorialButton("tutorial.sqlHighlighting.xmlFixStrategy.title", "tutorial.sqlHighlighting.xmlFixStrategy.body");
+    private final HelpTutorialButton dateParamHintHelpButton =
+        new HelpTutorialButton("tutorial.sqlHighlighting.dateParamHint.title", "tutorial.sqlHighlighting.dateParamHint.body");
     private final HelpTutorialButton dialectHelpButton =
         new HelpTutorialButton("tutorial.sqlHighlighting.dialect.title", "tutorial.sqlHighlighting.dialect.body");
+    private final HelpTutorialButton keywordVersionHelpButton =
+        new HelpTutorialButton("tutorial.sqlHighlighting.keywordVersion.title", "tutorial.sqlHighlighting.keywordVersion.body");
     private final List<HelpTutorialButton> helpButtons = List.of(
         highlightingModeHelpButton,
         standaloneSqlHelpButton,
         validationModeHelpButton,
         xmlComparisonFixStrategyHelpButton,
-        dialectHelpButton
+        dateParamHintHelpButton,
+        dialectHelpButton,
+        keywordVersionHelpButton
     );
 
     private final JBLabel previewHeaderLabel = new JBLabel();
@@ -212,6 +256,8 @@ public class SqlHighlightingSettingsPanel {
 
     private String formatterDialect = "ansi";
     private Map<String, CustomDialectConfig> customDialects = new LinkedHashMap<>();
+    private List<SqlKeywordVersionSettingsState.CustomKeywordRuleState> customKeywordRules = new ArrayList<>();
+    private @Nullable Consumer<Boolean> onValidateTagSqlSyntaxChanged;
     private boolean updatingUi;
     private boolean updatingPreviewText;
     private volatile boolean disposed;
@@ -225,7 +271,36 @@ public class SqlHighlightingSettingsPanel {
         highlightingModeLabel.setLabelFor(highlightingModeCombo);
         validationModeLabel.setLabelFor(validationModeCombo);
         xmlComparisonFixStrategyLabel.setLabelFor(xmlComparisonFixStrategyCombo);
-        dialectLabel.setLabelFor(dialectCombo);
+        dateParamHintDisplayStyleLabel.setLabelFor(dateParamHintDisplayStyleCombo);
+
+        JPanel inheritedDialectRow = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0));
+        inheritedDialectRow.setOpaque(false);
+        inheritedDialectValueLabel.setFont(com.intellij.util.ui.JBFont.label().asBold());
+        inheritedDialectRow.add(inheritedDialectValueLabel);
+        inheritedDialectRow.add(editDialectLink);
+
+        mysqlVersionField.setText(SqlKeywordVersionSettingsState.DEFAULT_MYSQL_VERSION);
+        postgresqlVersionField.setText(SqlKeywordVersionSettingsState.DEFAULT_POSTGRESQL_VERSION);
+        oracleVersionField.setText(SqlKeywordVersionSettingsState.DEFAULT_ORACLE_VERSION);
+
+        JPanel defaultVersionsInputs = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0));
+        defaultVersionsInputs.setOpaque(false);
+        defaultVersionsInputs.add(mysqlVersionLabel);
+        defaultVersionsInputs.add(mysqlVersionField);
+        defaultVersionsInputs.add(postgresqlVersionLabel);
+        defaultVersionsInputs.add(postgresqlVersionField);
+        defaultVersionsInputs.add(oracleVersionLabel);
+        defaultVersionsInputs.add(oracleVersionField);
+
+        defaultVersionsHintLabel.setFont(JBUI.Fonts.smallFont());
+        defaultVersionsHintLabel.setForeground(UIUtil.getContextHelpForeground());
+        defaultVersionsHintLabel.setBorder(JBUI.Borders.emptyLeft(4));
+
+        JPanel keywordTableRow = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0));
+        keywordTableRow.setOpaque(false);
+        keywordTableSummaryLabel.setForeground(UIUtil.getContextHelpForeground());
+        keywordTableRow.add(keywordTableSummaryLabel);
+        keywordTableRow.add(configureKeywordTableButton);
 
         JPanel formPanel = FormBuilder.createFormBuilder()
             .addComponent(environmentStatusLabel)
@@ -238,8 +313,14 @@ public class SqlHighlightingSettingsPanel {
             .addComponent(validateTagSqlSyntaxCheckBox)
             .addComponent(xmlInspectionSeparator)
             .addLabeledComponent(HelpTutorialButton.wrap(xmlComparisonFixStrategyLabel, xmlComparisonFixStrategyHelpButton), xmlComparisonFixStrategyCombo)
+            .addComponent(HelpTutorialButton.wrap(enableDateParamInlayHintsCheckBox, dateParamHintHelpButton))
+            .addLabeledComponent(dateParamHintDisplayStyleLabel, dateParamHintDisplayStyleCombo)
             .addComponent(dialectSeparator)
-            .addLabeledComponent(HelpTutorialButton.wrap(dialectLabel, dialectHelpButton), dialectCombo)
+            .addLabeledComponent(HelpTutorialButton.wrap(dialectLabel, dialectHelpButton), inheritedDialectRow)
+            .addComponent(keywordVersionSeparator)
+            .addLabeledComponent(HelpTutorialButton.wrap(defaultVersionsLabel, keywordVersionHelpButton), defaultVersionsInputs)
+            .addComponent(defaultVersionsHintLabel)
+            .addLabeledComponent(keywordTableLabel, keywordTableRow)
             .getPanel();
 
         String initialSample = getSampleText(PreviewSample.MAPPER_VALID);
@@ -282,7 +363,7 @@ public class SqlHighlightingSettingsPanel {
         previewDebounceTimer.setRepeats(false);
 
         installListeners();
-        refreshDialectCombo(FOLLOW_FORMATTER_DIALECT);
+        inheritedDialectValueLabel.setText(formatterDialect);
         applyTexts();
         updateControlStates();
         schedulePreviewValidation();
@@ -304,12 +385,10 @@ public class SqlHighlightingSettingsPanel {
         ));
         xmlComparisonFixStrategyCombo.setSelectedItem(XmlComparisonFixStrategy.ENTITY);
 
-        dialectCombo.setRenderer(SimpleListCellRenderer.create("", item -> {
-            if (item == null || item.isEmpty()) {
-                return MybatisXBundle.message("sqlHighlighting.dialect.followFormatter", formatterDialect);
-            }
-            return item;
-        }));
+        dateParamHintDisplayStyleCombo.setRenderer(SimpleListCellRenderer.create("", style ->
+            style == null ? "" : style.getDisplayName()
+        ));
+        dateParamHintDisplayStyleCombo.setSelectedItem(DateParamHintDisplayStyle.FORMAT);
 
         previewSampleCombo.setRenderer(SimpleListCellRenderer.create("", sample ->
             sample == null ? "" : MybatisXBundle.message("sqlHighlighting.preview.sample." + sample.name())
@@ -330,10 +409,14 @@ public class SqlHighlightingSettingsPanel {
                 schedulePreviewValidation();
             }
         });
-        dialectCombo.addActionListener(e -> {
+        validateTagSqlSyntaxCheckBox.addActionListener(e -> {
+            if (!updatingUi && onValidateTagSqlSyntaxChanged != null) {
+                onValidateTagSqlSyntaxChanged.accept(validateTagSqlSyntaxCheckBox.isSelected());
+            }
+        });
+        enableDateParamInlayHintsCheckBox.addActionListener(e -> {
             if (!updatingUi) {
-                refreshPreviewHighlighter();
-                schedulePreviewValidation();
+                updateControlStates();
             }
         });
         previewSampleCombo.addActionListener(e -> {
@@ -343,6 +426,18 @@ public class SqlHighlightingSettingsPanel {
                 schedulePreviewValidation();
             }
         });
+        DocumentAdapter versionFieldListener = new DocumentAdapter() {
+            @Override
+            protected void textChanged(@NotNull DocumentEvent e) {
+                if (!updatingUi) {
+                    refreshPreviewHighlighter();
+                }
+            }
+        };
+        mysqlVersionField.getDocument().addDocumentListener(versionFieldListener);
+        postgresqlVersionField.getDocument().addDocumentListener(versionFieldListener);
+        oracleVersionField.getDocument().addDocumentListener(versionFieldListener);
+        configureKeywordTableButton.addActionListener(e -> openKeywordVersionDialog());
         if (previewEditor != null) {
             previewEditor.getDocument().addDocumentListener(new com.intellij.openapi.editor.event.DocumentListener() {
                 @Override
@@ -384,9 +479,24 @@ public class SqlHighlightingSettingsPanel {
 
         xmlInspectionSeparator.setText(MybatisXBundle.message("sqlHighlighting.section.xmlInspection"));
         xmlComparisonFixStrategyLabel.setText(MybatisXBundle.message("sqlHighlighting.label.xmlFixStrategy"));
+        enableDateParamInlayHintsCheckBox.setText(MybatisXBundle.message("settings.dateParam.enableInlay.label"));
+        enableDateParamInlayHintsCheckBox.setToolTipText(MybatisXBundle.message("settings.dateParam.enableInlay.tooltip"));
+        dateParamHintDisplayStyleLabel.setText(MybatisXBundle.message("settings.dateParam.displayStyle.label"));
 
         dialectSeparator.setText(MybatisXBundle.message("sqlHighlighting.section.dialect"));
         dialectLabel.setText(MybatisXBundle.message("sqlHighlighting.label.dialect"));
+        editDialectLink.setText(MybatisXBundle.message("settings.common.editGlobalDialect"));
+        inheritedDialectValueLabel.setText(formatterDialect);
+
+        keywordVersionSeparator.setText(MybatisXBundle.message("sqlHighlighting.section.keywordVersion"));
+        defaultVersionsLabel.setText(MybatisXBundle.message("sqlHighlighting.label.defaultVersions"));
+        defaultVersionsHintLabel.setText(MybatisXBundle.message("sqlHighlighting.hint.defaultVersions"));
+        mysqlVersionField.getEmptyText().setText(SqlKeywordVersionSettingsState.DEFAULT_MYSQL_VERSION);
+        postgresqlVersionField.getEmptyText().setText(SqlKeywordVersionSettingsState.DEFAULT_POSTGRESQL_VERSION);
+        oracleVersionField.getEmptyText().setText(SqlKeywordVersionSettingsState.DEFAULT_ORACLE_VERSION);
+        keywordTableLabel.setText(MybatisXBundle.message("sqlHighlighting.label.keywordTable"));
+        configureKeywordTableButton.setText(MybatisXBundle.message("sqlHighlighting.button.configureKeywordTable"));
+        updateKeywordTableSummary();
 
         previewHeaderLabel.setText(MybatisXBundle.message("sqlHighlighting.label.preview"));
         previewSampleLabel.setText(MybatisXBundle.message("sqlHighlighting.label.previewSample"));
@@ -399,7 +509,7 @@ public class SqlHighlightingSettingsPanel {
         highlightingModeCombo.repaint();
         validationModeCombo.repaint();
         xmlComparisonFixStrategyCombo.repaint();
-        dialectCombo.repaint();
+        dateParamHintDisplayStyleCombo.repaint();
         previewSampleCombo.repaint();
         schedulePreviewValidation();
 
@@ -429,8 +539,18 @@ public class SqlHighlightingSettingsPanel {
             validationModeCombo.setSelectedItem(settings.getSqlValidationModeOption());
             validateTagSqlSyntaxCheckBox.setSelected(MybatisXDataSourceState.isValidateTagSqlSyntaxSafe());
             xmlComparisonFixStrategyCombo.setSelectedItem(settings.getXmlComparisonFixStrategyOption());
-            String explicitDialect = settings.getSqlAnalysisDialect();
-            refreshDialectCombo(explicitDialect == null ? FOLLOW_FORMATTER_DIALECT : explicitDialect.trim());
+            enableDateParamInlayHintsCheckBox.setSelected(settings.isDateParamInlayHintsEnabled());
+            dateParamHintDisplayStyleCombo.setSelectedItem(settings.getDateParamHintDisplayStyleOption());
+            inheritedDialectValueLabel.setText(formatterDialect);
+            SqlKeywordVersionSettingsState kvState = settings.getSqlKeywordVersion().normalized();
+            mysqlVersionField.setText(kvState.getMysqlDefaultVersion());
+            postgresqlVersionField.setText(kvState.getPostgresqlDefaultVersion());
+            oracleVersionField.setText(kvState.getOracleDefaultVersion());
+            customKeywordRules = new ArrayList<>();
+            for (SqlKeywordVersionSettingsState.CustomKeywordRuleState r : kvState.getCustomRules()) {
+                customKeywordRules.add(r.copy());
+            }
+            updateKeywordTableSummary();
         } finally {
             updatingUi = false;
         }
@@ -478,17 +598,30 @@ public class SqlHighlightingSettingsPanel {
     }
 
     public void setValidateTagSqlSyntax(boolean enabled) {
-        validateTagSqlSyntaxCheckBox.setSelected(enabled);
+        boolean prevUpdating = updatingUi;
+        updatingUi = true;
+        try {
+            validateTagSqlSyntaxCheckBox.setSelected(enabled);
+        } finally {
+            updatingUi = prevUpdating;
+        }
+    }
+
+    public void setOnValidateTagSqlSyntaxChanged(@Nullable Consumer<Boolean> listener) {
+        this.onValidateTagSqlSyntaxChanged = listener;
     }
 
     public void updateInheritedDialect(@Nullable String dialect,
                                        @Nullable Map<String, CustomDialectConfig> custom) {
         this.formatterDialect = (dialect == null || dialect.isBlank()) ? "ansi" : dialect.trim();
         this.customDialects = SettingsSessionContext.deepCopyCustomDialects(custom);
-        refreshDialectCombo(getSelectedAnalysisDialect());
-        dialectCombo.repaint();
+        inheritedDialectValueLabel.setText(formatterDialect);
         refreshPreviewHighlighter();
         schedulePreviewValidation();
+    }
+
+    public @NotNull String getInheritedDialect() {
+        return formatterDialect;
     }
 
     public @NotNull XmlComparisonFixStrategy getXmlComparisonFixStrategy() {
@@ -500,18 +633,76 @@ public class SqlHighlightingSettingsPanel {
         xmlComparisonFixStrategyCombo.setSelectedItem(strategy == null ? XmlComparisonFixStrategy.ENTITY : strategy);
     }
 
-    public @NotNull String getSelectedAnalysisDialect() {
-        Object selected = dialectCombo.getSelectedItem();
-        if (selected == null) {
-            return FOLLOW_FORMATTER_DIALECT;
-        }
-        return String.valueOf(selected).trim();
+    public boolean isDateParamInlayHintsEnabled() {
+        return enableDateParamInlayHintsCheckBox.isSelected();
     }
 
-    public void setSelectedAnalysisDialect(@Nullable String dialect) {
-        refreshDialectCombo(dialect == null ? FOLLOW_FORMATTER_DIALECT : dialect.trim());
+    public void setDateParamInlayHintsEnabled(boolean enabled) {
+        enableDateParamInlayHintsCheckBox.setSelected(enabled);
+        updateControlStates();
+    }
+
+    public @NotNull DateParamHintDisplayStyle getDateParamHintDisplayStyle() {
+        Object selected = dateParamHintDisplayStyleCombo.getSelectedItem();
+        return selected instanceof DateParamHintDisplayStyle style ? style : DateParamHintDisplayStyle.FORMAT;
+    }
+
+    public void setDateParamHintDisplayStyle(@Nullable DateParamHintDisplayStyle style) {
+        dateParamHintDisplayStyleCombo.setSelectedItem(style == null ? DateParamHintDisplayStyle.FORMAT : style);
+    }
+
+    public @NotNull SqlKeywordVersionSettingsState getKeywordVersionSettings() {
+        SqlKeywordVersionSettingsState state = new SqlKeywordVersionSettingsState();
+        state.setMysqlDefaultVersion(mysqlVersionField.getText());
+        state.setPostgresqlDefaultVersion(postgresqlVersionField.getText());
+        state.setOracleDefaultVersion(oracleVersionField.getText());
+        state.setCustomRules(customKeywordRules);
+        return state;
+    }
+
+    public void setKeywordVersionSettings(@Nullable SqlKeywordVersionSettingsState state) {
+        SqlKeywordVersionSettingsState effective = state == null
+            ? new SqlKeywordVersionSettingsState()
+            : state.normalized();
+        boolean prevUpdating = updatingUi;
+        updatingUi = true;
+        try {
+            mysqlVersionField.setText(effective.getMysqlDefaultVersion());
+            postgresqlVersionField.setText(effective.getPostgresqlDefaultVersion());
+            oracleVersionField.setText(effective.getOracleDefaultVersion());
+            customKeywordRules = new ArrayList<>();
+            for (SqlKeywordVersionSettingsState.CustomKeywordRuleState r : effective.getCustomRules()) {
+                customKeywordRules.add(r.copy());
+            }
+            updateKeywordTableSummary();
+        } finally {
+            updatingUi = prevUpdating;
+        }
         refreshPreviewHighlighter();
-        schedulePreviewValidation();
+    }
+
+    public @NotNull String getMysqlDefaultVersion() {
+        return mysqlVersionField.getText() == null ? "" : mysqlVersionField.getText().trim();
+    }
+
+    public void setMysqlDefaultVersion(@Nullable String version) {
+        mysqlVersionField.setText(version == null ? "" : version.trim());
+    }
+
+    public @NotNull String getPostgresqlDefaultVersion() {
+        return postgresqlVersionField.getText() == null ? "" : postgresqlVersionField.getText().trim();
+    }
+
+    public void setPostgresqlDefaultVersion(@Nullable String version) {
+        postgresqlVersionField.setText(version == null ? "" : version.trim());
+    }
+
+    public @NotNull String getOracleDefaultVersion() {
+        return oracleVersionField.getText() == null ? "" : oracleVersionField.getText().trim();
+    }
+
+    public void setOracleDefaultVersion(@Nullable String version) {
+        oracleVersionField.setText(version == null ? "" : version.trim());
     }
 
     public static @NotNull String getSampleText(@Nullable PreviewSample sample) {
@@ -521,6 +712,7 @@ public class SqlHighlightingSettingsPanel {
             case MAPPER_ERROR -> SAMPLE_MAPPER_ERROR;
             case ANNOTATION_SCRIPT -> SAMPLE_ANNOTATION_SCRIPT;
             case PLAIN_SQL -> SAMPLE_PLAIN_SQL;
+            case VERSIONED_KEYWORDS -> SAMPLE_VERSIONED_KEYWORDS;
         };
     }
 
@@ -554,6 +746,11 @@ public class SqlHighlightingSettingsPanel {
             ? null
             : MybatisXBundle.message("sqlHighlighting.tooltip.colorSchemeDisabled"));
 
+        mysqlVersionField.setEnabled(highlightingEnabled);
+        postgresqlVersionField.setEnabled(highlightingEnabled);
+        oracleVersionField.setEnabled(highlightingEnabled);
+        configureKeywordTableButton.setEnabled(highlightingEnabled);
+
         validateTagSqlSyntaxCheckBox.setEnabled(validationEnabled);
         validateTagSqlSyntaxCheckBox.setToolTipText(MybatisXBundle.message(
             validationEnabled
@@ -561,41 +758,30 @@ public class SqlHighlightingSettingsPanel {
                 : "sqlHighlighting.tooltip.validateTagSqlDisabled"
         ));
 
-        boolean analysisActive = highlightingEnabled || validationEnabled;
-        dialectCombo.setEnabled(analysisActive);
-        dialectCombo.setToolTipText(analysisActive
-            ? null
-            : MybatisXBundle.message("sqlHighlighting.tooltip.dialectDisabled"));
+        dateParamHintDisplayStyleCombo.setEnabled(enableDateParamInlayHintsCheckBox.isSelected());
     }
 
-    private void refreshDialectCombo(@NotNull String selected) {
-        boolean prevUpdating = updatingUi;
-        updatingUi = true;
-        try {
-            DefaultComboBoxModel<String> model = new DefaultComboBoxModel<>();
-            model.addElement(FOLLOW_FORMATTER_DIALECT);
-            for (String builtIn : BuiltInDialects.all().keySet()) {
-                model.addElement(builtIn);
-            }
-            for (String custom : customDialects.keySet()) {
-                if (model.getIndexOf(custom) < 0) {
-                    model.addElement(custom);
-                }
-            }
-            if (!selected.isEmpty() && model.getIndexOf(selected) < 0) {
-                model.addElement(selected);
-            }
-            dialectCombo.setModel(model);
-            dialectCombo.setSelectedItem(selected);
-        } finally {
-            updatingUi = prevUpdating;
+    private void openKeywordVersionDialog() {
+        KeywordVersionConfigDialog dialog = new KeywordVersionConfigDialog(rootPanel, customKeywordRules);
+        if (dialog.showAndGet()) {
+            this.customKeywordRules = dialog.getCustomRules();
+            updateKeywordTableSummary();
+            refreshPreviewHighlighter();
         }
     }
 
+    private void updateKeywordTableSummary() {
+        int builtInCount = SqlKeywordVersionRegistry.getBuiltInEntries().size();
+        int customCount = customKeywordRules.size();
+        keywordTableSummaryLabel.setText(MybatisXBundle.message(
+            "sqlHighlighting.summary.keywordTable",
+            builtInCount,
+            customCount
+        ));
+    }
+
     private @NotNull SqlDialect resolvePreviewDialect() {
-        String selected = getSelectedAnalysisDialect();
-        String effectiveName = selected.isEmpty() ? formatterDialect : selected;
-        return SqlLanguageResolver.resolveDialect(effectiveName, customDialects);
+        return SqlLanguageResolver.resolveDialect(formatterDialect, customDialects, getKeywordVersionSettings());
     }
 
     private void openColorSchemeSettings() {
@@ -699,6 +885,7 @@ public class SqlHighlightingSettingsPanel {
         }
         final String text = getPreviewText();
         final SqlDialect dialect = resolvePreviewDialect();
+        final Project previewProject = resolveActiveProject();
         final boolean autoYieldsInUltimate = mode == SqlValidationMode.AUTO && SqlLanguageResolver.hasExternalSqlLanguage();
         final long generation = previewGeneration.incrementAndGet();
 
@@ -706,7 +893,7 @@ public class SqlHighlightingSettingsPanel {
             if (disposed || generation != previewGeneration.get()) {
                 return;
             }
-            List<SqlSyntaxError> errors = SqlSyntaxValidator.validateDocumentText(text, dialect);
+            List<SqlSyntaxError> errors = SqlSyntaxValidator.validateDocumentText(text, dialect, previewProject);
             if (disposed || generation != previewGeneration.get()) {
                 return;
             }
@@ -717,6 +904,22 @@ public class SqlHighlightingSettingsPanel {
                 }
             });
         });
+    }
+
+    private @Nullable Project resolveActiveProject() {
+        try {
+            Project project = CommonDataKeys.PROJECT.getData(DataManager.getInstance().getDataContext(rootPanel));
+            if (project != null && !project.isDisposed()) {
+                return project;
+            }
+            for (Project open : ProjectManager.getInstance().getOpenProjects()) {
+                if (open != null && !open.isDisposed()) {
+                    return open;
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return null;
     }
 
     private void updateValidationStatusLabel(@NotNull List<SqlSyntaxError> errors, boolean autoYieldsInUltimate) {
