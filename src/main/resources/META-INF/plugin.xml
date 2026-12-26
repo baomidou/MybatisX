@@ -168,6 +168,10 @@
             <language>JAVA</language>
             <className>com.baomidou.plugin.idea.mybatisx.smartjpa.GenerateSmartJpaAdvanceAction</className>
         </intentionAction>
+        <!-- 将 Mapper XML 标签转换为可执行 SQL 弹窗（Alt+Enter） -->
+        <intentionAction id="baomidou.ConvertXmlToSqlIntention">
+            <className>com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.ConvertXmlToSqlIntention</className>
+        </intentionAction>
         <!--提示动作 end-->
 
         <!-- mybatis的xml和mapper类 文件图标都改成一只鸟-->
@@ -247,6 +251,13 @@
             <add-to-group group-id="EditorPopupMenu" anchor="last"/>
             <add-to-group group-id="CodeMenu" anchor="last"/>
             <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
+        </action>
+        <action id="mybatisx.convertXmlToSql"
+                class="com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.ConvertXmlToSqlAction"
+                text="Convert XML to SQL (MyBatisX)"
+                description="Convert MyBatis Mapper XML tag to executable SQL with live variable substitution">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <add-to-group group-id="CodeMenu" anchor="last"/>
         </action>
     </actions>
 </idea-plugin>

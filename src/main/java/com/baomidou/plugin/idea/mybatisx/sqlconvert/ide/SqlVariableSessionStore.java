@@ -1,0 +1,93 @@
+package com.baomidou.plugin.idea.mybatisx.sqlconvert.ide;
+
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableValue;
+import com.intellij.ide.util.PropertiesComponent;
+import com.intellij.openapi.project.Project;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * Remembers recent user variable inputs per Mapper statement (in-memory LRU cache) and
+ * dialog preferences (last DataSource, Schema, format toggle, max rows) per project.
+ */
+public final class SqlVariableSessionStore {
+
+    private static final int MAX_CACHED_STATEMENTS = 100;
+    private static final String KEY_LAST_DATA_SOURCE = "mybatisx.sqlConvert.lastDataSourceId";
+    private static final String KEY_LAST_SCHEMA = "mybatisx.sqlConvert.lastSchemaKey";
+    private static final String KEY_FORMAT_SQL = "mybatisx.sqlConvert.formatSql";
+    private static final String KEY_MAX_ROWS = "mybatisx.sqlConvert.maxRows";
+
+    private static final Map<String, Map<String, SqlVariableValue>> VARIABLE_CACHE =
+        new LinkedHashMap<>(32, 0.75f, true) {
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<String, Map<String, SqlVariableValue>> eldest) {
+                return size() > MAX_CACHED_STATEMENTS;
+            }
+        };
+
+    private SqlVariableSessionStore() {
+    }
+
+    public static synchronized @Nullable Map<String, SqlVariableValue> loadVariables(@NotNull Project project,
+                                                                                     @NotNull String statementKey) {
+        Map<String, SqlVariableValue> cached = VARIABLE_CACHE.get(cacheKey(project, statementKey));
+        if (cached == null) {
+            return null;
+        }
+        Map<String, SqlVariableValue> copy = new LinkedHashMap<>(cached.size());
+        for (Map.Entry<String, SqlVariableValue> entry : cached.entrySet()) {
+            copy.put(entry.getKey(), entry.getValue().copy());
+        }
+        return copy;
+    }
+
+    public static synchronized void saveVariables(@NotNull Project project,
+                                                  @NotNull String statementKey,
+                                                  @NotNull Map<String, SqlVariableValue> values) {
+        Map<String, SqlVariableValue> copy = new LinkedHashMap<>(values.size());
+        for (Map.Entry<String, SqlVariableValue> entry : values.entrySet()) {
+            copy.put(entry.getKey(), entry.getValue().copy());
+        }
+        VARIABLE_CACHE.put(cacheKey(project, statementKey), copy);
+    }
+
+    public static @Nullable String getLastDataSourceId(@NotNull Project project) {
+        return PropertiesComponent.getInstance(project).getValue(KEY_LAST_DATA_SOURCE);
+    }
+
+    public static void setLastDataSourceId(@NotNull Project project, @Nullable String dataSourceId) {
+        PropertiesComponent.getInstance(project).setValue(KEY_LAST_DATA_SOURCE, dataSourceId);
+    }
+
+    public static @Nullable String getLastSchemaKey(@NotNull Project project) {
+        return PropertiesComponent.getInstance(project).getValue(KEY_LAST_SCHEMA);
+    }
+
+    public static void setLastSchemaKey(@NotNull Project project, @Nullable String schemaKey) {
+        PropertiesComponent.getInstance(project).setValue(KEY_LAST_SCHEMA, schemaKey);
+    }
+
+    public static boolean isFormatSqlEnabled(@NotNull Project project) {
+        return PropertiesComponent.getInstance(project).getBoolean(KEY_FORMAT_SQL, true);
+    }
+
+    public static void setFormatSqlEnabled(@NotNull Project project, boolean enabled) {
+        PropertiesComponent.getInstance(project).setValue(KEY_FORMAT_SQL, enabled, true);
+    }
+
+    public static int getMaxRows(@NotNull Project project) {
+        return PropertiesComponent.getInstance(project).getInt(KEY_MAX_ROWS, 200);
+    }
+
+    public static void setMaxRows(@NotNull Project project, int maxRows) {
+        PropertiesComponent.getInstance(project).setValue(KEY_MAX_ROWS, maxRows, 200);
+    }
+
+    private static String cacheKey(@NotNull Project project, @NotNull String statementKey) {
+        return project.getLocationHash() + "::" + statementKey;
+    }
+}

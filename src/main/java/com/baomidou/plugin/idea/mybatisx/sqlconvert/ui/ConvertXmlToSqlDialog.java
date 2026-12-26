@@ -1,0 +1,1793 @@
+package com.baomidou.plugin.idea.mybatisx.sqlconvert.ui;
+
+import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterProjectResolver;
+import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.DialectRegistry;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
+import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlSyntaxHighlighter;
+import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.DataSourceDescriptor;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.SchemaDescriptor;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.SqlExecutionOutcome;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.SqlExecutionRequest;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.MiniJsonParser;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.MybatisXmlSqlConverter;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.SqlExecutionSafetyClassifier;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.SqlVariableExtractor;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.SqlVariableSessionStore;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlConversionResult;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlStatementSource;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableSpec;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableType;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableValue;
+import com.baomidou.plugin.idea.mybatisx.ui.HelpTutorialButton;
+import com.intellij.icons.AllIcons;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.editor.Document;
+import com.intellij.openapi.editor.EditorFactory;
+import com.intellij.openapi.editor.EditorSettings;
+import com.intellij.openapi.editor.ScrollType;
+import com.intellij.openapi.editor.colors.EditorColorsManager;
+import com.intellij.openapi.editor.colors.EditorColorsScheme;
+import com.intellij.openapi.editor.event.DocumentEvent;
+import com.intellij.openapi.editor.event.DocumentListener;
+import com.intellij.openapi.editor.ex.EditorEx;
+import com.intellij.openapi.editor.ex.util.LexerEditorHighlighter;
+import com.intellij.openapi.ide.CopyPasteManager;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.ui.ComboBox;
+import com.intellij.openapi.ui.DialogWrapper;
+import com.intellij.openapi.ui.MessageDialogBuilder;
+import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.util.text.StringUtilRt;
+import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.ui.JBColor;
+import com.intellij.ui.OnePixelSplitter;
+import com.intellij.ui.SimpleListCellRenderer;
+import com.intellij.ui.components.ActionLink;
+import com.intellij.ui.components.JBCheckBox;
+import com.intellij.ui.components.JBLabel;
+import com.intellij.ui.components.JBOptionButton;
+import com.intellij.ui.components.JBScrollPane;
+import com.intellij.ui.components.JBTextArea;
+import com.intellij.ui.components.JBTextField;
+import com.intellij.ui.table.JBTable;
+import com.intellij.util.ui.JBFont;
+import com.intellij.util.ui.JBUI;
+import com.intellij.util.ui.UIUtil;
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import javax.swing.AbstractAction;
+import javax.swing.AbstractCellEditor;
+import javax.swing.Action;
+import javax.swing.Box;
+import javax.swing.BoxLayout;
+import javax.swing.DefaultCellEditor;
+import javax.swing.DefaultComboBoxModel;
+import javax.swing.JButton;
+import javax.swing.JComponent;
+import javax.swing.JLabel;
+import javax.swing.JPanel;
+import javax.swing.JTable;
+import javax.swing.KeyStroke;
+import javax.swing.ListSelectionModel;
+import javax.swing.SwingConstants;
+import javax.swing.Timer;
+import javax.swing.table.AbstractTableModel;
+import javax.swing.table.DefaultTableCellRenderer;
+import javax.swing.table.TableCellEditor;
+import javax.swing.table.TableColumn;
+import javax.swing.table.TableColumnModel;
+import java.awt.BorderLayout;
+import java.awt.CardLayout;
+import java.awt.Color;
+import java.awt.Component;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Toolkit;
+import java.awt.datatransfer.StringSelection;
+import java.awt.event.ActionEvent;
+import java.awt.event.ActionListener;
+import java.awt.event.InputEvent;
+import java.awt.event.KeyEvent;
+import java.awt.event.MouseEvent;
+import java.util.ArrayList;
+import java.util.EventObject;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * Interactive dialog for converting MyBatis Mapper XML statements into executable SQL:
+ * <ul>
+ *   <li>Live variable editor (enable/null toggle, type selector, live keystroke updates, JSON bulk import)</li>
+ *   <li>Syntax-highlighted SQL preview with optional MyBatisX formatting and dialect selection</li>
+ *   <li>IntelliJ IDEA Ultimate (when {@code com.intellij.database} is available): select configured DataSource &amp; Schema,
+ *       execute SQL asynchronously with inline ResultSet grid / affected row count / error viewer, or open in Database Console</li>
+ *   <li>IntelliJ IDEA Community (without Database plugin): graceful adaptation focusing on one-click SQL copy</li>
+ * </ul>
+ * <p>
+ * IMPORTANT: Contains ZERO {@code com.intellij.database.*} imports.
+ */
+public final class ConvertXmlToSqlDialog extends DialogWrapper {
+
+    private static final String DIMENSION_KEY = "com.baomidou.plugin.idea.mybatisx.sqlconvert.ConvertXmlToSqlDialog";
+    private static final int COL_ENABLED = 0;
+    private static final int COL_NAME = 1;
+    private static final int COL_TYPE = 2;
+    private static final int COL_VALUE = 3;
+
+    private static final Integer[] MAX_ROWS_OPTIONS = {100, 200, 500, 1000, 0};
+    private static final String CARD_TABLE = "TABLE";
+    private static final String CARD_MESSAGE = "MESSAGE";
+
+    private static final Color WARNING_FG = new JBColor(new Color(0x9A6700), new Color(0xE3B341));
+    private static final Color SUCCESS_FG = new JBColor(new Color(0x1A7F37), new Color(0x57AB5A));
+    private static final Color ERROR_FG = new JBColor(new Color(0xCF222E), new Color(0xF85149));
+    private static final Color BANNER_BG = new JBColor(new Color(0xF0F6FC), new Color(0x232B36));
+    private static final Color WARN_BANNER_BG = new JBColor(new Color(0xFFF8C5), new Color(0x3B2F14));
+
+    private final Project project;
+    private final SqlStatementSource source;
+    private final @Nullable VirtualFile sourceFile;
+    private final @Nullable SqlExecutionBridge dbBridge;
+    private final List<SqlVariableSpec> variableSpecs;
+    private final Map<String, SqlVariableValue> variableValues;
+    private final SqlFormatterConfig formatterConfig;
+    private final DialectRegistry dialectRegistry;
+
+    // Timers & execution coordination
+    private final Timer regenerateDebounceTimer;
+    private final Timer copyFeedbackTimer;
+    private final AtomicLong executionSeq = new AtomicLong(0);
+    private final AtomicReference<Runnable> activeCancelHook = new AtomicReference<>();
+    private boolean disposed;
+    private boolean updatingSqlProgrammatically;
+    private boolean manuallyEdited;
+    private boolean userOverrodeDialect;
+    private boolean skipDmlConfirmInDialog;
+    private @Nullable SqlConversionResult lastConversionResult;
+    private @Nullable SqlExecutionOutcome lastExecutionOutcome;
+
+    // Ultimate DB toolbar components (null in Community Edition)
+    private @Nullable ComboBox<DataSourceDescriptor> dataSourceCombo;
+    private @Nullable ComboBox<SchemaDescriptor> schemaCombo;
+    private @Nullable ComboBox<Integer> maxRowsCombo;
+    private @Nullable JButton refreshDsButton;
+    private @Nullable JButton executeButton;
+    private @Nullable JButton stopButton;
+    private @Nullable JButton openConsoleButton;
+    private @Nullable JPanel noDataSourceBanner;
+    private boolean updatingDataSourceCombos;
+
+    // Variables table
+    private final VariableTableModel variableTableModel;
+    private final JBTable variableTable;
+
+    // SQL preview editor
+    private final JBCheckBox formatSqlCheckBox;
+    private final ComboBox<String> dialectCombo;
+    private final JBLabel manualEditBadge;
+    private final ActionLink resetSqlLink;
+    private final @Nullable EditorEx sqlEditor;
+    private final @Nullable JBTextArea fallbackSqlArea;
+    private final JBLabel sqlStatusLabel;
+    private final JBLabel sqlWarningLabel;
+
+    // Collapsible execution result panel (Ultimate only)
+    private final OnePixelSplitter verticalSplitter;
+    private @Nullable JPanel resultPanel;
+    private @Nullable JBLabel resultStatusLabel;
+    private @Nullable JButton copyTsvButton;
+    private @Nullable JButton copyJsonButton;
+    private @Nullable CardLayout resultCardLayout;
+    private @Nullable JPanel resultCardsPanel;
+    private @Nullable ResultSetTableModel resultTableModel;
+    private @Nullable JBTable resultTable;
+    private @Nullable JBTextArea resultMessageArea;
+
+    // Bottom copy action & feedback
+    private final JBLabel copyFeedbackLabel = new JBLabel();
+    private final Action copySqlAction;
+    private final Action copySingleLineAction;
+    private final Action copyParameterizedAction;
+    private final JBOptionButton copyOptionButton;
+
+    public ConvertXmlToSqlDialog(@NotNull Project project,
+                                 @NotNull SqlStatementSource source,
+                                 @Nullable VirtualFile sourceFile) {
+        super(project, true, IdeModalityType.MODELESS);
+        this.project = project;
+        this.source = source;
+        this.sourceFile = sourceFile;
+        this.dbBridge = SqlExecutionBridge.getInstance(project);
+
+        SqlFormatterProjectResolver.ResolveResult resolvedFormatter =
+            SqlFormatterProjectResolver.resolve(project, sourceFile);
+        this.formatterConfig = resolvedFormatter.getConfig();
+        this.dialectRegistry = resolvedFormatter.getFacade().getDialectRegistry();
+
+        this.variableSpecs = SqlVariableExtractor.extract(source);
+        Map<String, SqlVariableValue> previous = SqlVariableSessionStore.loadVariables(project, source.getStatementKey());
+        this.variableValues = SqlVariableExtractor.buildInitialValues(variableSpecs, previous);
+
+        this.regenerateDebounceTimer = new Timer(45, e -> regenerateSql(false));
+        this.regenerateDebounceTimer.setRepeats(false);
+
+        this.copyFeedbackTimer = new Timer(2500, e -> copyFeedbackLabel.setText(""));
+        this.copyFeedbackTimer.setRepeats(false);
+
+        this.variableTableModel = new VariableTableModel();
+        this.variableTable = createVariableTable();
+
+        this.formatSqlCheckBox = new JBCheckBox(
+            MybatisXBundle.message("sqlConvert.checkbox.formatSql"),
+            SqlVariableSessionStore.isFormatSqlEnabled(project)
+        );
+        this.dialectCombo = createDialectCombo();
+        this.manualEditBadge = new JBLabel(MybatisXBundle.message("sqlConvert.badge.manuallyEdited"));
+        this.manualEditBadge.setForeground(WARNING_FG);
+        this.manualEditBadge.setFont(JBUI.Fonts.smallFont());
+        this.manualEditBadge.setVisible(false);
+
+        this.resetSqlLink = new ActionLink(MybatisXBundle.message("sqlConvert.link.resetSql"), (ActionListener) e -> {
+            manuallyEdited = false;
+            updateManualEditBadge();
+            regenerateSql(true);
+        });
+        this.resetSqlLink.setFont(JBUI.Fonts.smallFont());
+        this.resetSqlLink.setVisible(false);
+
+        EditorEx createdEditor = createSqlEditor();
+        if (createdEditor != null) {
+            this.sqlEditor = createdEditor;
+            this.fallbackSqlArea = null;
+        } else {
+            this.sqlEditor = null;
+            this.fallbackSqlArea = new JBTextArea();
+            this.fallbackSqlArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, UIUtil.getLabelFont().getSize()));
+        }
+        this.sqlStatusLabel = new JBLabel();
+        this.sqlStatusLabel.setFont(JBUI.Fonts.smallFont());
+        this.sqlStatusLabel.setForeground(UIUtil.getContextHelpForeground());
+
+        this.sqlWarningLabel = new JBLabel();
+        this.sqlWarningLabel.setFont(JBUI.Fonts.smallFont());
+        this.sqlWarningLabel.setForeground(WARNING_FG);
+        this.sqlWarningLabel.setIcon(AllIcons.General.Warning);
+        this.sqlWarningLabel.setVisible(false);
+
+        this.verticalSplitter = new OnePixelSplitter(true, 0.62f);
+
+        this.copySqlAction = new AbstractAction(MybatisXBundle.message("sqlConvert.button.copySql"), AllIcons.Actions.Copy) {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                copyCurrentSql(CopyMode.EXECUTABLE);
+            }
+        };
+        this.copySingleLineAction = new AbstractAction(MybatisXBundle.message("sqlConvert.button.copySingleLine")) {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                copyCurrentSql(CopyMode.SINGLE_LINE);
+            }
+        };
+        this.copyParameterizedAction = new AbstractAction(MybatisXBundle.message("sqlConvert.button.copyParameterized")) {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                copyCurrentSql(CopyMode.PARAMETERIZED);
+            }
+        };
+        this.copyOptionButton = new JBOptionButton(copySqlAction, new Action[]{copySingleLineAction, copyParameterizedAction});
+        if (dbBridge == null) {
+            this.copyOptionButton.putClientProperty(DialogWrapper.DEFAULT_ACTION, Boolean.TRUE);
+        }
+
+        setTitle(MybatisXBundle.message("sqlConvert.dialog.title", source.getDisplayTitle()));
+        setCancelButtonText(MybatisXBundle.message("sqlConvert.button.close"));
+        setResizable(true);
+        init();
+
+        if (dbBridge != null) {
+            reloadDataSources(true);
+        }
+        regenerateSql(true);
+        registerShortcuts();
+    }
+
+    private enum CopyMode {
+        EXECUTABLE,
+        SINGLE_LINE,
+        PARAMETERIZED
+    }
+
+    @Override
+    protected @NotNull String getDimensionServiceKey() {
+        return DIMENSION_KEY;
+    }
+
+    @Override
+    protected @NotNull JComponent createCenterPanel() {
+        JPanel root = new JPanel(new BorderLayout(0, JBUI.scale(8)));
+        root.setPreferredSize(JBUI.size(1060, 680));
+        root.setMinimumSize(JBUI.size(760, 460));
+
+        // 1. Top Bar (Ultimate DataSource execution bar OR Community guidance banner)
+        root.add(dbBridge != null ? buildUltimateTopPanel() : buildCommunityBanner(), BorderLayout.NORTH);
+
+        // 2. Center Split Pane: Left Variables | Right SQL Preview
+        OnePixelSplitter workspaceSplitter = new OnePixelSplitter(false, 0.43f);
+        workspaceSplitter.setFirstComponent(buildVariablesPanel());
+        workspaceSplitter.setSecondComponent(buildSqlPreviewPanel());
+        workspaceSplitter.setHonorComponentsMinimumSize(true);
+
+        verticalSplitter.setFirstComponent(workspaceSplitter);
+        if (dbBridge != null) {
+            this.resultPanel = buildResultPanel();
+            // Keep result panel collapsed until the user executes SQL
+            verticalSplitter.setSecondComponent(null);
+        }
+        root.add(verticalSplitter, BorderLayout.CENTER);
+        return root;
+    }
+
+    @Override
+    protected @NotNull JComponent createSouthPanel() {
+        JPanel south = new JPanel(new BorderLayout(JBUI.scale(12), 0));
+        south.setBorder(JBUI.Borders.compound(
+            JBUI.Borders.customLineTop(JBColor.border()),
+            JBUI.Borders.empty(8, 0, 0, 0)
+        ));
+
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0));
+        left.setOpaque(false);
+        JBLabel shortcutHint = new JBLabel(MybatisXBundle.message(
+            dbBridge != null ? "sqlConvert.hint.shortcutsUltimate" : "sqlConvert.hint.shortcutsCommunity"
+        ));
+        shortcutHint.setFont(JBUI.Fonts.smallFont());
+        shortcutHint.setForeground(UIUtil.getContextHelpForeground());
+        left.add(shortcutHint);
+
+        copyFeedbackLabel.setFont(JBUI.Fonts.smallFont());
+        copyFeedbackLabel.setForeground(SUCCESS_FG);
+        left.add(copyFeedbackLabel);
+        south.add(left, BorderLayout.WEST);
+
+        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(8), 0));
+        right.setOpaque(false);
+        right.add(copyOptionButton);
+        JButton closeButton = createJButtonForAction(getCancelAction());
+        right.add(closeButton);
+        south.add(right, BorderLayout.EAST);
+        return south;
+    }
+
+    @Override
+    public @Nullable JComponent getPreferredFocusedComponent() {
+        if (!variableSpecs.isEmpty()) {
+            return variableTable;
+        }
+        return sqlEditor != null ? sqlEditor.getContentComponent() : fallbackSqlArea;
+    }
+
+    private JPanel buildUltimateTopPanel() {
+        JPanel wrapper = new JPanel(new BorderLayout(0, JBUI.scale(6)));
+        wrapper.setOpaque(false);
+
+        JPanel bar = new JPanel(new BorderLayout(JBUI.scale(8), 0));
+        bar.setBorder(JBUI.Borders.compound(
+            JBUI.Borders.customLine(JBColor.border()),
+            JBUI.Borders.empty(6, 10)
+        ));
+        bar.setBackground(UIUtil.getPanelBackground());
+
+        JPanel selectors = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0));
+        selectors.setOpaque(false);
+
+        JBLabel dsLabel = new JBLabel(MybatisXBundle.message("sqlConvert.label.dataSource"));
+        dsLabel.setFont(JBFont.label().asBold());
+        selectors.add(dsLabel);
+
+        dataSourceCombo = new ComboBox<>();
+        dataSourceCombo.setMinimumAndPreferredWidth(JBUI.scale(210));
+        dataSourceCombo.setRenderer(SimpleListCellRenderer.create((label, ds, index) -> {
+            if (ds == null) {
+                label.setText(MybatisXBundle.message("sqlConvert.dataSource.none"));
+                label.setIcon(null);
+            } else {
+                StringBuilder text = new StringBuilder(ds.name());
+                if (!ds.dbmsName().isBlank()) {
+                    text.append(" [").append(ds.dbmsName()).append(']');
+                }
+                if (ds.readOnly()) {
+                    text.append(" (RO)");
+                }
+                label.setText(text.toString());
+                label.setIcon(ds.icon());
+            }
+        }));
+        dataSourceCombo.addActionListener(e -> {
+            if (!updatingDataSourceCombos) {
+                onDataSourceChanged();
+            }
+        });
+        selectors.add(dataSourceCombo);
+
+        JBLabel schemaLabel = new JBLabel(MybatisXBundle.message("sqlConvert.label.schema"));
+        selectors.add(schemaLabel);
+
+        schemaCombo = new ComboBox<>();
+        schemaCombo.setMinimumAndPreferredWidth(JBUI.scale(140));
+        schemaCombo.setRenderer(SimpleListCellRenderer.create(
+            MybatisXBundle.message("sqlConvert.schema.default"),
+            SchemaDescriptor::displayName
+        ));
+        schemaCombo.addActionListener(e -> {
+            if (!updatingDataSourceCombos) {
+                SchemaDescriptor selected = (SchemaDescriptor) schemaCombo.getSelectedItem();
+                SqlVariableSessionStore.setLastSchemaKey(project, selected != null ? selected.key() : "");
+            }
+        });
+        selectors.add(schemaCombo);
+
+        refreshDsButton = new JButton(AllIcons.Actions.Refresh);
+        refreshDsButton.setToolTipText(MybatisXBundle.message("sqlConvert.tooltip.refreshDataSources"));
+        refreshDsButton.setPreferredSize(JBUI.size(28, 28));
+        refreshDsButton.addActionListener(e -> reloadDataSources(false));
+        selectors.add(refreshDsButton);
+
+        JBLabel maxRowsLabel = new JBLabel(MybatisXBundle.message("sqlConvert.label.maxRows"));
+        selectors.add(maxRowsLabel);
+
+        maxRowsCombo = new ComboBox<>(MAX_ROWS_OPTIONS);
+        maxRowsCombo.setRenderer(SimpleListCellRenderer.create("", val ->
+            val == null || val <= 0 ? MybatisXBundle.message("sqlConvert.maxRows.unlimited") : String.valueOf(val)
+        ));
+        int savedMaxRows = SqlVariableSessionStore.getMaxRows(project);
+        maxRowsCombo.setSelectedItem(savedMaxRows);
+        maxRowsCombo.addActionListener(e -> {
+            Integer chosen = (Integer) maxRowsCombo.getSelectedItem();
+            if (chosen != null) {
+                SqlVariableSessionStore.setMaxRows(project, chosen);
+            }
+        });
+        selectors.add(maxRowsCombo);
+
+        bar.add(selectors, BorderLayout.CENTER);
+
+        JPanel runActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0));
+        runActions.setOpaque(false);
+
+        executeButton = new JButton(MybatisXBundle.message("sqlConvert.button.execute"), AllIcons.Actions.Execute);
+        executeButton.setToolTipText(MybatisXBundle.message("sqlConvert.tooltip.execute"));
+        executeButton.putClientProperty(DialogWrapper.DEFAULT_ACTION, Boolean.TRUE);
+        executeButton.addActionListener(e -> executeCurrentSql());
+        runActions.add(executeButton);
+
+        stopButton = new JButton(MybatisXBundle.message("sqlConvert.button.stop"), AllIcons.Actions.Suspend);
+        stopButton.setEnabled(false);
+        stopButton.addActionListener(e -> cancelRunningExecution());
+        runActions.add(stopButton);
+
+        openConsoleButton = new JButton(MybatisXBundle.message("sqlConvert.button.openConsole"), AllIcons.Nodes.Console);
+        openConsoleButton.setToolTipText(MybatisXBundle.message("sqlConvert.tooltip.openConsole"));
+        openConsoleButton.addActionListener(e -> openCurrentSqlInConsole());
+        runActions.add(openConsoleButton);
+
+        bar.add(runActions, BorderLayout.EAST);
+        wrapper.add(bar, BorderLayout.NORTH);
+
+        noDataSourceBanner = new JPanel(new BorderLayout(JBUI.scale(6), 0));
+        noDataSourceBanner.setBackground(WARN_BANNER_BG);
+        noDataSourceBanner.setBorder(JBUI.Borders.compound(
+            JBUI.Borders.customLine(JBColor.border()),
+            JBUI.Borders.empty(5, 10)
+        ));
+        JBLabel emptyDsLabel = new JBLabel(
+            MybatisXBundle.message("sqlConvert.banner.noDataSource"),
+            AllIcons.General.Warning,
+            SwingConstants.LEFT
+        );
+        emptyDsLabel.setFont(JBUI.Fonts.smallFont());
+        noDataSourceBanner.add(emptyDsLabel, BorderLayout.CENTER);
+        noDataSourceBanner.setVisible(false);
+        wrapper.add(noDataSourceBanner, BorderLayout.SOUTH);
+
+        return wrapper;
+    }
+
+    private JPanel buildCommunityBanner() {
+        JPanel banner = new JPanel(new BorderLayout(JBUI.scale(8), 0));
+        banner.setBackground(BANNER_BG);
+        banner.setBorder(JBUI.Borders.compound(
+            JBUI.Borders.customLine(JBColor.border()),
+            JBUI.Borders.empty(6, 10)
+        ));
+        JBLabel info = new JBLabel(
+            MybatisXBundle.message("sqlConvert.banner.communityMode"),
+            AllIcons.General.Information,
+            SwingConstants.LEFT
+        );
+        info.setFont(JBUI.Fonts.smallFont());
+        banner.add(info, BorderLayout.CENTER);
+        return banner;
+    }
+
+    private JPanel buildVariablesPanel() {
+        JPanel panel = new JPanel(new BorderLayout(0, JBUI.scale(6)));
+        panel.setBorder(JBUI.Borders.emptyRight(6));
+        panel.setMinimumSize(JBUI.size(320, 220));
+
+        JPanel header = new JPanel(new BorderLayout(JBUI.scale(6), 0));
+        header.setOpaque(false);
+
+        JPanel titleGroup = new JPanel();
+        titleGroup.setLayout(new BoxLayout(titleGroup, BoxLayout.X_AXIS));
+        titleGroup.setOpaque(false);
+        JBLabel title = new JBLabel(MybatisXBundle.message("sqlConvert.section.variables", variableSpecs.size()));
+        title.setFont(JBFont.label().asBold());
+        titleGroup.add(title);
+        titleGroup.add(Box.createHorizontalStrut(JBUI.scale(2)));
+        titleGroup.add(new HelpTutorialButton("tutorial.sqlConvert.overview.title", "tutorial.sqlConvert.overview.body"));
+        header.add(titleGroup, BorderLayout.WEST);
+
+        JPanel quickActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(8), 0));
+        quickActions.setOpaque(false);
+        boolean hasVars = !variableSpecs.isEmpty();
+
+        ActionLink enableAllLink = new ActionLink(MybatisXBundle.message("sqlConvert.action.enableAll"), (ActionListener) e -> setAllVariablesEnabled(true));
+        enableAllLink.setFont(JBUI.Fonts.smallFont());
+        enableAllLink.setEnabled(hasVars);
+
+        ActionLink requiredOnlyLink = new ActionLink(MybatisXBundle.message("sqlConvert.action.requiredOnly"), (ActionListener) e -> enableRequiredOnly());
+        requiredOnlyLink.setFont(JBUI.Fonts.smallFont());
+        requiredOnlyLink.setEnabled(hasVars);
+
+        ActionLink nullAllLink = new ActionLink(MybatisXBundle.message("sqlConvert.action.nullAll"), (ActionListener) e -> setAllVariablesEnabled(false));
+        nullAllLink.setFont(JBUI.Fonts.smallFont());
+        nullAllLink.setEnabled(hasVars);
+
+        ActionLink fillSampleLink = new ActionLink(MybatisXBundle.message("sqlConvert.action.fillSamples"), (ActionListener) e -> fillSampleValues());
+        fillSampleLink.setFont(JBUI.Fonts.smallFont());
+        fillSampleLink.setEnabled(hasVars);
+
+        ActionLink importJsonLink = new ActionLink(MybatisXBundle.message("sqlConvert.action.importJson"), (ActionListener) e -> openJsonImportDialog());
+        importJsonLink.setFont(JBUI.Fonts.smallFont());
+        importJsonLink.setEnabled(hasVars);
+
+        quickActions.add(enableAllLink);
+        quickActions.add(requiredOnlyLink);
+        quickActions.add(nullAllLink);
+        quickActions.add(fillSampleLink);
+        quickActions.add(importJsonLink);
+        header.add(quickActions, BorderLayout.EAST);
+
+        panel.add(header, BorderLayout.NORTH);
+
+        JBScrollPane scrollPane = new JBScrollPane(variableTable);
+        scrollPane.setBorder(JBUI.Borders.customLine(JBColor.border()));
+        panel.add(scrollPane, BorderLayout.CENTER);
+
+        JBLabel hint = new JBLabel(MybatisXBundle.message("sqlConvert.hint.variables"));
+        hint.setFont(JBUI.Fonts.smallFont());
+        hint.setForeground(UIUtil.getContextHelpForeground());
+        panel.add(hint, BorderLayout.SOUTH);
+
+        return panel;
+    }
+
+    private JPanel buildSqlPreviewPanel() {
+        JPanel panel = new JPanel(new BorderLayout(0, JBUI.scale(6)));
+        panel.setBorder(JBUI.Borders.emptyLeft(6));
+        panel.setMinimumSize(JBUI.size(360, 220));
+
+        JPanel header = new JPanel(new BorderLayout(JBUI.scale(8), 0));
+        header.setOpaque(false);
+
+        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0));
+        left.setOpaque(false);
+        JBLabel title = new JBLabel(MybatisXBundle.message("sqlConvert.section.sqlPreview"));
+        title.setFont(JBFont.label().asBold());
+        left.add(title);
+        left.add(manualEditBadge);
+        left.add(resetSqlLink);
+        header.add(left, BorderLayout.WEST);
+
+        JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0));
+        right.setOpaque(false);
+        formatSqlCheckBox.addActionListener(e -> {
+            SqlVariableSessionStore.setFormatSqlEnabled(project, formatSqlCheckBox.isSelected());
+            manuallyEdited = false;
+            updateManualEditBadge();
+            regenerateSql(true);
+        });
+        right.add(formatSqlCheckBox);
+        right.add(new JBLabel(MybatisXBundle.message("sqlConvert.label.dialect")));
+        right.add(dialectCombo);
+        header.add(right, BorderLayout.EAST);
+
+        panel.add(header, BorderLayout.NORTH);
+
+        JComponent editorComp;
+        if (sqlEditor != null) {
+            editorComp = sqlEditor.getComponent();
+            editorComp.setBorder(JBUI.Borders.customLine(JBColor.border()));
+        } else {
+            JBScrollPane scroll = new JBScrollPane(fallbackSqlArea);
+            scroll.setBorder(JBUI.Borders.customLine(JBColor.border()));
+            editorComp = scroll;
+        }
+        panel.add(editorComp, BorderLayout.CENTER);
+
+        JPanel footer = new JPanel(new BorderLayout(JBUI.scale(8), 0));
+        footer.setOpaque(false);
+        footer.add(sqlStatusLabel, BorderLayout.WEST);
+        footer.add(sqlWarningLabel, BorderLayout.EAST);
+        panel.add(footer, BorderLayout.SOUTH);
+
+        return panel;
+    }
+
+    private JPanel buildResultPanel() {
+        JPanel panel = new JPanel(new BorderLayout(0, JBUI.scale(4)));
+        panel.setBorder(JBUI.Borders.emptyTop(6));
+        panel.setMinimumSize(JBUI.size(300, 140));
+
+        JPanel header = new JPanel(new BorderLayout(JBUI.scale(8), 0));
+        header.setOpaque(false);
+
+        resultStatusLabel = new JBLabel(MybatisXBundle.message("sqlConvert.result.ready"));
+        resultStatusLabel.setFont(JBFont.label().asBold());
+        header.add(resultStatusLabel, BorderLayout.WEST);
+
+        JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0));
+        actions.setOpaque(false);
+
+        copyTsvButton = new JButton(MybatisXBundle.message("sqlConvert.result.copyTsv"), AllIcons.Actions.Copy);
+        copyTsvButton.setVisible(false);
+        copyTsvButton.addActionListener(e -> copyResultAsTsv());
+        actions.add(copyTsvButton);
+
+        copyJsonButton = new JButton(MybatisXBundle.message("sqlConvert.result.copyJson"), AllIcons.Actions.Copy);
+        copyJsonButton.setVisible(false);
+        copyJsonButton.addActionListener(e -> copyResultAsJson());
+        actions.add(copyJsonButton);
+
+        JButton collapseBtn = new JButton(AllIcons.Actions.Close);
+        collapseBtn.setToolTipText(MybatisXBundle.message("sqlConvert.result.collapse"));
+        collapseBtn.setBorderPainted(false);
+        collapseBtn.setContentAreaFilled(false);
+        collapseBtn.setPreferredSize(JBUI.size(24, 24));
+        collapseBtn.addActionListener(e -> verticalSplitter.setSecondComponent(null));
+        actions.add(collapseBtn);
+
+        header.add(actions, BorderLayout.EAST);
+        panel.add(header, BorderLayout.NORTH);
+
+        resultCardLayout = new CardLayout();
+        resultCardsPanel = new JPanel(resultCardLayout);
+        resultCardsPanel.setBorder(JBUI.Borders.customLine(JBColor.border()));
+
+        resultTableModel = new ResultSetTableModel();
+        resultTable = new JBTable(resultTableModel);
+        resultTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
+        resultTable.setAutoCreateRowSorter(true);
+        resultTable.setRowHeight(JBUI.scale(24));
+        resultTable.setCellSelectionEnabled(true);
+        resultTable.setDefaultRenderer(Object.class, new ResultCellRenderer());
+        resultCardsPanel.add(new JBScrollPane(resultTable), CARD_TABLE);
+
+        resultMessageArea = new JBTextArea();
+        resultMessageArea.setEditable(false);
+        resultMessageArea.setLineWrap(true);
+        resultMessageArea.setWrapStyleWord(true);
+        resultMessageArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, UIUtil.getLabelFont().getSize()));
+        resultMessageArea.setBorder(JBUI.Borders.empty(8));
+        resultCardsPanel.add(new JBScrollPane(resultMessageArea), CARD_MESSAGE);
+
+        panel.add(resultCardsPanel, BorderLayout.CENTER);
+        return panel;
+    }
+
+    private JBTable createVariableTable() {
+        JBTable table = new JBTable(variableTableModel);
+        table.setRowHeight(JBUI.scale(28));
+        table.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        table.setStriped(true);
+        table.putClientProperty("terminateEditOnFocusLost", Boolean.FALSE);
+        table.getEmptyText().setText(MybatisXBundle.message("sqlConvert.variables.empty"));
+        table.getTableHeader().setReorderingAllowed(false);
+
+        TableColumnModel cm = table.getColumnModel();
+        TableColumn enabledCol = cm.getColumn(COL_ENABLED);
+        enabledCol.setPreferredWidth(JBUI.scale(48));
+        enabledCol.setMinWidth(JBUI.scale(42));
+        enabledCol.setMaxWidth(JBUI.scale(56));
+
+        TableColumn nameCol = cm.getColumn(COL_NAME);
+        nameCol.setPreferredWidth(JBUI.scale(130));
+        nameCol.setMinWidth(JBUI.scale(90));
+        nameCol.setCellRenderer(new VariableNameCellRenderer());
+
+        TableColumn typeCol = cm.getColumn(COL_TYPE);
+        typeCol.setPreferredWidth(JBUI.scale(96));
+        typeCol.setMinWidth(JBUI.scale(80));
+        typeCol.setMaxWidth(JBUI.scale(130));
+        ComboBox<SqlVariableType> typeEditorCombo = new ComboBox<>(SqlVariableType.values());
+        typeEditorCombo.setRenderer(SimpleListCellRenderer.create("", t ->
+            t == null ? "" : MybatisXBundle.message(t.getBundleKey())
+        ));
+        DefaultCellEditor typeCellEditor = new DefaultCellEditor(typeEditorCombo);
+        typeCellEditor.setClickCountToStart(1);
+        typeCol.setCellEditor(typeCellEditor);
+        typeCol.setCellRenderer(new VariableTypeCellRenderer());
+
+        TableColumn valueCol = cm.getColumn(COL_VALUE);
+        valueCol.setPreferredWidth(JBUI.scale(180));
+        valueCol.setCellEditor(new LiveValueCellEditor());
+        valueCol.setCellRenderer(new VariableValueCellRenderer());
+
+        return table;
+    }
+
+    private ComboBox<String> createDialectCombo() {
+        List<String> dialects = new ArrayList<>(BuiltInDialects.all().keySet());
+        for (String customName : formatterConfig.resolve().getCustomDialects().keySet()) {
+            if (!dialects.contains(customName)) {
+                dialects.add(customName);
+            }
+        }
+        ComboBox<String> combo = new ComboBox<>(dialects.toArray(new String[0]));
+        String initialDialect = formatterConfig.resolve().getDialect();
+        if (initialDialect == null || initialDialect.isBlank()) {
+            initialDialect = "ansi";
+        }
+        String canonical = BuiltInDialects.canonicalName(initialDialect);
+        if (dialects.contains(canonical)) {
+            combo.setSelectedItem(canonical);
+        } else if (dialects.contains(initialDialect)) {
+            combo.setSelectedItem(initialDialect);
+        } else if (!dialects.isEmpty()) {
+            combo.setSelectedIndex(0);
+        }
+        combo.addActionListener(e -> {
+            if (!updatingDataSourceCombos) {
+                userOverrodeDialect = true;
+                refreshSqlHighlighter();
+                if (!manuallyEdited) {
+                    regenerateSql(true);
+                }
+            }
+        });
+        return combo;
+    }
+
+    private @Nullable EditorEx createSqlEditor() {
+        EditorFactory factory = EditorFactory.getInstance();
+        if (factory == null) {
+            return null;
+        }
+        Document doc = factory.createDocument("");
+        EditorEx editor = (EditorEx) factory.createEditor(doc, project);
+        EditorSettings settings = editor.getSettings();
+        settings.setLineNumbersShown(true);
+        settings.setLineMarkerAreaShown(false);
+        settings.setFoldingOutlineShown(false);
+        settings.setRightMarginShown(false);
+        settings.setIndentGuidesShown(false);
+        settings.setAdditionalLinesCount(1);
+        settings.setAdditionalColumnsCount(2);
+        settings.setVirtualSpace(false);
+        settings.setCaretRowShown(true);
+        EditorColorsScheme scheme = EditorColorsManager.getInstance().getGlobalScheme();
+        editor.setColorsScheme(scheme);
+        editor.setHighlighter(new LexerEditorHighlighter(
+            new MyBatisXSqlSyntaxHighlighter(this::resolveSelectedDialect),
+            scheme
+        ));
+        editor.setHorizontalScrollbarVisible(true);
+        editor.setVerticalScrollbarVisible(true);
+
+        doc.addDocumentListener(new DocumentListener() {
+            @Override
+            public void documentChanged(@NotNull DocumentEvent event) {
+                if (!updatingSqlProgrammatically) {
+                    manuallyEdited = true;
+                    updateManualEditBadge();
+                }
+            }
+        });
+        return editor;
+    }
+
+    private void refreshSqlHighlighter() {
+        if (sqlEditor != null && !sqlEditor.isDisposed()) {
+            EditorColorsScheme scheme = EditorColorsManager.getInstance().getGlobalScheme();
+            sqlEditor.setHighlighter(new LexerEditorHighlighter(
+                new MyBatisXSqlSyntaxHighlighter(this::resolveSelectedDialect),
+                scheme
+            ));
+        }
+    }
+
+    private @NotNull SqlDialect resolveSelectedDialect() {
+        Object sel = dialectCombo.getSelectedItem();
+        String name = sel == null ? "ansi" : sel.toString();
+        return dialectRegistry.resolve(name);
+    }
+
+    private void scheduleRegenerateSql() {
+        if (!disposed) {
+            regenerateDebounceTimer.restart();
+        }
+    }
+
+    private void regenerateSql(boolean forceImmediate) {
+        if (disposed) {
+            return;
+        }
+        if (forceImmediate) {
+            regenerateDebounceTimer.stop();
+        }
+        Object dialectObj = dialectCombo.getSelectedItem();
+        String dialectName = dialectObj != null ? dialectObj.toString() : null;
+        SqlConversionResult result = MybatisXmlSqlConverter.convert(
+            source,
+            variableSpecs,
+            variableValues,
+            formatSqlCheckBox.isSelected(),
+            formatterConfig,
+            dialectName
+        );
+        this.lastConversionResult = result;
+        this.manuallyEdited = false;
+        updateManualEditBadge();
+        setSqlEditorText(result.getExecutableSql());
+        updateSqlFooterStatus(result);
+        SqlVariableSessionStore.saveVariables(project, source.getStatementKey(), variableValues);
+    }
+
+    private void setSqlEditorText(@NotNull String sql) {
+        updatingSqlProgrammatically = true;
+        try {
+            if (sqlEditor != null && !sqlEditor.isDisposed()) {
+                String normalized = StringUtilRt.convertLineSeparators(sql);
+                ApplicationManager.getApplication().runWriteAction(() -> sqlEditor.getDocument().setText(normalized));
+                sqlEditor.getCaretModel().moveToOffset(0);
+                sqlEditor.getScrollingModel().scrollToCaret(ScrollType.RELATIVE);
+            } else if (fallbackSqlArea != null) {
+                fallbackSqlArea.setText(sql);
+                fallbackSqlArea.setCaretPosition(0);
+            }
+        } finally {
+            updatingSqlProgrammatically = false;
+        }
+    }
+
+    private @NotNull String getCurrentSqlText() {
+        if (sqlEditor != null && !sqlEditor.isDisposed()) {
+            return sqlEditor.getDocument().getText();
+        }
+        return fallbackSqlArea != null ? fallbackSqlArea.getText() : "";
+    }
+
+    private void updateManualEditBadge() {
+        manualEditBadge.setVisible(manuallyEdited);
+        resetSqlLink.setVisible(manuallyEdited);
+    }
+
+    private void updateSqlFooterStatus(@NotNull SqlConversionResult result) {
+        sqlStatusLabel.setText(MybatisXBundle.message(
+            "sqlConvert.status.summary",
+            result.getSubstitutedPlaceholderCount(),
+            result.getExpandedIncludeCount()
+        ));
+        List<String> warnings = result.getWarnings();
+        if (warnings.isEmpty()) {
+            sqlWarningLabel.setVisible(false);
+            sqlWarningLabel.setText("");
+            sqlWarningLabel.setToolTipText(null);
+        } else {
+            sqlWarningLabel.setText(warnings.size() == 1
+                ? warnings.get(0)
+                : MybatisXBundle.message("sqlConvert.status.warningCount", warnings.size()));
+            sqlWarningLabel.setToolTipText("<html>" + String.join("<br/>", warnings) + "</html>");
+            sqlWarningLabel.setVisible(true);
+        }
+    }
+
+    private void stopCellEditing() {
+        if (variableTable.isEditing()) {
+            TableCellEditor editor = variableTable.getCellEditor();
+            if (editor != null) {
+                editor.stopCellEditing();
+            }
+        }
+    }
+
+    private void setAllVariablesEnabled(boolean enabled) {
+        stopCellEditing();
+        for (SqlVariableSpec spec : variableSpecs) {
+            SqlVariableValue val = variableValues.get(spec.getName());
+            if (val != null) {
+                val.setEnabled(enabled);
+            }
+        }
+        variableTableModel.fireTableDataChanged();
+        regenerateSql(true);
+    }
+
+    private void enableRequiredOnly() {
+        stopCellEditing();
+        for (SqlVariableSpec spec : variableSpecs) {
+            SqlVariableValue val = variableValues.get(spec.getName());
+            if (val != null) {
+                val.setEnabled(spec.isRequired());
+            }
+        }
+        variableTableModel.fireTableDataChanged();
+        regenerateSql(true);
+    }
+
+    private void fillSampleValues() {
+        stopCellEditing();
+        for (SqlVariableSpec spec : variableSpecs) {
+            SqlVariableValue val = variableValues.get(spec.getName());
+            if (val != null) {
+                val.setEnabled(true);
+                val.setType(spec.getType());
+                val.setRawText(spec.buildDefaultSampleValue());
+            }
+        }
+        variableTableModel.fireTableDataChanged();
+        regenerateSql(true);
+    }
+
+    private void openJsonImportDialog() {
+        stopCellEditing();
+        String template = buildCurrentVariablesJsonTemplate();
+        JsonVariableImportDialog dialog = new JsonVariableImportDialog(project, template);
+        if (dialog.showAndGet()) {
+            try {
+                int updated = SqlVariableExtractor.applyJsonObject(dialog.getJsonText(), variableSpecs, variableValues);
+                variableTableModel.fireTableDataChanged();
+                regenerateSql(true);
+                showFeedbackMessage(MybatisXBundle.message("sqlConvert.jsonImport.updated", updated));
+            } catch (MiniJsonParser.JsonParseException ex) {
+                Messages.showErrorDialog(
+                    project,
+                    MybatisXBundle.message("sqlConvert.jsonImport.invalid", ex.getMessage()),
+                    MybatisXBundle.message("sqlConvert.jsonImport.title")
+                );
+            }
+        }
+    }
+
+    private @NotNull String buildCurrentVariablesJsonTemplate() {
+        Map<String, Object> root = new LinkedHashMap<>();
+        for (SqlVariableSpec spec : variableSpecs) {
+            SqlVariableValue val = variableValues.get(spec.getName());
+            Object jsonVal;
+            if (val == null || !val.isEnabled()) {
+                jsonVal = null;
+            } else if (val.getType() == SqlVariableType.NUMBER) {
+                Number n = MiniJsonParser.tryParseNumber(val.getRawText());
+                jsonVal = n != null ? n : val.getRawText();
+            } else if (val.getType() == SqlVariableType.BOOLEAN) {
+                jsonVal = Boolean.parseBoolean(val.getRawText().trim());
+            } else if (val.getType() == SqlVariableType.COLLECTION) {
+                jsonVal = MiniJsonParser.parseCollectionInput(val.getRawText(), spec.getCollectionElementType());
+            } else {
+                jsonVal = val.getRawText();
+            }
+            root.put(spec.getName(), jsonVal);
+        }
+        return prettyPrintTopLevelJson(root);
+    }
+
+    private static @NotNull String prettyPrintTopLevelJson(@NotNull Map<String, Object> map) {
+        if (map.isEmpty()) {
+            return "{\n  \n}";
+        }
+        StringBuilder sb = new StringBuilder("{\n");
+        int i = 0;
+        for (Map.Entry<String, Object> entry : map.entrySet()) {
+            sb.append("  ").append(MiniJsonParser.toJson(entry.getKey())).append(": ")
+                .append(MiniJsonParser.toJson(entry.getValue()));
+            if (++i < map.size()) {
+                sb.append(',');
+            }
+            sb.append('\n');
+        }
+        sb.append('}');
+        return sb.toString();
+    }
+
+    private void reloadDataSources(boolean isInitialLoad) {
+        if (dbBridge == null || dataSourceCombo == null || schemaCombo == null) {
+            return;
+        }
+        List<DataSourceDescriptor> dataSources = ReadAction.compute(dbBridge::listDataSources);
+        String preferredId = isInitialLoad
+            ? SqlVariableSessionStore.getLastDataSourceId(project)
+            : (dataSourceCombo.getSelectedItem() instanceof DataSourceDescriptor d ? d.id() : null);
+
+        updatingDataSourceCombos = true;
+        try {
+            DefaultComboBoxModel<DataSourceDescriptor> model = new DefaultComboBoxModel<>();
+            DataSourceDescriptor selected = null;
+            for (DataSourceDescriptor ds : dataSources) {
+                model.addElement(ds);
+                if (Objects.equals(ds.id(), preferredId)) {
+                    selected = ds;
+                }
+            }
+            if (selected == null && !dataSources.isEmpty()) {
+                selected = dataSources.get(0);
+            }
+            dataSourceCombo.setModel(model);
+            dataSourceCombo.setSelectedItem(selected);
+        } finally {
+            updatingDataSourceCombos = false;
+        }
+
+        boolean hasDs = !dataSources.isEmpty();
+        if (noDataSourceBanner != null) {
+            noDataSourceBanner.setVisible(!hasDs);
+        }
+        if (executeButton != null) {
+            executeButton.setEnabled(hasDs && activeCancelHook.get() == null);
+        }
+        if (openConsoleButton != null) {
+            openConsoleButton.setEnabled(hasDs);
+        }
+        schemaCombo.setEnabled(hasDs);
+
+        if (hasDs) {
+            onDataSourceChanged();
+        } else {
+            schemaCombo.setModel(new DefaultComboBoxModel<>(new SchemaDescriptor[]{
+                new SchemaDescriptor("", MybatisXBundle.message("sqlConvert.schema.default"))
+            }));
+        }
+    }
+
+    private void onDataSourceChanged() {
+        if (dbBridge == null || dataSourceCombo == null || schemaCombo == null) {
+            return;
+        }
+        DataSourceDescriptor selected = (DataSourceDescriptor) dataSourceCombo.getSelectedItem();
+        if (selected == null) {
+            return;
+        }
+        SqlVariableSessionStore.setLastDataSourceId(project, selected.id());
+
+        List<SchemaDescriptor> schemas = ReadAction.compute(() -> dbBridge.listSchemas(selected.id()));
+        String savedSchema = SqlVariableSessionStore.getLastSchemaKey(project);
+
+        updatingDataSourceCombos = true;
+        try {
+            DefaultComboBoxModel<SchemaDescriptor> schemaModel = new DefaultComboBoxModel<>();
+            SchemaDescriptor defaultItem = new SchemaDescriptor("", MybatisXBundle.message("sqlConvert.schema.default"));
+            schemaModel.addElement(defaultItem);
+            SchemaDescriptor chosen = defaultItem;
+            for (SchemaDescriptor s : schemas) {
+                schemaModel.addElement(s);
+                if (Objects.equals(s.key(), savedSchema)) {
+                    chosen = s;
+                }
+            }
+            schemaCombo.setModel(schemaModel);
+            schemaCombo.setSelectedItem(chosen);
+
+            if (!userOverrodeDialect) {
+                String suggestedDialect = ReadAction.compute(() -> dbBridge.suggestFormatterDialect(selected.id()));
+                if (suggestedDialect != null) {
+                    for (int i = 0; i < dialectCombo.getItemCount(); i++) {
+                        if (suggestedDialect.equalsIgnoreCase(dialectCombo.getItemAt(i))) {
+                            dialectCombo.setSelectedIndex(i);
+                            refreshSqlHighlighter();
+                            break;
+                        }
+                    }
+                }
+            }
+        } finally {
+            updatingDataSourceCombos = false;
+        }
+
+        if (!manuallyEdited) {
+            regenerateSql(true);
+        }
+    }
+
+    private void executeCurrentSql() {
+        if (dbBridge == null || dataSourceCombo == null) {
+            return;
+        }
+        stopCellEditing();
+        DataSourceDescriptor ds = (DataSourceDescriptor) dataSourceCombo.getSelectedItem();
+        if (ds == null) {
+            return;
+        }
+        String sql = getCurrentSqlText().trim();
+        if (sql.isEmpty()) {
+            showResultError(MybatisXBundle.message("sqlConvert.execute.emptySql"), 0);
+            return;
+        }
+
+        SqlExecutionSafetyClassifier.RiskLevel risk = SqlExecutionSafetyClassifier.classify(sql);
+        if (ds.readOnly() && risk != SqlExecutionSafetyClassifier.RiskLevel.READ_ONLY) {
+            Messages.showWarningDialog(
+                project,
+                MybatisXBundle.message("sqlConvert.safety.readOnlyBlocked", ds.name()),
+                MybatisXBundle.message("sqlConvert.safety.title")
+            );
+            return;
+        }
+        if (risk == SqlExecutionSafetyClassifier.RiskLevel.DANGEROUS_UNFILTERED_WRITE) {
+            int answer = Messages.showYesNoDialog(
+                project,
+                MybatisXBundle.message("sqlConvert.safety.dangerousWriteConfirm", ds.name(), abbreviateSql(sql)),
+                MybatisXBundle.message("sqlConvert.safety.dangerousTitle"),
+                MybatisXBundle.message("sqlConvert.safety.executeAnyway"),
+                MybatisXBundle.message("common.button.cancel"),
+                Messages.getWarningIcon()
+            );
+            if (answer != Messages.YES) {
+                return;
+            }
+        } else if (risk == SqlExecutionSafetyClassifier.RiskLevel.MUTATING && !skipDmlConfirmInDialog) {
+            boolean confirmed = MessageDialogBuilder.yesNo(
+                    MybatisXBundle.message("sqlConvert.safety.title"),
+                    MybatisXBundle.message("sqlConvert.safety.dmlConfirm", ds.name(), abbreviateSql(sql))
+                )
+                .yesText(MybatisXBundle.message("sqlConvert.button.execute"))
+                .noText(MybatisXBundle.message("common.button.cancel"))
+                .icon(Messages.getQuestionIcon())
+                .doNotAsk(new com.intellij.openapi.ui.DoNotAskOption.Adapter() {
+                    @Override
+                    public void rememberChoice(boolean isSelected, int exitCode) {
+                        if (isSelected && exitCode == Messages.YES) {
+                            skipDmlConfirmInDialog = true;
+                        }
+                    }
+
+                    @Override
+                    public @NotNull String getDoNotShowMessage() {
+                        return MybatisXBundle.message("sqlConvert.safety.dontAskInDialog");
+                    }
+                })
+                .ask(project);
+            if (!confirmed) {
+                return;
+            }
+        }
+
+        SchemaDescriptor schema = schemaCombo != null ? (SchemaDescriptor) schemaCombo.getSelectedItem() : null;
+        String schemaKey = schema != null && !schema.key().isBlank() ? schema.key() : null;
+        Integer maxRowsObj = maxRowsCombo != null ? (Integer) maxRowsCombo.getSelectedItem() : 200;
+        int maxRows = maxRowsObj != null ? maxRowsObj : 200;
+
+        long seq = executionSeq.incrementAndGet();
+        activeCancelHook.set(null);
+        setRunningState(true);
+        ensureResultPanelExpanded();
+        if (resultStatusLabel != null) {
+            resultStatusLabel.setIcon(AllIcons.Process.Step_1);
+            resultStatusLabel.setForeground(UIUtil.getLabelForeground());
+            resultStatusLabel.setText(MybatisXBundle.message("sqlConvert.result.running", ds.name()));
+        }
+        if (copyTsvButton != null) {
+            copyTsvButton.setVisible(false);
+        }
+        if (copyJsonButton != null) {
+            copyJsonButton.setVisible(false);
+        }
+
+        SqlExecutionRequest request = new SqlExecutionRequest(ds.id(), schemaKey, sql, maxRows);
+        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+            SqlExecutionOutcome outcome = dbBridge.executeSql(request, hook -> {
+                if (executionSeq.get() == seq) {
+                    activeCancelHook.set(hook);
+                }
+            });
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (disposed || executionSeq.get() != seq) {
+                    return;
+                }
+                activeCancelHook.set(null);
+                setRunningState(false);
+                displayExecutionOutcome(outcome);
+            }, ModalityState.any());
+        });
+    }
+
+    private void cancelRunningExecution() {
+        Runnable cancel = activeCancelHook.getAndSet(null);
+        executionSeq.incrementAndGet();
+        setRunningState(false);
+        if (resultStatusLabel != null) {
+            resultStatusLabel.setIcon(AllIcons.General.Warning);
+            resultStatusLabel.setForeground(WARNING_FG);
+            resultStatusLabel.setText(MybatisXBundle.message("sqlConvert.result.cancelled"));
+        }
+        if (cancel != null) {
+            ApplicationManager.getApplication().executeOnPooledThread(cancel);
+        }
+    }
+
+    private void openCurrentSqlInConsole() {
+        if (dbBridge == null || dataSourceCombo == null) {
+            return;
+        }
+        stopCellEditing();
+        DataSourceDescriptor ds = (DataSourceDescriptor) dataSourceCombo.getSelectedItem();
+        if (ds == null) {
+            return;
+        }
+        SchemaDescriptor schema = schemaCombo != null ? (SchemaDescriptor) schemaCombo.getSelectedItem() : null;
+        String schemaKey = schema != null && !schema.key().isBlank() ? schema.key() : null;
+        String sql = getCurrentSqlText();
+        boolean opened = dbBridge.openInConsole(ds.id(), schemaKey, sql);
+        if (opened) {
+            showFeedbackMessage(MybatisXBundle.message("sqlConvert.console.opened", ds.name()));
+        } else {
+            Messages.showWarningDialog(
+                project,
+                MybatisXBundle.message("sqlConvert.console.openFailed"),
+                MybatisXBundle.message("sqlConvert.button.openConsole")
+            );
+        }
+    }
+
+    private void setRunningState(boolean running) {
+        if (executeButton != null) {
+            boolean hasDs = dataSourceCombo != null && dataSourceCombo.getSelectedItem() != null;
+            executeButton.setEnabled(!running && hasDs);
+        }
+        if (stopButton != null) {
+            stopButton.setEnabled(running);
+        }
+        if (dataSourceCombo != null) {
+            dataSourceCombo.setEnabled(!running);
+        }
+        if (schemaCombo != null) {
+            schemaCombo.setEnabled(!running && dataSourceCombo != null && dataSourceCombo.getSelectedItem() != null);
+        }
+    }
+
+    private void ensureResultPanelExpanded() {
+        if (resultPanel != null && verticalSplitter.getSecondComponent() == null) {
+            verticalSplitter.setSecondComponent(resultPanel);
+            verticalSplitter.setProportion(0.56f);
+            verticalSplitter.revalidate();
+        }
+    }
+
+    private void displayExecutionOutcome(@NotNull SqlExecutionOutcome outcome) {
+        this.lastExecutionOutcome = outcome;
+        ensureResultPanelExpanded();
+        if (!outcome.success()) {
+            showResultError(outcome.errorMessage() != null ? outcome.errorMessage() : "Unknown error", outcome.durationMs());
+            return;
+        }
+        if (outcome.hasResultSet()) {
+            if (resultTableModel != null && resultTable != null && resultCardLayout != null && resultCardsPanel != null) {
+                resultTableModel.setData(outcome.columnNames(), outcome.columnTypes(), outcome.rows());
+                configureResultTableColumns(resultTable, outcome.columnNames(), outcome.columnTypes(), outcome.rows());
+                resultCardLayout.show(resultCardsPanel, CARD_TABLE);
+            }
+            if (resultStatusLabel != null) {
+                resultStatusLabel.setIcon(AllIcons.General.InspectionsOK);
+                resultStatusLabel.setForeground(SUCCESS_FG);
+                resultStatusLabel.setText(outcome.truncated()
+                    ? MybatisXBundle.message("sqlConvert.result.querySuccessTruncated", outcome.rows().size(), outcome.durationMs())
+                    : MybatisXBundle.message("sqlConvert.result.querySuccess", outcome.rows().size(), outcome.durationMs()));
+            }
+            boolean hasRows = !outcome.rows().isEmpty();
+            if (copyTsvButton != null) {
+                copyTsvButton.setVisible(hasRows);
+            }
+            if (copyJsonButton != null) {
+                copyJsonButton.setVisible(hasRows);
+            }
+        } else {
+            String msg = MybatisXBundle.message("sqlConvert.result.dmlSuccess", outcome.affectedRows(), outcome.durationMs());
+            if (resultStatusLabel != null) {
+                resultStatusLabel.setIcon(AllIcons.General.InspectionsOK);
+                resultStatusLabel.setForeground(SUCCESS_FG);
+                resultStatusLabel.setText(msg);
+            }
+            if (resultMessageArea != null && resultCardLayout != null && resultCardsPanel != null) {
+                resultMessageArea.setForeground(UIUtil.getLabelForeground());
+                resultMessageArea.setText(msg);
+                resultMessageArea.setCaretPosition(0);
+                resultCardLayout.show(resultCardsPanel, CARD_MESSAGE);
+            }
+            if (copyTsvButton != null) {
+                copyTsvButton.setVisible(false);
+            }
+            if (copyJsonButton != null) {
+                copyJsonButton.setVisible(false);
+            }
+        }
+    }
+
+    private void showResultError(@NotNull String errorMessage, long durationMs) {
+        ensureResultPanelExpanded();
+        if (resultStatusLabel != null) {
+            resultStatusLabel.setIcon(AllIcons.General.Error);
+            resultStatusLabel.setForeground(ERROR_FG);
+            resultStatusLabel.setText(MybatisXBundle.message("sqlConvert.result.failed", durationMs));
+        }
+        if (resultMessageArea != null && resultCardLayout != null && resultCardsPanel != null) {
+            resultMessageArea.setForeground(ERROR_FG);
+            resultMessageArea.setText(errorMessage);
+            resultMessageArea.setCaretPosition(0);
+            resultCardLayout.show(resultCardsPanel, CARD_MESSAGE);
+        }
+        if (copyTsvButton != null) {
+            copyTsvButton.setVisible(false);
+        }
+        if (copyJsonButton != null) {
+            copyJsonButton.setVisible(false);
+        }
+    }
+
+    private static void configureResultTableColumns(@NotNull JBTable table,
+                                                    @NotNull List<String> colNames,
+                                                    @NotNull List<String> colTypes,
+                                                    @NotNull List<List<String>> rows) {
+        FontMetrics fm = table.getFontMetrics(table.getFont());
+        TableColumnModel cm = table.getColumnModel();
+        int sampleLimit = Math.min(rows.size(), 50);
+        for (int col = 0; col < colNames.size() && col < cm.getColumnCount(); col++) {
+            String header = colNames.get(col);
+            int width = fm.stringWidth(header) + JBUI.scale(28);
+            for (int r = 0; r < sampleLimit; r++) {
+                List<String> row = rows.get(r);
+                String cell = col < row.size() && row.get(col) != null ? row.get(col) : "NULL";
+                String clipped = cell.length() > 60 ? cell.substring(0, 60) : cell;
+                width = Math.max(width, fm.stringWidth(clipped) + JBUI.scale(22));
+            }
+            int clamped = Math.max(JBUI.scale(72), Math.min(JBUI.scale(320), width));
+            TableColumn column = cm.getColumn(col);
+            column.setPreferredWidth(clamped);
+            String typeName = col < colTypes.size() ? colTypes.get(col) : "";
+            if (!typeName.isBlank()) {
+                column.setHeaderValue(header);
+            }
+        }
+    }
+
+    private void copyCurrentSql(@NotNull CopyMode mode) {
+        stopCellEditing();
+        String currentSql = getCurrentSqlText().trim();
+        String textToCopy;
+        String feedbackKey;
+        switch (mode) {
+            case SINGLE_LINE -> {
+                textToCopy = MybatisXmlSqlConverter.toSingleLineSql(currentSql);
+                feedbackKey = "sqlConvert.feedback.copiedSingleLine";
+            }
+            case PARAMETERIZED -> {
+                if (lastConversionResult != null && !manuallyEdited) {
+                    textToCopy = MybatisXmlSqlConverter.formatParameterizedCopyText(lastConversionResult);
+                } else {
+                    textToCopy = currentSql;
+                }
+                feedbackKey = "sqlConvert.feedback.copiedParameterized";
+            }
+            default -> {
+                textToCopy = currentSql;
+                feedbackKey = "sqlConvert.feedback.copied";
+            }
+        }
+        CopyPasteManager.getInstance().setContents(new StringSelection(textToCopy));
+        showFeedbackMessage(MybatisXBundle.message(feedbackKey));
+    }
+
+    private void copyResultAsTsv() {
+        if (lastExecutionOutcome == null || !lastExecutionOutcome.hasResultSet()) {
+            return;
+        }
+        StringBuilder sb = new StringBuilder();
+        List<String> cols = lastExecutionOutcome.columnNames();
+        for (int i = 0; i < cols.size(); i++) {
+            if (i > 0) sb.append('\t');
+            sb.append(cols.get(i));
+        }
+        for (List<String> row : lastExecutionOutcome.rows()) {
+            sb.append('\n');
+            for (int i = 0; i < cols.size(); i++) {
+                if (i > 0) sb.append('\t');
+                String cell = i < row.size() ? row.get(i) : null;
+                sb.append(cell == null ? "NULL" : cell.replace('\t', ' ').replace('\n', ' ').replace('\r', ' '));
+            }
+        }
+        CopyPasteManager.getInstance().setContents(new StringSelection(sb.toString()));
+        showFeedbackMessage(MybatisXBundle.message("sqlConvert.feedback.copiedTsv"));
+    }
+
+    private void copyResultAsJson() {
+        if (lastExecutionOutcome == null || !lastExecutionOutcome.hasResultSet()) {
+            return;
+        }
+        List<String> cols = lastExecutionOutcome.columnNames();
+        List<Map<String, Object>> jsonRows = new ArrayList<>(lastExecutionOutcome.rows().size());
+        for (List<String> row : lastExecutionOutcome.rows()) {
+            Map<String, Object> obj = new LinkedHashMap<>();
+            for (int i = 0; i < cols.size(); i++) {
+                obj.put(cols.get(i), i < row.size() ? row.get(i) : null);
+            }
+            jsonRows.add(obj);
+        }
+        CopyPasteManager.getInstance().setContents(new StringSelection(MiniJsonParser.toJson(jsonRows)));
+        showFeedbackMessage(MybatisXBundle.message("sqlConvert.feedback.copiedJson"));
+    }
+
+    private void showFeedbackMessage(@NotNull String text) {
+        copyFeedbackLabel.setText(text);
+        copyFeedbackTimer.restart();
+    }
+
+    private void registerShortcuts() {
+        JComponent rootPane = getRootPane();
+        if (rootPane == null) {
+            return;
+        }
+        int menuMask = Toolkit.getDefaultToolkit().getMenuShortcutKeyMaskEx();
+        rootPane.registerKeyboardAction(
+            e -> {
+                if (dbBridge != null && executeButton != null && executeButton.isEnabled()) {
+                    executeCurrentSql();
+                }
+            },
+            KeyStroke.getKeyStroke(KeyEvent.VK_ENTER, menuMask),
+            JComponent.WHEN_IN_FOCUSED_WINDOW
+        );
+        rootPane.registerKeyboardAction(
+            e -> copyCurrentSql(CopyMode.EXECUTABLE),
+            KeyStroke.getKeyStroke(KeyEvent.VK_C, menuMask | InputEvent.SHIFT_DOWN_MASK),
+            JComponent.WHEN_IN_FOCUSED_WINDOW
+        );
+    }
+
+    private static @NotNull String abbreviateSql(@NotNull String sql) {
+        String compact = sql.trim();
+        return compact.length() > 320 ? compact.substring(0, 317) + "..." : compact;
+    }
+
+    @Override
+    protected void dispose() {
+        disposed = true;
+        regenerateDebounceTimer.stop();
+        copyFeedbackTimer.stop();
+        stopCellEditing();
+        SqlVariableSessionStore.saveVariables(project, source.getStatementKey(), variableValues);
+        Runnable cancel = activeCancelHook.getAndSet(null);
+        if (cancel != null) {
+            ApplicationManager.getApplication().executeOnPooledThread(cancel);
+        }
+        if (sqlEditor != null && !sqlEditor.isDisposed()) {
+            EditorFactory.getInstance().releaseEditor(sqlEditor);
+        }
+        super.dispose();
+    }
+
+    private final class VariableTableModel extends AbstractTableModel {
+        @Override
+        public int getRowCount() {
+            return variableSpecs.size();
+        }
+
+        @Override
+        public int getColumnCount() {
+            return 4;
+        }
+
+        @Override
+        public String getColumnName(int column) {
+            return switch (column) {
+                case COL_ENABLED -> MybatisXBundle.message("sqlConvert.table.col.enabled");
+                case COL_NAME -> MybatisXBundle.message("sqlConvert.table.col.name");
+                case COL_TYPE -> MybatisXBundle.message("sqlConvert.table.col.type");
+                case COL_VALUE -> MybatisXBundle.message("sqlConvert.table.col.value");
+                default -> "";
+            };
+        }
+
+        @Override
+        public Class<?> getColumnClass(int columnIndex) {
+            return switch (columnIndex) {
+                case COL_ENABLED -> Boolean.class;
+                case COL_TYPE -> SqlVariableType.class;
+                default -> String.class;
+            };
+        }
+
+        @Override
+        public boolean isCellEditable(int rowIndex, int columnIndex) {
+            return columnIndex != COL_NAME;
+        }
+
+        @Override
+        public Object getValueAt(int rowIndex, int columnIndex) {
+            SqlVariableSpec spec = variableSpecs.get(rowIndex);
+            SqlVariableValue val = variableValues.get(spec.getName());
+            return switch (columnIndex) {
+                case COL_ENABLED -> val != null && val.isEnabled();
+                case COL_NAME -> spec.getName();
+                case COL_TYPE -> val != null ? val.getType() : spec.getType();
+                case COL_VALUE -> val != null ? val.getRawText() : "";
+                default -> "";
+            };
+        }
+
+        @Override
+        public void setValueAt(Object aValue, int rowIndex, int columnIndex) {
+            if (rowIndex < 0 || rowIndex >= variableSpecs.size()) {
+                return;
+            }
+            SqlVariableSpec spec = variableSpecs.get(rowIndex);
+            SqlVariableValue val = variableValues.computeIfAbsent(
+                spec.getName(), k -> new SqlVariableValue(true, spec.getType(), "")
+            );
+            switch (columnIndex) {
+                case COL_ENABLED -> {
+                    val.setEnabled(Boolean.TRUE.equals(aValue));
+                    fireTableRowsUpdated(rowIndex, rowIndex);
+                    regenerateSql(true);
+                }
+                case COL_TYPE -> {
+                    if (aValue instanceof SqlVariableType newType) {
+                        val.setType(newType);
+                        fireTableCellUpdated(rowIndex, COL_TYPE);
+                        regenerateSql(true);
+                    }
+                }
+                case COL_VALUE -> {
+                    String text = aValue == null ? "" : String.valueOf(aValue);
+                    val.setRawText(text);
+                    fireTableCellUpdated(rowIndex, COL_VALUE);
+                    scheduleRegenerateSql();
+                }
+                default -> {
+                }
+            }
+        }
+    }
+
+    private final class VariableNameCellRenderer extends DefaultTableCellRenderer {
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
+                                                       boolean hasFocus, int row, int column) {
+            JLabel label = (JLabel) super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+            if (row >= 0 && row < variableSpecs.size()) {
+                SqlVariableSpec spec = variableSpecs.get(row);
+                SqlVariableValue val = variableValues.get(spec.getName());
+                boolean enabled = val != null && val.isEnabled();
+                StringBuilder display = new StringBuilder(spec.getName());
+                if (spec.isRawPlaceholder()) {
+                    display.append(" ${}");
+                }
+                if (spec.isRequired()) {
+                    display.append(" *");
+                }
+                label.setText(display.toString());
+                label.setFont(enabled ? JBFont.label().asBold() : JBFont.label());
+                if (!isSelected) {
+                    label.setForeground(enabled ? UIUtil.getLabelForeground() : UIUtil.getContextHelpForeground());
+                }
+                label.setToolTipText(buildVariableTooltip(spec));
+            }
+            return label;
+        }
+
+        private @NotNull String buildVariableTooltip(@NotNull SqlVariableSpec spec) {
+            List<String> lines = new ArrayList<>();
+            lines.add("<b>" + spec.getName() + "</b>" + (spec.isRequired()
+                ? " (" + MybatisXBundle.message("sqlConvert.tooltip.required") + ")"
+                : " (" + MybatisXBundle.message("sqlConvert.tooltip.optional") + ")"));
+            if (spec.isRawPlaceholder()) {
+                lines.add(MybatisXBundle.message("sqlConvert.tooltip.rawPlaceholder"));
+            }
+            if (spec.getJdbcTypeHint() != null) {
+                lines.add("jdbcType: " + spec.getJdbcTypeHint());
+            }
+            if (spec.getJavaTypeHint() != null) {
+                lines.add("Java: " + spec.getJavaTypeHint());
+            }
+            if (!spec.getCollectionItemFields().isEmpty()) {
+                lines.add("Item fields: " + String.join(", ", spec.getCollectionItemFields().keySet()));
+            }
+            return "<html>" + String.join("<br/>", lines) + "</html>";
+        }
+    }
+
+    private final class VariableTypeCellRenderer extends DefaultTableCellRenderer {
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
+                                                       boolean hasFocus, int row, int column) {
+            JLabel label = (JLabel) super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+            if (value instanceof SqlVariableType type) {
+                label.setText(MybatisXBundle.message(type.getBundleKey()));
+            }
+            if (!isSelected && row >= 0 && row < variableSpecs.size()) {
+                SqlVariableValue val = variableValues.get(variableSpecs.get(row).getName());
+                boolean enabled = val != null && val.isEnabled();
+                label.setForeground(enabled ? UIUtil.getLabelForeground() : UIUtil.getContextHelpForeground());
+            }
+            return label;
+        }
+    }
+
+    private final class VariableValueCellRenderer extends DefaultTableCellRenderer {
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
+                                                       boolean hasFocus, int row, int column) {
+            JLabel label = (JLabel) super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+            String text = value == null ? "" : String.valueOf(value);
+            if (row >= 0 && row < variableSpecs.size()) {
+                SqlVariableValue val = variableValues.get(variableSpecs.get(row).getName());
+                boolean enabled = val != null && val.isEnabled();
+                if (!enabled) {
+                    label.setText(text.isEmpty() ? "(null)" : "(null) " + text);
+                    label.setFont(JBFont.label().asItalic());
+                    if (!isSelected) {
+                        label.setForeground(UIUtil.getContextHelpForeground());
+                    }
+                } else {
+                    label.setText(text);
+                    label.setFont(JBFont.label());
+                    if (!isSelected) {
+                        label.setForeground(UIUtil.getLabelForeground());
+                    }
+                }
+            }
+            return label;
+        }
+    }
+
+    /**
+     * Single-click live cell editor that propagates every keystroke directly to the variable
+     * model and schedules immediate SQL preview updates without requiring Enter or focus loss.
+     */
+    private final class LiveValueCellEditor extends AbstractCellEditor implements TableCellEditor {
+        private final JBTextField textField = new JBTextField();
+        private int editingRow = -1;
+        private boolean loading;
+
+        LiveValueCellEditor() {
+            textField.setBorder(JBUI.Borders.empty(0, 4));
+            textField.getDocument().addDocumentListener(new javax.swing.event.DocumentListener() {
+                @Override
+                public void insertUpdate(javax.swing.event.DocumentEvent e) {
+                    onLiveEdit();
+                }
+
+                @Override
+                public void removeUpdate(javax.swing.event.DocumentEvent e) {
+                    onLiveEdit();
+                }
+
+                @Override
+                public void changedUpdate(javax.swing.event.DocumentEvent e) {
+                    onLiveEdit();
+                }
+            });
+            textField.addActionListener(e -> stopCellEditing());
+        }
+
+        private void onLiveEdit() {
+            if (loading || editingRow < 0 || editingRow >= variableSpecs.size()) {
+                return;
+            }
+            String text = textField.getText();
+            SqlVariableSpec spec = variableSpecs.get(editingRow);
+            SqlVariableValue val = variableValues.get(spec.getName());
+            if (val == null) {
+                return;
+            }
+            val.setRawText(text);
+            if (!val.isEnabled() && !text.isEmpty()) {
+                val.setEnabled(true);
+                variableTable.repaint(variableTable.getCellRect(editingRow, COL_ENABLED, false));
+                variableTable.repaint(variableTable.getCellRect(editingRow, COL_NAME, false));
+            }
+            scheduleRegenerateSql();
+        }
+
+        @Override
+        public boolean isCellEditable(EventObject e) {
+            if (e instanceof MouseEvent me) {
+                return me.getClickCount() >= 1;
+            }
+            return true;
+        }
+
+        @Override
+        public Component getTableCellEditorComponent(JTable table, Object value, boolean isSelected, int row, int column) {
+            this.editingRow = row;
+            this.loading = true;
+            try {
+                textField.setText(value == null ? "" : String.valueOf(value));
+                textField.selectAll();
+            } finally {
+                this.loading = false;
+            }
+            return textField;
+        }
+
+        @Override
+        public Object getCellEditorValue() {
+            return textField.getText();
+        }
+    }
+
+    private static final class ResultSetTableModel extends AbstractTableModel {
+        private List<String> columns = List.of();
+        private List<String> columnTypes = List.of();
+        private List<List<String>> rows = List.of();
+
+        void setData(@NotNull List<String> columns, @NotNull List<String> columnTypes, @NotNull List<List<String>> rows) {
+            this.columns = columns;
+            this.columnTypes = columnTypes;
+            this.rows = rows;
+            fireTableStructureChanged();
+        }
+
+        @Override
+        public int getRowCount() {
+            return rows.size();
+        }
+
+        @Override
+        public int getColumnCount() {
+            return columns.size();
+        }
+
+        @Override
+        public String getColumnName(int column) {
+            return columns.get(column);
+        }
+
+        @Override
+        public Object getValueAt(int rowIndex, int columnIndex) {
+            List<String> row = rows.get(rowIndex);
+            return columnIndex < row.size() ? row.get(columnIndex) : null;
+        }
+    }
+
+    private static final class ResultCellRenderer extends DefaultTableCellRenderer {
+        @Override
+        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
+                                                       boolean hasFocus, int row, int column) {
+            JLabel label = (JLabel) super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
+            if (value == null) {
+                label.setText("NULL");
+                label.setFont(JBFont.label().asItalic());
+                if (!isSelected) {
+                    label.setForeground(UIUtil.getContextHelpForeground());
+                }
+            } else {
+                label.setText(String.valueOf(value));
+                label.setFont(JBFont.label());
+                if (!isSelected) {
+                    label.setForeground(UIUtil.getLabelForeground());
+                }
+            }
+            return label;
+        }
+    }
+}
