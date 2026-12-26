@@ -3,6 +3,7 @@ package com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor;
 import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportDefaultScope;
 import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportHeaderMode;
 import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportSettingsState;
+import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.ColumnCommentLookupResult;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.SqlColumnOriginResolver.ColumnOrigin;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.SqlColumnOriginResolver.JdbcColumnSignal;
@@ -302,6 +303,35 @@ public class SqlColumnOriginAndCommentTest {
         Assert.assertEquals(ExcelExportHeaderMode.ORIGINAL_NAME, ExcelExportHeaderMode.fromCode("unknown"));
         Assert.assertEquals(ExcelExportDefaultScope.SELECTED, ExcelExportDefaultScope.fromCode("selected"));
         Assert.assertEquals(ExcelExportDefaultScope.ALL, ExcelExportDefaultScope.fromCode(null));
+
+        ExcelExportSettingsState toggledScope = defaults.withDefaultScope(ExcelExportDefaultScope.SELECTED);
+        Assert.assertEquals(ExcelExportDefaultScope.SELECTED, toggledScope.resolveDefaultScope());
+        Assert.assertEquals(ExcelExportHeaderMode.ORIGINAL_NAME, toggledScope.resolveHeaderMode());
+        Assert.assertEquals(ExcelExportDefaultScope.ALL, defaults.resolveDefaultScope());
+
+        ExcelExportSettingsState toggledHeader = toggledScope.withHeaderMode(ExcelExportHeaderMode.COLUMN_COMMENT);
+        Assert.assertEquals(ExcelExportDefaultScope.SELECTED, toggledHeader.resolveDefaultScope());
+        Assert.assertEquals(ExcelExportHeaderMode.COLUMN_COMMENT, toggledHeader.resolveHeaderMode());
+
+        MybatisXSettings settings = new MybatisXSettings();
+        int[] notifications = {0};
+        Runnable listener = () -> notifications[0]++;
+        settings.addExcelExportSettingsChangeListener(listener);
+        settings.updateExcelExportDefaultScope(ExcelExportDefaultScope.ALL);
+        Assert.assertEquals(0, notifications[0]);
+        settings.updateExcelExportDefaultScope(ExcelExportDefaultScope.SELECTED);
+        Assert.assertEquals(1, notifications[0]);
+        Assert.assertEquals(ExcelExportDefaultScope.SELECTED, settings.getExcelExport().resolveDefaultScope());
+        Assert.assertEquals(ExcelExportHeaderMode.ORIGINAL_NAME, settings.getExcelExport().resolveHeaderMode());
+
+        settings.updateExcelExportHeaderMode(ExcelExportHeaderMode.COLUMN_COMMENT);
+        Assert.assertEquals(2, notifications[0]);
+        Assert.assertEquals(ExcelExportDefaultScope.SELECTED, settings.getExcelExport().resolveDefaultScope());
+        Assert.assertEquals(ExcelExportHeaderMode.COLUMN_COMMENT, settings.getExcelExport().resolveHeaderMode());
+
+        settings.updateExcelExportHeaderMode(ExcelExportHeaderMode.COLUMN_COMMENT);
+        Assert.assertEquals(2, notifications[0]);
+        settings.removeExcelExportSettingsChangeListener(listener);
     }
 
     private static void assertOrigin(ColumnOrigin origin, String expectedTable, String expectedColumn, boolean expectedComputed) {

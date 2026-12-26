@@ -285,6 +285,22 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         notifyExcelExportSettingsChanged();
     }
 
+    public void updateExcelExportDefaultScope(@NotNull ExcelExportDefaultScope scope) {
+        ExcelExportSettingsState current = getExcelExport().normalized();
+        if (current.resolveDefaultScope() == scope) {
+            return;
+        }
+        setExcelExport(current.withDefaultScope(scope));
+    }
+
+    public void updateExcelExportHeaderMode(@NotNull ExcelExportHeaderMode mode) {
+        ExcelExportSettingsState current = getExcelExport().normalized();
+        if (current.resolveHeaderMode() == mode) {
+            return;
+        }
+        setExcelExport(current.withHeaderMode(mode));
+    }
+
     public void addExcelExportSettingsChangeListener(@NotNull Runnable listener) {
         excelExportSettingsChangeListeners.add(listener);
     }

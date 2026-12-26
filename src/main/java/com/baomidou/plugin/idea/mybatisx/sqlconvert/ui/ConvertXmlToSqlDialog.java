@@ -52,7 +52,12 @@ import com.intellij.notification.NotificationAction;
 import com.intellij.notification.NotificationGroup;
 import com.intellij.notification.NotificationGroupManager;
 import com.intellij.notification.NotificationType;
+import com.intellij.openapi.actionSystem.ActionUpdateThread;
+import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
+import com.intellij.openapi.actionSystem.KeepPopupOnPerform;
+import com.intellij.openapi.actionSystem.Presentation;
+import com.intellij.openapi.actionSystem.Separator;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
@@ -75,6 +80,8 @@ import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.progress.Task;
+import com.intellij.openapi.project.DumbAwareAction;
+import com.intellij.openapi.project.DumbAwareToggleAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.DialogWrapper;
@@ -255,8 +262,6 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     // Bottom copy / export actions & feedback
     private final JBLabel copyFeedbackLabel = new JBLabel();
     private @Nullable Action exportExcelMainAction;
-    private @Nullable Action exportExcelSecondaryAction;
-    private final @Nullable Action openExcelExportSettingsAction;
     private final @Nullable JBOptionButton exportExcelOptionButton;
     private final Action copySqlAction;
     private final Action copySingleLineAction;
@@ -339,24 +344,14 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         this.verticalSplitter = new OnePixelSplitter(true, 0.62f);
 
         if (dbBridge != null) {
-            this.openExcelExportSettingsAction = new AbstractAction(
-                MybatisXBundle.message("sqlConvert.button.exportExcelSettings"),
-                AllIcons.General.Settings
-            ) {
-                @Override
-                public void actionPerformed(ActionEvent e) {
-                    ShowSettingsUtil.getInstance().showSettingsDialog(project, ExcelExportConfigurable.class);
-                    applyExcelExportButtonConfig();
-                }
-            };
             ExcelExportDefaultScope initialScope = MybatisXSettings.getInstance().getExcelExport().resolveDefaultScope();
             this.exportExcelMainAction = createExcelMainAction(initialScope);
-            this.exportExcelSecondaryAction = createExcelSecondaryAction(initialScope);
-            this.exportExcelOptionButton = new JBOptionButton(
-                exportExcelMainAction,
-                new Action[]{exportExcelSecondaryAction, openExcelExportSettingsAction}
+            this.exportExcelOptionButton = new JBOptionButton(exportExcelMainAction, null);
+            this.exportExcelOptionButton.setAddSeparator(false);
+            this.exportExcelOptionButton.setOptions(buildExcelExportOptionActions());
+            this.exportExcelOptionButton.setOptionTooltipText(
+                MybatisXBundle.message("sqlConvert.tooltip.exportExcelDropdown")
             );
-            this.exportExcelOptionButton.setAddSeparator(true);
             updateExportExcelState();
             this.excelExportSettingsListener = () -> ApplicationManager.getApplication().invokeLater(() -> {
                 if (!disposed) {
@@ -366,8 +361,6 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             MybatisXSettings.getInstance().addExcelExportSettingsChangeListener(this.excelExportSettingsListener);
         } else {
             this.exportExcelMainAction = null;
-            this.exportExcelSecondaryAction = null;
-            this.openExcelExportSettingsAction = null;
             this.exportExcelOptionButton = null;
             this.excelExportSettingsListener = null;
         }
@@ -1776,34 +1769,113 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         };
     }
 
-    private @NotNull Action createExcelSecondaryAction(@NotNull ExcelExportDefaultScope defaultScope) {
-        if (defaultScope == ExcelExportDefaultScope.SELECTED) {
-            return new AbstractAction(MybatisXBundle.message("sqlConvert.button.exportExcelAll")) {
-                @Override
-                public void actionPerformed(ActionEvent e) {
-                    exportResultsToExcel(ExcelExportScope.ALL);
-                }
-            };
-        }
-        return new AbstractAction(MybatisXBundle.message("sqlConvert.button.exportExcelSelected")) {
+    private @NotNull List<AnAction> buildExcelExportOptionActions() {
+        List<AnAction> options = new ArrayList<>(8);
+        options.add(Separator.create(MybatisXBundle.message("sqlConvert.export.menu.scopeSection")));
+        options.add(createExcelScopeToggleAction(ExcelExportDefaultScope.ALL));
+        options.add(createExcelScopeToggleAction(ExcelExportDefaultScope.SELECTED));
+        options.add(Separator.create(MybatisXBundle.message("sqlConvert.export.menu.headerSection")));
+        options.add(createExcelHeaderModeToggleAction(ExcelExportHeaderMode.ORIGINAL_NAME));
+        options.add(createExcelHeaderModeToggleAction(ExcelExportHeaderMode.COLUMN_COMMENT));
+        options.add(Separator.create());
+        options.add(createOpenExcelExportSettingsAction());
+        return options;
+    }
+
+    private @NotNull AnAction createExcelScopeToggleAction(@NotNull ExcelExportDefaultScope targetScope) {
+        DumbAwareToggleAction action = new DumbAwareToggleAction(
+            () -> MybatisXBundle.message(targetScope.getSettingBundleKey())
+        ) {
             @Override
-            public void actionPerformed(ActionEvent e) {
-                exportResultsToExcel(ExcelExportScope.SELECTED);
+            public @NotNull ActionUpdateThread getActionUpdateThread() {
+                return ActionUpdateThread.EDT;
+            }
+
+            @Override
+            public boolean isSelected(@NotNull AnActionEvent e) {
+                return MybatisXSettings.getInstance().getExcelExport().resolveDefaultScope() == targetScope;
+            }
+
+            @Override
+            public void setSelected(@NotNull AnActionEvent e, boolean state) {
+                switchExcelExportScope(targetScope);
+            }
+        };
+        action.getTemplatePresentation().setKeepPopupOnPerform(KeepPopupOnPerform.Never);
+        return action;
+    }
+
+    private @NotNull AnAction createExcelHeaderModeToggleAction(@NotNull ExcelExportHeaderMode targetMode) {
+        DumbAwareToggleAction action = new DumbAwareToggleAction(
+            () -> MybatisXBundle.message(targetMode.getBundleKey())
+        ) {
+            @Override
+            public @NotNull ActionUpdateThread getActionUpdateThread() {
+                return ActionUpdateThread.EDT;
+            }
+
+            @Override
+            public boolean isSelected(@NotNull AnActionEvent e) {
+                return MybatisXSettings.getInstance().getExcelExport().resolveHeaderMode() == targetMode;
+            }
+
+            @Override
+            public void setSelected(@NotNull AnActionEvent e, boolean state) {
+                switchExcelExportHeaderMode(targetMode);
+            }
+        };
+        action.getTemplatePresentation().setKeepPopupOnPerform(KeepPopupOnPerform.Never);
+        return action;
+    }
+
+    private @NotNull AnAction createOpenExcelExportSettingsAction() {
+        return new DumbAwareAction(
+            () -> MybatisXBundle.message("sqlConvert.button.exportExcelSettings"),
+            Presentation.NULL_STRING,
+            AllIcons.General.Settings
+        ) {
+            @Override
+            public @NotNull ActionUpdateThread getActionUpdateThread() {
+                return ActionUpdateThread.EDT;
+            }
+
+            @Override
+            public void actionPerformed(@NotNull AnActionEvent e) {
+                ShowSettingsUtil.getInstance().showSettingsDialog(project, ExcelExportConfigurable.class);
+                applyExcelExportButtonConfig();
             }
         };
     }
 
+    private void switchExcelExportScope(@NotNull ExcelExportDefaultScope targetScope) {
+        MybatisXSettings.getInstance().updateExcelExportDefaultScope(targetScope);
+        showExcelExportRuleFeedback();
+    }
+
+    private void switchExcelExportHeaderMode(@NotNull ExcelExportHeaderMode targetMode) {
+        MybatisXSettings.getInstance().updateExcelExportHeaderMode(targetMode);
+        showExcelExportRuleFeedback();
+    }
+
+    private void showExcelExportRuleFeedback() {
+        ExcelExportSettingsState state = MybatisXSettings.getInstance().getExcelExport();
+        String scopeText = MybatisXBundle.message(state.resolveDefaultScope().getButtonBundleKey());
+        String headerText = MybatisXBundle.message(state.resolveHeaderMode().getBundleKey());
+        showFeedbackMessage(MybatisXBundle.message("sqlConvert.feedback.exportRuleSwitched", scopeText, headerText));
+    }
+
     private void applyExcelExportButtonConfig() {
-        if (exportExcelOptionButton == null || openExcelExportSettingsAction == null) {
+        if (exportExcelOptionButton == null) {
             return;
         }
         ExcelExportSettingsState excelSettings = MybatisXSettings.getInstance().getExcelExport();
         ExcelExportDefaultScope defaultScope = excelSettings.resolveDefaultScope();
-        openExcelExportSettingsAction.putValue(Action.NAME, MybatisXBundle.message("sqlConvert.button.exportExcelSettings"));
         this.exportExcelMainAction = createExcelMainAction(defaultScope);
-        this.exportExcelSecondaryAction = createExcelSecondaryAction(defaultScope);
         exportExcelOptionButton.setAction(exportExcelMainAction);
-        exportExcelOptionButton.setOptions(new Action[]{exportExcelSecondaryAction, openExcelExportSettingsAction});
+        exportExcelOptionButton.setOptions(buildExcelExportOptionActions());
+        exportExcelOptionButton.setOptionTooltipText(
+            MybatisXBundle.message("sqlConvert.tooltip.exportExcelDropdown")
+        );
         updateExportExcelState();
         exportExcelOptionButton.revalidate();
         exportExcelOptionButton.repaint();
@@ -1820,22 +1892,13 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             && !lastExecutionOutcome.columnNames().isEmpty()
             && resultTablePanel != null
             && resultTablePanel.hasResultColumns();
-        boolean hasSelection = hasResultSet && resultTablePanel.hasSelectedCells();
         ExcelExportSettingsState excelSettings = MybatisXSettings.getInstance().getExcelExport();
         ExcelExportDefaultScope defaultScope = excelSettings.resolveDefaultScope();
         ExcelExportHeaderMode headerMode = excelSettings.resolveHeaderMode();
 
         if (exportExcelMainAction != null) {
-            // Keep main button (and dropdown arrow) enabled whenever results exist so switching scope is always reachable
+            // Keep main button (and dropdown arrow) enabled whenever results exist so switching rules is always reachable
             exportExcelMainAction.setEnabled(hasResultSet);
-        }
-        if (exportExcelSecondaryAction != null) {
-            exportExcelSecondaryAction.setEnabled(
-                defaultScope == ExcelExportDefaultScope.ALL ? hasSelection : hasResultSet
-            );
-        }
-        if (openExcelExportSettingsAction != null) {
-            openExcelExportSettingsAction.setEnabled(true);
         }
         exportExcelOptionButton.setEnabled(hasResultSet);
         if (hasResultSet) {

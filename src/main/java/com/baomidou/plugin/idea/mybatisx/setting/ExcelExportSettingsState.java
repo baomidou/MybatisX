@@ -63,6 +63,18 @@ public class ExcelExportSettingsState implements Serializable {
         return copy;
     }
 
+    public @NotNull ExcelExportSettingsState withDefaultScope(@NotNull ExcelExportDefaultScope scope) {
+        ExcelExportSettingsState copy = normalized();
+        copy.setDefaultScopeOption(scope);
+        return copy;
+    }
+
+    public @NotNull ExcelExportSettingsState withHeaderMode(@NotNull ExcelExportHeaderMode mode) {
+        ExcelExportSettingsState copy = normalized();
+        copy.setHeaderModeOption(mode);
+        return copy;
+    }
+
     @Override
     public boolean equals(Object o) {
         if (this == o) return true;
