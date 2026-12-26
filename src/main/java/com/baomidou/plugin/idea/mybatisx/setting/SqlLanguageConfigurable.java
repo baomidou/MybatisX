@@ -31,8 +31,9 @@ import java.util.Objects;
 /**
  * Parent Settings group under {@code Settings -> Tools -> MybatisX -> SQL Language & Editing}.
  * <p>
- * Hosts the shared global default SQL dialect and custom SQL dialects, and groups
- * {@link SqlFormatterConfigurable} and {@link SqlHighlightingConfigurable} as child pages.
+ * Hosts the shared global default SQL dialect, custom SQL dialects, validation rules, and Druid runtime,
+ * and groups {@link SqlCompletionConfigurable}, {@link SqlFormatterConfigurable}, and
+ * {@link SqlHighlightingConfigurable} as child pages.
  */
 public class SqlLanguageConfigurable implements SearchableConfigurable, Configurable.Composite {
 
@@ -68,6 +69,7 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
     public Configurable @NotNull [] getConfigurables() {
         if (children == null) {
             children = new Configurable[]{
+                new SqlCompletionConfigurable(sessionContext),
                 new SqlFormatterConfigurable(sessionContext),
                 new SqlHighlightingConfigurable(sessionContext)
             };
@@ -101,7 +103,6 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
         panel.applyTexts();
         panel.loadDialectState(sessionContext.getSqlDialectDraft(), sessionContext.getCustomDialectsDraftCopy());
         panel.loadValidationRulesJson(settings.getSqlFormatter().getValidationRulesJson());
-        panel.loadForeachCompletionState(settings.getForeachCompletion());
         loadDruidStateIntoPanel();
         return panel.getRootPanel();
     }
@@ -127,7 +128,6 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
         return !Objects.equals(panel.getSelectedDialect(), savedDialect)
             || !SettingsSessionContext.customDialectMapsEqual(panel.getCustomDialectsCopy(), savedCustom)
             || !Objects.equals(panel.getValidationRulesJson(), savedRules)
-            || !Objects.equals(panel.getForeachCompletionStateCopy(), settings.getForeachCompletion())
             || druidModified;
     }
 
@@ -190,7 +190,6 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
             persistedCustom.put(entry.getKey(), SqlFormatterSettingsState.CustomDialectState.from(entry.getValue()));
         }
         state.setCustomDialects(persistedCustom);
-        settings.setForeachCompletion(panel.getForeachCompletionStateCopy());
         if (globalDruidChanged) {
             settings.setDruidRuntime(nextGlobalDruid);
         }
@@ -221,7 +220,6 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
             panel.applyTexts();
             panel.loadDialectState(sessionContext.getSqlDialectDraft(), sessionContext.getCustomDialectsDraftCopy());
             panel.loadValidationRulesJson(settings.getSqlFormatter().getValidationRulesJson());
-            panel.loadForeachCompletionState(settings.getForeachCompletion());
             loadDruidStateIntoPanel();
         }
     }

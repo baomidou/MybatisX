@@ -89,6 +89,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private ForeachCompletionSettingsState foreachCompletion;
     /**
+     * Mapper XML 通用智能补全（{@code <if>} 类型判空、常用动态标签与 SQL 语法模板库）配置
+     */
+    private SqlCompletionSettingsState sqlCompletion;
+    /**
      * Alibaba Druid SQL 解析器运行时配置（默认使用内置版本，可按需覆盖为本地 JAR 或下载版本）
      */
     private com.baomidou.plugin.idea.mybatisx.highlight.validation.druid.DruidRuntimeConfig druidRuntime;
@@ -300,6 +304,19 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         this.foreachCompletion = foreachCompletion == null
             ? new ForeachCompletionSettingsState()
             : foreachCompletion.copy();
+    }
+
+    public @NotNull SqlCompletionSettingsState getSqlCompletion() {
+        if (sqlCompletion == null) {
+            sqlCompletion = new SqlCompletionSettingsState();
+        }
+        return sqlCompletion;
+    }
+
+    public void setSqlCompletion(@Nullable SqlCompletionSettingsState sqlCompletion) {
+        this.sqlCompletion = sqlCompletion == null
+            ? new SqlCompletionSettingsState()
+            : sqlCompletion.copy();
     }
 
     public @NotNull com.baomidou.plugin.idea.mybatisx.highlight.validation.druid.DruidRuntimeConfig getDruidRuntime() {

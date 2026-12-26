@@ -132,6 +132,13 @@
                                 implementationClass="com.baomidou.plugin.idea.mybatisx.system.contributor.ForeachTagCompletionContributor"/>
         <completion.contributor id="baomidou.MyBatisXSqlForeachTagCompletionContributor" language="MyBatisXSql"
                                 implementationClass="com.baomidou.plugin.idea.mybatisx.system.contributor.ForeachTagCompletionContributor"/>
+        <!-- Mapper XML 语句内智能动态标签（<if>/<include> 等）与可配置 SQL 语法模板补全 -->
+        <completion.contributor id="baomidou.XmlTagAndSyntaxCompletionContributor" language="XML"
+                                implementationClass="com.baomidou.plugin.idea.mybatisx.system.contributor.MybatisTagAndSyntaxCompletionContributor"/>
+        <completion.contributor id="baomidou.SqlTagAndSyntaxCompletionContributor" language="SQL"
+                                implementationClass="com.baomidou.plugin.idea.mybatisx.system.contributor.MybatisTagAndSyntaxCompletionContributor"/>
+        <completion.contributor id="baomidou.MyBatisXSqlTagAndSyntaxCompletionContributor" language="MyBatisXSql"
+                                implementationClass="com.baomidou.plugin.idea.mybatisx.system.contributor.MybatisTagAndSyntaxCompletionContributor"/>
         <!-- jpa规范提示, 在mapper类声明方法提示, 提示字符串完成后, 后续可以根据字符串生成方法参数和XML内容 -->
         <completion.contributor id="baomidou.MapperMethodCompletionContributor" language="JAVA"
                                 implementationClass="com.baomidou.plugin.idea.mybatisx.system.contributor.MapperMethodCompletionContributor"/>

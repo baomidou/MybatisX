@@ -4,8 +4,9 @@ import com.baomidou.plugin.idea.mybatisx.setting.ForeachCompletionSettingsState;
 import com.baomidou.plugin.idea.mybatisx.setting.ForeachItemNamingStrategy;
 import com.baomidou.plugin.idea.mybatisx.setting.ForeachTemplateConfig;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
-import com.baomidou.plugin.idea.mybatisx.setting.SqlLanguageConfigurable;
-import com.baomidou.plugin.idea.mybatisx.setting.SqlLanguageSettingsPanel;
+import com.baomidou.plugin.idea.mybatisx.setting.SqlCompletionConfigurable;
+import com.baomidou.plugin.idea.mybatisx.setting.SqlCompletionSettingsPanel;
+import com.baomidou.plugin.idea.mybatisx.setting.SqlCompletionSettingsState;
 import com.intellij.codeInsight.lookup.LookupElement;
 import com.intellij.codeInsight.lookup.LookupElementPresentation;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
@@ -17,12 +18,15 @@ import java.util.List;
 public class ForeachCompletionTest extends LightJavaCodeInsightFixtureTestCase {
 
     private ForeachCompletionSettingsState savedSettings;
+    private SqlCompletionSettingsState savedSqlCompletion;
 
     @Override
     protected void setUp() throws Exception {
         super.setUp();
         savedSettings = MybatisXSettings.getInstance().getForeachCompletion().copy();
+        savedSqlCompletion = MybatisXSettings.getInstance().getSqlCompletion().copy();
         MybatisXSettings.getInstance().setForeachCompletion(new ForeachCompletionSettingsState());
+        MybatisXSettings.getInstance().setSqlCompletion(new SqlCompletionSettingsState());
     }
 
     @Override
@@ -30,6 +34,9 @@ public class ForeachCompletionTest extends LightJavaCodeInsightFixtureTestCase {
         try {
             if (savedSettings != null) {
                 MybatisXSettings.getInstance().setForeachCompletion(savedSettings);
+            }
+            if (savedSqlCompletion != null) {
+                MybatisXSettings.getInstance().setSqlCompletion(savedSqlCompletion);
             }
         } finally {
             super.tearDown();
@@ -278,27 +285,28 @@ public class ForeachCompletionTest extends LightJavaCodeInsightFixtureTestCase {
     }
 
     @Test
-    public void testSqlLanguageConfigurableForeachSettingsApplyAndReset() throws Exception {
-        SqlLanguageConfigurable configurable = new SqlLanguageConfigurable();
+    public void testSqlCompletionConfigurableForeachSettingsApplyAndReset() throws Exception {
+        SqlCompletionConfigurable configurable = new SqlCompletionConfigurable();
         try {
             configurable.createComponent();
             configurable.reset();
             assertFalse(configurable.isModified());
 
-            Field panelField = SqlLanguageConfigurable.class.getDeclaredField("panel");
+            Field panelField = SqlCompletionConfigurable.class.getDeclaredField("panel");
             panelField.setAccessible(true);
-            SqlLanguageSettingsPanel panel = (SqlLanguageSettingsPanel) panelField.get(configurable);
+            SqlCompletionSettingsPanel panel = (SqlCompletionSettingsPanel) panelField.get(configurable);
             assertNotNull(panel);
 
             ForeachCompletionSettingsState modified = panel.getForeachCompletionStateCopy();
             modified.setPrioritizeCollections(false);
+            modified.setAutoIndexForMap(false);
             modified.setItemNamingStrategyOption(ForeachItemNamingStrategy.FIXED_ITEM);
             List<ForeachTemplateConfig> templates = modified.resolveTemplates();
             assertEquals(3, templates.size());
             templates.get(2).setEnabled(false);
             modified.setTemplates(templates);
 
-            panel.loadForeachCompletionState(modified);
+            panel.loadFrom(panel.getSqlCompletionStateCopy(), modified);
             assertTrue(configurable.isModified());
 
             configurable.apply();
@@ -306,6 +314,7 @@ public class ForeachCompletionTest extends LightJavaCodeInsightFixtureTestCase {
 
             ForeachCompletionSettingsState persisted = MybatisXSettings.getInstance().getForeachCompletion();
             assertFalse(persisted.isPrioritizeCollectionsEnabled());
+            assertFalse(persisted.isAutoIndexForMapEnabled());
             assertEquals(ForeachItemNamingStrategy.FIXED_ITEM, persisted.resolveItemNamingStrategy());
             assertEquals(2, persisted.resolveEnabledTemplates().size());
         } finally {

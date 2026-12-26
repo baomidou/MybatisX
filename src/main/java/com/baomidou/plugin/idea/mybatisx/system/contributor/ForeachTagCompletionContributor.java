@@ -5,6 +5,7 @@ import com.baomidou.plugin.idea.mybatisx.reference.ForeachCompletionSupport.Coll
 import com.baomidou.plugin.idea.mybatisx.setting.ForeachCompletionSettingsState;
 import com.baomidou.plugin.idea.mybatisx.setting.ForeachItemNamingStrategy;
 import com.baomidou.plugin.idea.mybatisx.setting.ForeachTemplateConfig;
+import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.util.DomUtils;
 import com.baomidou.plugin.idea.mybatisx.util.OgnlUtils;
 import com.intellij.codeInsight.completion.CompletionContributor;
@@ -50,6 +51,9 @@ public class ForeachTagCompletionContributor extends CompletionContributor {
         }
         Project project = parameters.getEditor().getProject();
         if (project == null || DumbService.isDumb(project)) {
+            return;
+        }
+        if (!MybatisXSettings.getInstance().getSqlCompletion().isSmartTagCompletionEnabled()) {
             return;
         }
 
@@ -110,13 +114,13 @@ public class ForeachTagCompletionContributor extends CompletionContributor {
             return;
         }
 
-        String preferredTemplateId = ForeachCompletionSupport.detectPreferredTemplateId(
-            originalTopFile.getText(), Math.max(0, hostOffset - prefixInfo.prefix().length())
-        );
+        CharSequence hostText = originalTopFile.getText();
+        int contextOffset = Math.max(0, hostOffset - prefixInfo.prefix().length());
         List<ForeachTemplateConfig> orderedTemplates = ForeachCompletionSupport.orderTemplatesForContext(
-            enabledTemplates, preferredTemplateId
+            enabledTemplates, hostText, contextOffset
         );
         ForeachItemNamingStrategy namingStrategy = settings.resolveItemNamingStrategy();
+        boolean autoMapIndex = settings.isAutoIndexForMapEnabled();
 
         List<PsiMethod> psiMethods = OgnlUtils.findCandidatePsiMethods(enclosingTag);
         if (psiMethods.isEmpty()) {
@@ -149,10 +153,16 @@ public class ForeachTagCompletionContributor extends CompletionContributor {
 
         for (int cIdx = 0; cIdx < candidates.size(); cIdx++) {
             CollectionCandidate candidate = candidates.get(cIdx);
-            String itemName = ForeachCompletionSupport.deriveItemName(candidate.name(), namingStrategy);
+            String indexName = (candidate.kind() == ForeachCompletionSupport.CollectionKind.MAP && autoMapIndex)
+                ? "key"
+                : null;
+            String itemName = ForeachCompletionSupport.deriveItemName(candidate.name(), namingStrategy, candidate.kind());
             double candidateWeight = candidate.basePriority() - (cIdx * 0.5);
             for (int tIdx = 0; tIdx < orderedTemplates.size(); tIdx++) {
                 ForeachTemplateConfig tpl = orderedTemplates.get(tIdx);
+                boolean contextMatched = ForeachCompletionSupport.matchesContextTrigger(
+                    tpl.resolveEffectiveContextTrigger(), hostText, contextOffset
+                );
                 String tail = "  collection=\"" + candidate.name() + "\" [" + tpl.resolveDisplayName() + "]";
                 LookupElement element = LookupElementBuilder
                     .create(new SnippetKey(candidate.name(), tpl.resolveDisplayName(), tIdx), TARGET_KEYWORD)
@@ -162,9 +172,11 @@ public class ForeachTagCompletionContributor extends CompletionContributor {
                     .withTypeText(candidate.typeText())
                     .withIcon(candidate.icon() != null ? candidate.icon() : PlatformIcons.XML_TAG_ICON)
                     .withInsertHandler(ForeachCompletionSupport.createFullTagInsertHandler(
-                        candidate.name(), itemName, tpl, namingStrategy, prefixInfo.hasLeadingAngleBracket()
+                        candidate.name(), itemName, indexName, candidate.kind(), candidate.typeText(),
+                        tpl, namingStrategy, prefixInfo.hasLeadingAngleBracket()
                     ));
-                prefixed.addElement(PrioritizedLookupElement.withPriority(element, candidateWeight - (tIdx * 0.05)));
+                double priority = candidateWeight + (contextMatched ? 60.0 : 0.0) - (tIdx * 0.05);
+                prefixed.addElement(PrioritizedLookupElement.withPriority(element, priority));
             }
         }
     }

@@ -10,11 +10,9 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.ui.JBColor;
-import com.intellij.ui.SimpleListCellRenderer;
 import com.intellij.ui.TitledSeparator;
 import com.intellij.ui.ToolbarDecorator;
 import com.intellij.ui.components.ActionLink;
-import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.table.JBTable;
@@ -42,7 +40,6 @@ import java.awt.event.ActionListener;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -80,21 +77,12 @@ public final class SqlLanguageSettingsPanel {
     private final JButton viewBuiltInRulesButton = new JButton();
     private final JButton insertSampleRulesButton = new JButton();
 
-    private final TitledSeparator foreachSeparator = new TitledSeparator();
-    private final JBCheckBox foreachPrioritizeCollectionsCheckBox = new JBCheckBox("", true);
-    private final JBCheckBox foreachExpandTemplatesCheckBox = new JBCheckBox("", true);
-    private final JBLabel foreachItemNamingLabel = new JBLabel();
-    private final ComboBox<ForeachItemNamingStrategy> foreachItemNamingCombo =
-        new ComboBox<>(ForeachItemNamingStrategy.values());
-    private final JBLabel foreachTemplatesDescLabel = new JBLabel();
-    private final List<ForeachTemplateConfig> foreachTemplates = new ArrayList<>();
-    private final ForeachTemplateTableModel foreachTemplateTableModel = new ForeachTemplateTableModel();
-    private final JBTable foreachTemplateTable = new JBTable(foreachTemplateTableModel);
-    private final JButton foreachRestoreDefaultsButton = new JButton();
-
     private final DruidRuntimeSettingsSection druidRuntimeSection = new DruidRuntimeSettingsSection();
 
     private final TitledSeparator childrenSeparator = new TitledSeparator();
+    private final JBLabel completionSummaryLabel = new JBLabel();
+    private final ActionLink openCompletionLink = new ActionLink("", (ActionListener) e ->
+        SettingsSessionContext.navigateToConfigurable(getRootPanel(), SqlCompletionConfigurable.ID));
     private final JBLabel formatterSummaryLabel = new JBLabel();
     private final ActionLink openFormatterLink = new ActionLink("", (ActionListener) e ->
         SettingsSessionContext.navigateToConfigurable(getRootPanel(), SqlFormatterConfigurable.ID));
@@ -158,54 +146,16 @@ public final class SqlLanguageSettingsPanel {
         rulesSection.add(rulesScrollPane, BorderLayout.CENTER);
         rulesSection.add(rulesButtonsPanel, BorderLayout.SOUTH);
 
-        foreachItemNamingLabel.setLabelFor(foreachItemNamingCombo);
-        foreachItemNamingCombo.setRenderer(SimpleListCellRenderer.create("", strategy ->
-            strategy == null ? "" : MybatisXBundle.message("foreachCompletion.itemNaming." + strategy.name())
-        ));
-        foreachItemNamingCombo.setSelectedItem(ForeachItemNamingStrategy.SMART_SINGULAR);
-        foreachTemplatesDescLabel.setFont(JBUI.Fonts.smallFont());
-        foreachTemplatesDescLabel.setForeground(UIUtil.getContextHelpForeground());
-
-        foreachTemplateTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
-        foreachTemplateTable.setFillsViewportHeight(true);
-        foreachTemplateTable.getColumnModel().getColumn(0).setMaxWidth(JBUI.scale(56));
-        foreachTemplateTable.getColumnModel().getColumn(5).setMaxWidth(JBUI.scale(64));
-        JPanel foreachTablePanel = ToolbarDecorator.createDecorator(foreachTemplateTable)
-            .setAddAction(btn -> addForeachTemplate())
-            .setEditAction(btn -> editSelectedForeachTemplate())
-            .setRemoveAction(btn -> removeSelectedForeachTemplate())
-            .setMoveUpAction(btn -> moveSelectedForeachTemplate(-1))
-            .setMoveDownAction(btn -> moveSelectedForeachTemplate(1))
-            .createPanel();
-        foreachTablePanel.setPreferredSize(new Dimension(-1, JBUI.scale(150)));
-        foreachTablePanel.setMinimumSize(new Dimension(JBUI.scale(320), JBUI.scale(110)));
-
-        JPanel foreachRestoreRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
-        foreachRestoreRow.setOpaque(false);
-        foreachRestoreDefaultsButton.addActionListener(e -> restoreDefaultForeachTemplates());
-        foreachRestoreRow.add(foreachRestoreDefaultsButton);
-
-        JPanel foreachTableSection = new JPanel(new BorderLayout(0, JBUI.scale(6)));
-        foreachTableSection.add(foreachTemplatesDescLabel, BorderLayout.NORTH);
-        foreachTableSection.add(foreachTablePanel, BorderLayout.CENTER);
-        foreachTableSection.add(foreachRestoreRow, BorderLayout.SOUTH);
-
-        JPanel foreachSection = FormBuilder.createFormBuilder()
-            .addComponent(foreachPrioritizeCollectionsCheckBox)
-            .addComponent(foreachExpandTemplatesCheckBox)
-            .addLabeledComponent(foreachItemNamingLabel, foreachItemNamingCombo)
-            .addVerticalGap(4)
-            .addComponent(foreachTableSection)
-            .getPanel();
-
-        JPanel childrenCard = new JPanel(new GridLayout(2, 1, 0, JBUI.scale(6)));
+        JPanel childrenCard = new JPanel(new GridLayout(3, 1, 0, JBUI.scale(6)));
         childrenCard.setBorder(JBUI.Borders.compound(
             JBUI.Borders.customLine(JBColor.border()),
             JBUI.Borders.empty(10, 12)
         ));
         childrenCard.setBackground(UIUtil.getPanelBackground());
+        completionSummaryLabel.setFont(JBFont.label());
         formatterSummaryLabel.setFont(JBFont.label());
         highlightingSummaryLabel.setFont(JBFont.label());
+        childrenCard.add(buildChildRow(completionSummaryLabel, openCompletionLink));
         childrenCard.add(buildChildRow(formatterSummaryLabel, openFormatterLink));
         childrenCard.add(buildChildRow(highlightingSummaryLabel, openHighlightingLink));
 
@@ -227,9 +177,6 @@ public final class SqlLanguageSettingsPanel {
             .addComponent(validationRulesSeparator)
             .addComponent(rulesSection)
             .addVerticalGap(10)
-            .addComponent(foreachSeparator)
-            .addComponent(foreachSection)
-            .addVerticalGap(10)
             .addComponent(druidRuntimeSection.getComponent())
             .addVerticalGap(10)
             .addComponent(childrenSeparator)
@@ -244,7 +191,6 @@ public final class SqlLanguageSettingsPanel {
         });
 
         refreshDialectCombo("ansi");
-        loadForeachCompletionState(new ForeachCompletionSettingsState());
         applyTexts();
     }
 
@@ -311,40 +257,6 @@ public final class SqlLanguageSettingsPanel {
         validationRulesArea.setCaretPosition(0);
     }
 
-    public void loadForeachCompletionState(@Nullable ForeachCompletionSettingsState state) {
-        ForeachCompletionSettingsState effective = state == null ? new ForeachCompletionSettingsState() : state;
-        boolean prevUpdating = updatingUi;
-        updatingUi = true;
-        try {
-            foreachPrioritizeCollectionsCheckBox.setSelected(effective.isPrioritizeCollectionsEnabled());
-            foreachExpandTemplatesCheckBox.setSelected(effective.isExpandTemplatesInCollectionEnabled());
-            foreachItemNamingCombo.setSelectedItem(effective.resolveItemNamingStrategy());
-            foreachTemplates.clear();
-            for (ForeachTemplateConfig tpl : effective.resolveTemplates()) {
-                foreachTemplates.add(tpl.copy());
-            }
-            foreachTemplateTableModel.fireTableDataChanged();
-        } finally {
-            updatingUi = prevUpdating;
-        }
-    }
-
-    public @NotNull ForeachCompletionSettingsState getForeachCompletionStateCopy() {
-        ForeachCompletionSettingsState copy = new ForeachCompletionSettingsState();
-        copy.setPrioritizeCollections(foreachPrioritizeCollectionsCheckBox.isSelected());
-        copy.setExpandTemplatesInCollection(foreachExpandTemplatesCheckBox.isSelected());
-        Object selected = foreachItemNamingCombo.getSelectedItem();
-        copy.setItemNamingStrategyOption(selected instanceof ForeachItemNamingStrategy strategy
-            ? strategy
-            : ForeachItemNamingStrategy.SMART_SINGULAR);
-        List<ForeachTemplateConfig> tplCopies = new ArrayList<>(foreachTemplates.size());
-        for (ForeachTemplateConfig tpl : foreachTemplates) {
-            tplCopies.add(tpl.copy());
-        }
-        copy.setTemplates(tplCopies);
-        return copy;
-    }
-
     public void loadDruidRuntimeState(@Nullable Project project,
                                       @Nullable DruidRuntimeConfig globalConfig,
                                       boolean projectOverride,
@@ -386,22 +298,14 @@ public final class SqlLanguageSettingsPanel {
         viewBuiltInRulesButton.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.viewBuiltIn"));
         insertSampleRulesButton.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.insertSample"));
 
-        foreachSeparator.setText(MybatisXBundle.message("settings.sqlLanguage.section.foreachCompletion"));
-        foreachPrioritizeCollectionsCheckBox.setText(MybatisXBundle.message("foreachCompletion.checkbox.prioritizeCollections"));
-        foreachExpandTemplatesCheckBox.setText(MybatisXBundle.message("foreachCompletion.checkbox.expandTemplatesInCollection"));
-        foreachItemNamingLabel.setText(MybatisXBundle.message("foreachCompletion.label.itemNamingStrategy"));
-        foreachItemNamingCombo.repaint();
-        foreachTemplatesDescLabel.setText(MybatisXBundle.message("foreachCompletion.templates.description"));
-        foreachRestoreDefaultsButton.setText(MybatisXBundle.message("foreachCompletion.button.restoreDefaults"));
-        foreachTemplateTableModel.fireTableStructureChanged();
-        configureForeachTableColumnWidths();
-
         druidRuntimeSection.applyTexts();
 
         childrenSeparator.setText(MybatisXBundle.message("settings.sqlLanguage.section.subpages"));
+        completionSummaryLabel.setText(MybatisXBundle.message("settings.sqlLanguage.subpage.completion"));
         formatterSummaryLabel.setText(MybatisXBundle.message("settings.sqlLanguage.subpage.formatter"));
         highlightingSummaryLabel.setText(MybatisXBundle.message("settings.sqlLanguage.subpage.highlighting"));
         String openText = MybatisXBundle.message("settings.common.openSubpage");
+        openCompletionLink.setText(openText);
         openFormatterLink.setText(openText);
         openHighlightingLink.setText(openText);
 
@@ -544,134 +448,6 @@ public final class SqlLanguageSettingsPanel {
     private void notifyDialectDraftChanged() {
         if (onDialectChanged != null) {
             onDialectChanged.accept(getSelectedDialect(), getCustomDialectsCopy());
-        }
-    }
-
-    private void addForeachTemplate() {
-        ForeachTemplateEditorDialog dialog = new ForeachTemplateEditorDialog(rootPanel, null);
-        if (dialog.showAndGet()) {
-            foreachTemplates.add(dialog.toConfig());
-            int last = foreachTemplates.size() - 1;
-            foreachTemplateTableModel.fireTableRowsInserted(last, last);
-            foreachTemplateTable.getSelectionModel().setSelectionInterval(last, last);
-        }
-    }
-
-    private void editSelectedForeachTemplate() {
-        int row = foreachTemplateTable.getSelectedRow();
-        if (row < 0 || row >= foreachTemplates.size()) {
-            return;
-        }
-        ForeachTemplateEditorDialog dialog = new ForeachTemplateEditorDialog(rootPanel, foreachTemplates.get(row));
-        if (dialog.showAndGet()) {
-            foreachTemplates.set(row, dialog.toConfig());
-            foreachTemplateTableModel.fireTableRowsUpdated(row, row);
-        }
-    }
-
-    private void removeSelectedForeachTemplate() {
-        int row = foreachTemplateTable.getSelectedRow();
-        if (row < 0 || row >= foreachTemplates.size()) {
-            return;
-        }
-        foreachTemplates.remove(row);
-        foreachTemplateTableModel.fireTableDataChanged();
-        if (!foreachTemplates.isEmpty()) {
-            int next = Math.min(row, foreachTemplates.size() - 1);
-            foreachTemplateTable.getSelectionModel().setSelectionInterval(next, next);
-        }
-    }
-
-    private void moveSelectedForeachTemplate(int delta) {
-        int row = foreachTemplateTable.getSelectedRow();
-        int target = row + delta;
-        if (row < 0 || target < 0 || target >= foreachTemplates.size()) {
-            return;
-        }
-        ForeachTemplateConfig item = foreachTemplates.remove(row);
-        foreachTemplates.add(target, item);
-        foreachTemplateTableModel.fireTableDataChanged();
-        foreachTemplateTable.getSelectionModel().setSelectionInterval(target, target);
-    }
-
-    private void restoreDefaultForeachTemplates() {
-        foreachPrioritizeCollectionsCheckBox.setSelected(true);
-        foreachExpandTemplatesCheckBox.setSelected(true);
-        foreachItemNamingCombo.setSelectedItem(ForeachItemNamingStrategy.SMART_SINGULAR);
-        foreachTemplates.clear();
-        foreachTemplates.addAll(ForeachTemplateConfig.defaultTemplates());
-        foreachTemplateTableModel.fireTableDataChanged();
-    }
-
-    private void configureForeachTableColumnWidths() {
-        if (foreachTemplateTable.getColumnModel().getColumnCount() >= 6) {
-            foreachTemplateTable.getColumnModel().getColumn(0).setMaxWidth(JBUI.scale(56));
-            foreachTemplateTable.getColumnModel().getColumn(5).setMaxWidth(JBUI.scale(64));
-        }
-    }
-
-    private final class ForeachTemplateTableModel extends AbstractTableModel {
-        private final String[] columnKeys = {
-            "foreachCompletion.templates.column.enabled",
-            "foreachCompletion.templates.column.name",
-            "foreachCompletion.templates.column.open",
-            "foreachCompletion.templates.column.separator",
-            "foreachCompletion.templates.column.close",
-            "foreachCompletion.templates.column.insertBody"
-        };
-
-        @Override
-        public int getRowCount() {
-            return foreachTemplates.size();
-        }
-
-        @Override
-        public int getColumnCount() {
-            return columnKeys.length;
-        }
-
-        @Override
-        public String getColumnName(int column) {
-            return MybatisXBundle.message(columnKeys[column]);
-        }
-
-        @Override
-        public Class<?> getColumnClass(int columnIndex) {
-            return (columnIndex == 0 || columnIndex == 5) ? Boolean.class : String.class;
-        }
-
-        @Override
-        public boolean isCellEditable(int rowIndex, int columnIndex) {
-            return columnIndex == 0 || columnIndex == 5;
-        }
-
-        @Override
-        public Object getValueAt(int rowIndex, int columnIndex) {
-            ForeachTemplateConfig tpl = foreachTemplates.get(rowIndex);
-            return switch (columnIndex) {
-                case 0 -> tpl.isEnabled();
-                case 1 -> tpl.resolveDisplayName();
-                case 2 -> tpl.getOpen() == null ? "" : tpl.getOpen();
-                case 3 -> tpl.getSeparator() == null ? "" : tpl.getSeparator();
-                case 4 -> tpl.getClose() == null ? "" : tpl.getClose();
-                case 5 -> tpl.isInsertItemBody();
-                default -> "";
-            };
-        }
-
-        @Override
-        public void setValueAt(Object aValue, int rowIndex, int columnIndex) {
-            if (rowIndex < 0 || rowIndex >= foreachTemplates.size()) {
-                return;
-            }
-            ForeachTemplateConfig tpl = foreachTemplates.get(rowIndex);
-            if (columnIndex == 0 && aValue instanceof Boolean b) {
-                tpl.setEnabled(b);
-                fireTableCellUpdated(rowIndex, columnIndex);
-            } else if (columnIndex == 5 && aValue instanceof Boolean b) {
-                tpl.setInsertItemBody(b);
-                fireTableCellUpdated(rowIndex, columnIndex);
-            }
         }
     }
 

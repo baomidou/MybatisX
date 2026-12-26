@@ -315,8 +315,11 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
             if (psiMethods.isEmpty()) return new Object[0];
 
             int lastDot = value.lastIndexOf('.');
+            com.baomidou.plugin.idea.mybatisx.setting.SqlCompletionSettingsState sqlCompSettings =
+                IfCompletionSupport.getSettings();
+            boolean smartCompletionEnabled = sqlCompSettings.isSmartTagCompletionEnabled();
             if (lastDot == -1) {
-                if (COLLECTION_ATTRIBUTE_VALUE.accepts(myElement)) {
+                if (smartCompletionEnabled && COLLECTION_ATTRIBUTE_VALUE.accepts(myElement)) {
                     com.baomidou.plugin.idea.mybatisx.setting.ForeachCompletionSettingsState foreachSettings =
                         ForeachCompletionSupport.getSettings();
                     if (foreachSettings.isPrioritizeCollectionsEnabled()) {
@@ -328,6 +331,13 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
                         return mergeTemplatesIntoLegacyVariants(getTopLevelVariants(psiMethods), psiMethods, foreachSettings);
                     }
                 }
+                if (smartCompletionEnabled
+                    && sqlCompSettings.isExpandTemplatesInTestAttributeEnabled()
+                    && TEST_ATTRIBUTE_VALUE.accepts(myElement)) {
+                    return IfCompletionSupport.buildTestAttributeVariants(
+                        myElement, psiMethods, getRangeInElement(), sqlCompSettings
+                    );
+                }
                 return getTopLevelVariants(psiMethods);
             } else {
                 String prefix = value.substring(0, lastDot);
@@ -337,6 +347,13 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
                 PsiType type = OgnlUtils.getType(target);
 
                 if (type != null) {
+                    if (smartCompletionEnabled
+                        && sqlCompSettings.isExpandTemplatesInTestAttributeEnabled()
+                        && TEST_ATTRIBUTE_VALUE.accepts(myElement)) {
+                        return IfCompletionSupport.buildMemberTestVariants(
+                            type, lookupPrefix, myElement, getRangeInElement(), sqlCompSettings
+                        );
+                    }
                     return getMemberVariants(type, lookupPrefix, myElement.getProject());
                 }
             }

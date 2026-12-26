@@ -3,7 +3,9 @@ package com.baomidou.plugin.idea.mybatisx.reference;
 import com.baomidou.plugin.idea.mybatisx.setting.ForeachCompletionSettingsState;
 import com.baomidou.plugin.idea.mybatisx.setting.ForeachItemNamingStrategy;
 import com.baomidou.plugin.idea.mybatisx.setting.ForeachTemplateConfig;
+import com.baomidou.plugin.idea.mybatisx.setting.IfTestTypeCategory;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
+import com.baomidou.plugin.idea.mybatisx.setting.SqlCompletionSettingsState;
 import com.baomidou.plugin.idea.mybatisx.util.OgnlUtils;
 import com.intellij.codeInsight.completion.InsertHandler;
 import com.intellij.codeInsight.completion.PrioritizedLookupElement;
@@ -12,6 +14,8 @@ import com.intellij.codeInsight.lookup.LookupElementBuilder;
 import com.intellij.codeInsight.template.Template;
 import com.intellij.codeInsight.template.TemplateManager;
 import com.intellij.codeInsight.template.impl.ConstantNode;
+import com.intellij.injected.editor.DocumentWindow;
+import com.intellij.injected.editor.EditorWindow;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.Project;
@@ -273,16 +277,84 @@ public final class ForeachCompletionSupport {
         return word;
     }
 
+    public static @NotNull String deriveItemName(@Nullable String collectionExpr,
+                                                 @NotNull ForeachItemNamingStrategy strategy,
+                                                 @NotNull CollectionKind kind) {
+        String derived = deriveItemName(collectionExpr, strategy);
+        if (kind == CollectionKind.MAP && strategy != ForeachItemNamingStrategy.FIXED_ITEM && "item".equals(derived)) {
+            return "val";
+        }
+        return derived;
+    }
+
     /**
-     * Detects which built-in template id best matches the SQL text preceding {@code offset}.
+     * Checks whether the SQL context immediately preceding {@code offset} matches a configurable
+     * trigger specification (comma/semicolon-separated trailing SQL keywords or {@code regex:...}).
      */
-    public static @Nullable String detectPreferredTemplateId(@NotNull CharSequence text, int offset) {
+    public static boolean matchesContextTrigger(@Nullable String triggerSpec,
+                                                @NotNull CharSequence text,
+                                                int offset) {
+        if (triggerSpec == null || triggerSpec.isBlank()) {
+            return false;
+        }
+        String cleaned = extractCleanedSqlSnippet(text, offset);
+        String trimmedEnd = cleaned.replaceAll("\\s+$", "");
+        if (trimmedEnd.isEmpty()) {
+            return false;
+        }
+        String spec = triggerSpec.trim();
+        if (spec.regionMatches(true, 0, "regex:", 0, 6)) {
+            String rawRegex = spec.substring(6).trim();
+            if (rawRegex.isEmpty()) {
+                return false;
+            }
+            try {
+                return Pattern.compile(rawRegex, Pattern.CASE_INSENSITIVE).matcher(trimmedEnd).find();
+            } catch (RuntimeException ignored) {
+                return false;
+            }
+        }
+        for (String part : spec.split("[,;]+")) {
+            String kw = part.trim();
+            if (kw.isEmpty()) {
+                continue;
+            }
+            String upper = kw.toUpperCase(Locale.ROOT);
+            if ("WITH".equals(upper)) {
+                if (CONTEXT_UNION_PATTERN.matcher(trimmedEnd).find()) {
+                    return true;
+                }
+                continue;
+            }
+            if ("UNION ALL".equals(upper) || "UNION".equals(upper)) {
+                if (CONTEXT_UNION_PATTERN.matcher(trimmedEnd).find()) {
+                    return true;
+                }
+                continue;
+            }
+            String escaped = Pattern.quote(kw).replaceAll("\\s+", "\\\\E\\\\s+\\\\Q");
+            Pattern p = Pattern.compile("\\b" + escaped + "\\s*$", Pattern.CASE_INSENSITIVE);
+            if (p.matcher(trimmedEnd).find()) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    private static @NotNull String extractCleanedSqlSnippet(@NotNull CharSequence text, int offset) {
         int end = Math.max(0, Math.min(offset, text.length()));
         int start = Math.max(0, end - 300);
         String snippet = text.subSequence(start, end).toString();
         snippet = XML_COMMENT_PATTERN.matcher(snippet).replaceAll(" ");
         snippet = XML_TAG_PATTERN.matcher(snippet).replaceAll(" ");
-        String trimmedEnd = snippet.replaceAll("\\s+$", "");
+        return snippet;
+    }
+
+    /**
+     * Detects which built-in template id best matches the SQL text preceding {@code offset}.
+     */
+    public static @Nullable String detectPreferredTemplateId(@NotNull CharSequence text, int offset) {
+        String trimmedEnd = extractCleanedSqlSnippet(text, offset).replaceAll("\\s+$", "");
         if (CONTEXT_IN_PATTERN.matcher(trimmedEnd).find()) {
             return ForeachTemplateConfig.BUILTIN_IN;
         }
@@ -293,6 +365,34 @@ public final class ForeachCompletionSupport {
             return ForeachTemplateConfig.BUILTIN_UNION_ALL;
         }
         return null;
+    }
+
+    /**
+     * Promotes templates whose configured {@link ForeachTemplateConfig#resolveEffectiveContextTrigger()}
+     * matches the SQL text preceding {@code offset}, preserving relative order otherwise.
+     */
+    public static @NotNull List<ForeachTemplateConfig> orderTemplatesForContext(@NotNull List<ForeachTemplateConfig> templates,
+                                                                                @NotNull CharSequence text,
+                                                                                int offset) {
+        if (templates.size() <= 1) {
+            return templates;
+        }
+        List<ForeachTemplateConfig> matched = new ArrayList<>();
+        List<ForeachTemplateConfig> rest = new ArrayList<>();
+        for (ForeachTemplateConfig tpl : templates) {
+            String trigger = tpl.resolveEffectiveContextTrigger();
+            if (!trigger.isEmpty() && matchesContextTrigger(trigger, text, offset)) {
+                matched.add(tpl);
+            } else {
+                rest.add(tpl);
+            }
+        }
+        if (!matched.isEmpty()) {
+            matched.addAll(rest);
+            return matched;
+        }
+        String preferredId = detectPreferredTemplateId(text, offset);
+        return orderTemplatesForContext(templates, preferredId);
     }
 
     public static @NotNull List<ForeachTemplateConfig> orderTemplatesForContext(@NotNull List<ForeachTemplateConfig> templates,
@@ -477,9 +577,11 @@ public final class ForeachCompletionSupport {
 
         XmlTag foreachTag = PsiTreeUtil.getParentOfType(attrValueElement, XmlTag.class, true);
         int tagStart = foreachTag != null ? foreachTag.getTextOffset() : attrValueElement.getTextOffset();
-        String preferredTemplateId = detectPreferredTemplateId(attrValueElement.getContainingFile().getText(), tagStart);
-        List<ForeachTemplateConfig> orderedTemplates = orderTemplatesForContext(enabledTemplates, preferredTemplateId);
+        List<ForeachTemplateConfig> orderedTemplates = orderTemplatesForContext(
+            enabledTemplates, attrValueElement.getContainingFile().getText(), tagStart
+        );
         boolean tagHasItem = foreachTag != null && foreachTag.getAttribute("item") != null;
+        boolean autoMapIndex = settings.isAutoIndexForMapEnabled();
 
         List<Object> variants = new ArrayList<>();
         for (CollectionCandidate candidate : candidates) {
@@ -495,23 +597,24 @@ public final class ForeachCompletionSupport {
             variants.add(PrioritizedLookupElement.withPriority(pureElement, purePriority));
 
             if (candidate.kind().isIterableOrMap() && !orderedTemplates.isEmpty()) {
-                String itemName = deriveItemName(candidate.name(), namingStrategy);
+                String indexName = (candidate.kind() == CollectionKind.MAP && autoMapIndex) ? "key" : null;
+                String itemName = deriveItemName(candidate.name(), namingStrategy, candidate.kind());
                 for (int i = 0; i < orderedTemplates.size(); i++) {
                     ForeachTemplateConfig tpl = orderedTemplates.get(i);
-                    if (!hasMissingAttributeForTemplate(foreachTag, tpl)) {
+                    if (!hasMissingAttributeForTemplate(foreachTag, tpl, indexName)) {
                         continue;
                     }
                     double tplPriority = shouldPromoteTemplate
                         ? basePriority + 5.0 - (i * 0.1)
                         : basePriority - 1.0 - (i * 0.1);
-                    String tail = "  [" + tpl.resolveDisplayName() + "] " + formatAttrSummary(itemName, tpl);
+                    String tail = "  [" + tpl.resolveDisplayName() + "] " + formatAttrSummary(indexName, itemName, tpl);
                     LookupElementBuilder builder = LookupElementBuilder
                         .create(new TemplateVariantKey(candidate.name(), tpl.resolveDisplayName(), i), candidate.name())
                         .withPresentableText(candidate.name())
                         .withTailText(tail, true)
                         .withTypeText(candidate.typeText())
                         .withIcon(candidate.icon())
-                        .withInsertHandler(createAttributeTemplateInsertHandler(itemName, tpl, namingStrategy));
+                        .withInsertHandler(createAttributeTemplateInsertHandler(indexName, itemName, tpl, namingStrategy));
                     variants.add(PrioritizedLookupElement.withPriority(builder, tplPriority));
                 }
             }
@@ -519,8 +622,13 @@ public final class ForeachCompletionSupport {
         return variants.toArray();
     }
 
-    private static boolean hasMissingAttributeForTemplate(@Nullable XmlTag tag, @NotNull ForeachTemplateConfig tpl) {
+    private static boolean hasMissingAttributeForTemplate(@Nullable XmlTag tag,
+                                                          @NotNull ForeachTemplateConfig tpl,
+                                                          @Nullable String indexName) {
         if (tag == null) {
+            return true;
+        }
+        if (isNonEmpty(indexName) && tag.getAttribute("index") == null) {
             return true;
         }
         if (tag.getAttribute("item") == null) {
@@ -535,8 +643,13 @@ public final class ForeachCompletionSupport {
         return isNonEmpty(tpl.getClose()) && tag.getAttribute("close") == null;
     }
 
-    private static @NotNull String formatAttrSummary(@NotNull String itemName, @NotNull ForeachTemplateConfig tpl) {
+    private static @NotNull String formatAttrSummary(@Nullable String indexName,
+                                                     @NotNull String itemName,
+                                                     @NotNull ForeachTemplateConfig tpl) {
         StringBuilder sb = new StringBuilder();
+        if (isNonEmpty(indexName)) {
+            sb.append("index=\"").append(indexName).append("\" ");
+        }
         sb.append("item=\"").append(itemName).append('"');
         if (isNonEmpty(tpl.getOpen())) {
             sb.append(" open=\"").append(tpl.getOpen()).append('"');
@@ -551,6 +664,7 @@ public final class ForeachCompletionSupport {
     }
 
     private static @NotNull InsertHandler<LookupElement> createAttributeTemplateInsertHandler(
+        @Nullable String indexName,
         @NotNull String itemName,
         @NotNull ForeachTemplateConfig tpl,
         @NotNull ForeachItemNamingStrategy namingStrategy
@@ -573,13 +687,14 @@ public final class ForeachCompletionSupport {
             XmlTag tag = PsiTreeUtil.getParentOfType(elementAt, XmlTag.class, true);
             if (tag == null || !"foreach".equals(tag.getName())) {
                 // Fallback when XML tag hasn't finished parsing
-                String attrs = " " + formatAttrSummary(itemName, tpl);
+                String attrs = " " + formatAttrSummary(indexName, itemName, tpl);
                 document.insertString(insertOffset, attrs);
                 editor.getCaretModel().moveToOffset(insertOffset + attrs.length());
                 return;
             }
 
             // Ensure we never overwrite existing attributes on this <foreach> tag
+            boolean needIndex = isNonEmpty(indexName) && tag.getAttribute("index") == null;
             boolean needItem = tag.getAttribute("item") == null;
             boolean needOpen = isNonEmpty(tpl.getOpen()) && tag.getAttribute("open") == null;
             boolean needSep = isNonEmpty(tpl.getSeparator()) && tag.getAttribute("separator") == null;
@@ -588,6 +703,9 @@ public final class ForeachCompletionSupport {
             StringBuilder attrs = new StringBuilder();
             int itemValueRelativeStart = -1;
             int itemValueRelativeEnd = -1;
+            if (needIndex) {
+                attrs.append(" index=\"").append(escapeXmlAttr(indexName)).append('"');
+            }
             if (needItem) {
                 attrs.append(" item=\"");
                 itemValueRelativeStart = attrs.length();
@@ -651,7 +769,7 @@ public final class ForeachCompletionSupport {
                                                           boolean inlineBody) {
         StringBuilder sb = new StringBuilder();
         sb.append("<foreach collection=\"").append(escapeXmlAttr(collectionName)).append('"');
-        sb.append(' ').append(formatAttrSummary(itemName, tpl));
+        sb.append(' ').append(formatAttrSummary(null, itemName, tpl));
         sb.append('>');
         if (tpl.isInsertItemBody()) {
             if (inlineBody) {
@@ -671,13 +789,34 @@ public final class ForeachCompletionSupport {
         @NotNull ForeachItemNamingStrategy namingStrategy,
         boolean hasLeadingAngleBracket
     ) {
+        return createFullTagInsertHandler(
+            collectionName, itemName, null, CollectionKind.COLLECTION_OR_ARRAY, "", tpl, namingStrategy, hasLeadingAngleBracket
+        );
+    }
+
+    public static @NotNull InsertHandler<LookupElement> createFullTagInsertHandler(
+        @NotNull String collectionName,
+        @NotNull String itemName,
+        @Nullable String indexName,
+        @NotNull CollectionKind collectionKind,
+        @NotNull String collectionTypeText,
+        @NotNull ForeachTemplateConfig tpl,
+        @NotNull ForeachItemNamingStrategy namingStrategy,
+        boolean hasLeadingAngleBracket
+    ) {
         return (context, item) -> {
             Editor editor = context.getEditor();
+            int startOffset = context.getStartOffset();
+            int tailOffset = context.getTailOffset();
+            if (editor instanceof EditorWindow editorWindow) {
+                DocumentWindow docWindow = editorWindow.getDocument();
+                startOffset = docWindow.injectedToHost(startOffset);
+                tailOffset = docWindow.injectedToHost(tailOffset);
+                editor = editorWindow.getDelegate();
+            }
             Document document = editor.getDocument();
             Project project = context.getProject();
 
-            int startOffset = context.getStartOffset();
-            int tailOffset = context.getTailOffset();
             if (hasLeadingAngleBracket && startOffset > 0 && document.getCharsSequence().charAt(startOffset - 1) == '<') {
                 startOffset--;
             }
@@ -686,12 +825,32 @@ public final class ForeachCompletionSupport {
             int lineNum = document.getLineNumber(startOffset);
             int lineStart = document.getLineStartOffset(lineNum);
             String linePrefix = document.getText(new TextRange(lineStart, startOffset));
-            String indent = extractLeadingWhitespace(linePrefix);
-            String innerIndent = indent + "    ";
+            String baseIndent = extractLeadingWhitespace(linePrefix);
+            boolean wrapIf = tpl.isWrapWithIf() && !collectionName.isBlank();
+            String tagIndent = wrapIf ? baseIndent + "    " : baseIndent;
+            String innerIndent = tagIndent + "    ";
 
             document.deleteString(startOffset, tailOffset);
 
-            String openPart = "<foreach collection=\"" + escapeXmlAttr(collectionName) + "\" ";
+            String ifOpenPrefix = "";
+            String ifCloseSuffix = "";
+            if (wrapIf) {
+                IfTestTypeCategory ifCat = collectionTypeText.endsWith("[]")
+                    ? IfTestTypeCategory.ARRAY
+                    : (collectionKind == CollectionKind.MAP ? IfTestTypeCategory.MAP : IfTestTypeCategory.COLLECTION);
+                SqlCompletionSettingsState compSettings = MybatisXSettings.getInstance().getSqlCompletion();
+                String testExpr = IfCompletionSupport.renderTestExpressionOrDefault(collectionName, ifCat, compSettings);
+                ifOpenPrefix = "<if test=\"" + escapeXmlAttr(testExpr) + "\">\n" + tagIndent;
+                ifCloseSuffix = "\n" + baseIndent + "</if>";
+            }
+
+            StringBuilder openPartBuilder = new StringBuilder();
+            openPartBuilder.append("<foreach collection=\"").append(escapeXmlAttr(collectionName)).append("\" ");
+            if (isNonEmpty(indexName)) {
+                openPartBuilder.append("index=\"").append(escapeXmlAttr(indexName)).append("\" ");
+            }
+            String openPart = openPartBuilder.toString();
+
             StringBuilder afterItemAttrs = new StringBuilder();
             afterItemAttrs.append('"');
             if (isNonEmpty(tpl.getOpen())) {
@@ -709,7 +868,7 @@ public final class ForeachCompletionSupport {
             if (namingStrategy == ForeachItemNamingStrategy.INTERACTIVE_PLACEHOLDER) {
                 Template template = TemplateManager.getInstance(project).createTemplate("", "");
                 template.setToReformat(false);
-                template.addTextSegment(openPart + "item=\"");
+                template.addTextSegment(ifOpenPrefix + openPart + "item=\"");
                 template.addVariable("ITEM", new ConstantNode(itemName), true);
                 template.addTextSegment(afterItemAttrs.toString());
                 if (tpl.isInsertItemBody()) {
@@ -718,18 +877,18 @@ public final class ForeachCompletionSupport {
                         template.addVariableSegment("ITEM");
                         template.addTextSegment("}");
                         template.addEndVariable();
-                        template.addTextSegment("</foreach>");
+                        template.addTextSegment("</foreach>" + ifCloseSuffix);
                     } else {
                         template.addTextSegment("\n" + innerIndent + "#{");
                         template.addVariableSegment("ITEM");
                         template.addTextSegment("}");
                         template.addEndVariable();
-                        template.addTextSegment("\n" + indent + "</foreach>");
+                        template.addTextSegment("\n" + tagIndent + "</foreach>" + ifCloseSuffix);
                     }
                 } else {
                     template.addTextSegment("\n" + innerIndent);
                     template.addEndVariable();
-                    template.addTextSegment("\n" + indent + "</foreach>");
+                    template.addTextSegment("\n" + tagIndent + "</foreach>" + ifCloseSuffix);
                 }
                 editor.getCaretModel().moveToOffset(startOffset);
                 TemplateManager.getInstance(project).startTemplate(editor, template);
@@ -740,20 +899,20 @@ public final class ForeachCompletionSupport {
             int caretOffset;
             if (tpl.isInsertItemBody()) {
                 if (inlineBody) {
-                    String prefix = openPart + "item=\"" + itemName + "\"" + afterItemAttrs.substring(1)
+                    String prefix = ifOpenPrefix + openPart + "item=\"" + itemName + "\"" + afterItemAttrs.substring(1)
                         + "#{" + itemName + "}";
-                    full = prefix + "</foreach>";
+                    full = prefix + "</foreach>" + ifCloseSuffix;
                     caretOffset = startOffset + full.length();
                 } else {
                     String body = "\n" + innerIndent + "#{" + itemName + "}";
-                    full = openPart + "item=\"" + itemName + "\"" + afterItemAttrs.substring(1)
-                        + body + "\n" + indent + "</foreach>";
+                    full = ifOpenPrefix + openPart + "item=\"" + itemName + "\"" + afterItemAttrs.substring(1)
+                        + body + "\n" + tagIndent + "</foreach>" + ifCloseSuffix;
                     caretOffset = startOffset + full.length();
                 }
             } else {
-                String prefix = openPart + "item=\"" + itemName + "\"" + afterItemAttrs.substring(1)
+                String prefix = ifOpenPrefix + openPart + "item=\"" + itemName + "\"" + afterItemAttrs.substring(1)
                     + "\n" + innerIndent;
-                full = prefix + "\n" + indent + "</foreach>";
+                full = prefix + "\n" + tagIndent + "</foreach>" + ifCloseSuffix;
                 caretOffset = startOffset + prefix.length();
             }
             document.insertString(startOffset, full);

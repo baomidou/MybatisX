@@ -15,6 +15,7 @@ public class ForeachCompletionSettingsState implements Serializable {
 
     private @Nullable Boolean prioritizeCollections;
     private @Nullable Boolean expandTemplatesInCollection;
+    private @Nullable Boolean autoIndexForMap;
     private @Nullable String itemNamingStrategy;
     private @Nullable List<ForeachTemplateConfig> templates;
 
@@ -43,6 +44,18 @@ public class ForeachCompletionSettingsState implements Serializable {
 
     public boolean isExpandTemplatesInCollectionEnabled() {
         return !Boolean.FALSE.equals(expandTemplatesInCollection);
+    }
+
+    public @Nullable Boolean getAutoIndexForMap() {
+        return autoIndexForMap;
+    }
+
+    public void setAutoIndexForMap(@Nullable Boolean autoIndexForMap) {
+        this.autoIndexForMap = autoIndexForMap;
+    }
+
+    public boolean isAutoIndexForMapEnabled() {
+        return !Boolean.FALSE.equals(autoIndexForMap);
     }
 
     public @Nullable String getItemNamingStrategy() {
@@ -106,6 +119,7 @@ public class ForeachCompletionSettingsState implements Serializable {
         ForeachCompletionSettingsState copy = new ForeachCompletionSettingsState();
         copy.prioritizeCollections = this.prioritizeCollections;
         copy.expandTemplatesInCollection = this.expandTemplatesInCollection;
+        copy.autoIndexForMap = this.autoIndexForMap;
         copy.itemNamingStrategy = this.itemNamingStrategy;
         copy.setTemplates(this.templates);
         return copy;
@@ -115,6 +129,7 @@ public class ForeachCompletionSettingsState implements Serializable {
         ForeachCompletionSettingsState copy = new ForeachCompletionSettingsState();
         copy.prioritizeCollections = isPrioritizeCollectionsEnabled();
         copy.expandTemplatesInCollection = isExpandTemplatesInCollectionEnabled();
+        copy.autoIndexForMap = isAutoIndexForMapEnabled();
         copy.itemNamingStrategy = resolveItemNamingStrategy().name();
         copy.setTemplates(resolveTemplates());
         return copy;
@@ -126,6 +141,7 @@ public class ForeachCompletionSettingsState implements Serializable {
         if (!(o instanceof ForeachCompletionSettingsState that)) return false;
         return isPrioritizeCollectionsEnabled() == that.isPrioritizeCollectionsEnabled()
             && isExpandTemplatesInCollectionEnabled() == that.isExpandTemplatesInCollectionEnabled()
+            && isAutoIndexForMapEnabled() == that.isAutoIndexForMapEnabled()
             && resolveItemNamingStrategy() == that.resolveItemNamingStrategy()
             && Objects.equals(resolveTemplates(), that.resolveTemplates());
     }
@@ -135,6 +151,7 @@ public class ForeachCompletionSettingsState implements Serializable {
         return Objects.hash(
             isPrioritizeCollectionsEnabled(),
             isExpandTemplatesInCollectionEnabled(),
+            isAutoIndexForMapEnabled(),
             resolveItemNamingStrategy(),
             resolveTemplates()
         );

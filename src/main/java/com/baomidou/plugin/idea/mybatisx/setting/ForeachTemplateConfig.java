@@ -25,6 +25,8 @@ public class ForeachTemplateConfig implements Serializable {
     private @Nullable String separator;
     private @Nullable String close;
     private boolean insertItemBody;
+    private @Nullable String contextTrigger;
+    private boolean wrapWithIf;
 
     public ForeachTemplateConfig() {
     }
@@ -36,6 +38,18 @@ public class ForeachTemplateConfig implements Serializable {
                                  @Nullable String separator,
                                  @Nullable String close,
                                  boolean insertItemBody) {
+        this(id, name, enabled, open, separator, close, insertItemBody, defaultContextTriggerForId(id), false);
+    }
+
+    public ForeachTemplateConfig(@Nullable String id,
+                                 @Nullable String name,
+                                 boolean enabled,
+                                 @Nullable String open,
+                                 @Nullable String separator,
+                                 @Nullable String close,
+                                 boolean insertItemBody,
+                                 @Nullable String contextTrigger,
+                                 boolean wrapWithIf) {
         this.id = id;
         this.name = name;
         this.enabled = enabled;
@@ -43,14 +57,28 @@ public class ForeachTemplateConfig implements Serializable {
         this.separator = normalizeAttr(separator);
         this.close = normalizeAttr(close);
         this.insertItemBody = insertItemBody;
+        this.contextTrigger = contextTrigger == null ? null : contextTrigger.trim();
+        this.wrapWithIf = wrapWithIf;
     }
 
     public static @NotNull List<ForeachTemplateConfig> defaultTemplates() {
         List<ForeachTemplateConfig> defaults = new ArrayList<>(3);
-        defaults.add(new ForeachTemplateConfig(BUILTIN_IN, "", true, "(", ",", ")", true));
-        defaults.add(new ForeachTemplateConfig(BUILTIN_UNION_ALL, "", true, "", "UNION ALL", "", false));
-        defaults.add(new ForeachTemplateConfig(BUILTIN_VALUES, "", true, "", ",", "", false));
+        defaults.add(new ForeachTemplateConfig(BUILTIN_IN, "", true, "(", ",", ")", true, "IN", false));
+        defaults.add(new ForeachTemplateConfig(BUILTIN_UNION_ALL, "", true, "", "UNION ALL", "", false, "UNION ALL, WITH", false));
+        defaults.add(new ForeachTemplateConfig(BUILTIN_VALUES, "", true, "", ",", "", false, "VALUES", false));
         return defaults;
+    }
+
+    public static @NotNull String defaultContextTriggerForId(@Nullable String id) {
+        if (id == null || id.isBlank()) {
+            return "";
+        }
+        return switch (id.trim()) {
+            case BUILTIN_IN -> "IN";
+            case BUILTIN_UNION_ALL -> "UNION ALL, WITH";
+            case BUILTIN_VALUES -> "VALUES";
+            default -> "";
+        };
     }
 
     public @Nullable String getId() {
@@ -109,6 +137,29 @@ public class ForeachTemplateConfig implements Serializable {
         this.insertItemBody = insertItemBody;
     }
 
+    public @Nullable String getContextTrigger() {
+        return contextTrigger;
+    }
+
+    public void setContextTrigger(@Nullable String contextTrigger) {
+        this.contextTrigger = contextTrigger == null ? null : contextTrigger.trim();
+    }
+
+    public @NotNull String resolveEffectiveContextTrigger() {
+        if (contextTrigger == null) {
+            return defaultContextTriggerForId(id);
+        }
+        return contextTrigger.trim();
+    }
+
+    public boolean isWrapWithIf() {
+        return wrapWithIf;
+    }
+
+    public void setWrapWithIf(boolean wrapWithIf) {
+        this.wrapWithIf = wrapWithIf;
+    }
+
     public @NotNull String resolveDisplayName() {
         if (name != null && !name.isBlank()) {
             return name.trim();
@@ -133,7 +184,9 @@ public class ForeachTemplateConfig implements Serializable {
     }
 
     public @NotNull ForeachTemplateConfig copy() {
-        return new ForeachTemplateConfig(id, name, enabled, open, separator, close, insertItemBody);
+        return new ForeachTemplateConfig(
+            id, name, enabled, open, separator, close, insertItemBody, resolveEffectiveContextTrigger(), wrapWithIf
+        );
     }
 
     private static @NotNull String normalizeAttr(@Nullable String value) {
@@ -155,15 +208,20 @@ public class ForeachTemplateConfig implements Serializable {
         if (!(o instanceof ForeachTemplateConfig that)) return false;
         return enabled == that.enabled
             && insertItemBody == that.insertItemBody
+            && wrapWithIf == that.wrapWithIf
             && Objects.equals(id, that.id)
             && Objects.equals(normalizeAttr(name), normalizeAttr(that.name))
             && Objects.equals(normalizeAttr(open), normalizeAttr(that.open))
             && Objects.equals(normalizeAttr(separator), normalizeAttr(that.separator))
-            && Objects.equals(normalizeAttr(close), normalizeAttr(that.close));
+            && Objects.equals(normalizeAttr(close), normalizeAttr(that.close))
+            && Objects.equals(resolveEffectiveContextTrigger(), that.resolveEffectiveContextTrigger());
     }
 
     @Override
     public int hashCode() {
-        return Objects.hash(id, normalizeAttr(name), enabled, normalizeAttr(open), normalizeAttr(separator), normalizeAttr(close), insertItemBody);
+        return Objects.hash(
+            id, normalizeAttr(name), enabled, normalizeAttr(open), normalizeAttr(separator),
+            normalizeAttr(close), insertItemBody, resolveEffectiveContextTrigger(), wrapWithIf
+        );
     }
 }
