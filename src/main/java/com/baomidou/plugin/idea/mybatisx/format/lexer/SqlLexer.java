@@ -331,8 +331,13 @@ public final class SqlLexer {
                 }
 
                 // XML escaped comparison operators (&lt;=, &gt;=, &lt;&gt;, &lt;, &gt;)
+                // In highlighting mode (spans != null), also keep other XML entities (&amp;, &#62;, &#x3E;, etc.)
+                // intact so numeric entities do not turn the rest of the line into a MySQL '#' comment.
                 if (c == '&') {
                     String xmlOp = matchXmlEntityOperator();
+                    if (xmlOp == null && spans != null) {
+                        xmlOp = matchAnyXmlEntity();
+                    }
                     if (xmlOp != null) {
                         pos += xmlOp.length();
                         emitToken(tokens, new SqlToken(SqlTokenType.OPERATOR, xmlOp, blankLineBefore), tokStart);
@@ -607,6 +612,61 @@ public final class SqlLexer {
             return null;
         }
 
+        private String matchAnyXmlEntity() {
+            int i = pos + 1;
+            if (i >= len) {
+                return null;
+            }
+            char first = src.charAt(i);
+            if (first == '#') {
+                i++;
+                if (i >= len) {
+                    return null;
+                }
+                if (src.charAt(i) == 'x' || src.charAt(i) == 'X') {
+                    i++;
+                    int hexStart = i;
+                    while (i < len && isHexDigit(src.charAt(i))) {
+                        i++;
+                    }
+                    if (i == hexStart || i >= len || src.charAt(i) != ';') {
+                        return null;
+                    }
+                    return src.substring(pos, i + 1);
+                }
+                int digitStart = i;
+                while (i < len && src.charAt(i) >= '0' && src.charAt(i) <= '9') {
+                    i++;
+                }
+                if (i == digitStart || i >= len || src.charAt(i) != ';') {
+                    return null;
+                }
+                return src.substring(pos, i + 1);
+            }
+            if (!Character.isLetter(first)) {
+                return null;
+            }
+            i++;
+            while (i < len) {
+                char ch = src.charAt(i);
+                if (Character.isLetterOrDigit(ch) || ch == '_' || ch == '.' || ch == '-') {
+                    i++;
+                } else {
+                    break;
+                }
+            }
+            if (i >= len || src.charAt(i) != ';') {
+                return null;
+            }
+            return src.substring(pos, i + 1);
+        }
+
+        private static boolean isHexDigit(char ch) {
+            return (ch >= '0' && ch <= '9')
+                || (ch >= 'a' && ch <= 'f')
+                || (ch >= 'A' && ch <= 'F');
+        }
+
         private SqlToken scanLineComment(boolean blankLineBefore) {
             int start = pos;
             while (pos < len && src.charAt(pos) != '\n' && src.charAt(pos) != '\r') {
@@ -831,10 +891,6 @@ public final class SqlLexer {
 
         private static boolean isWordPart(char c) {
             return Character.isLetterOrDigit(c) || c == '_' || c == '$';
-        }
-
-        private static boolean isHexDigit(char c) {
-            return Character.isDigit(c) || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
         }
     }
 }
