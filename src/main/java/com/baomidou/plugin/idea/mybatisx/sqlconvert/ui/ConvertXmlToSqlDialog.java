@@ -160,7 +160,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     private @Nullable SqlExecutionOutcome lastExecutionOutcome;
 
     // Ultimate DB toolbar components (null in Community Edition)
-    private @Nullable ComboBox<DataSourceDescriptor> dataSourceCombo;
+    private @Nullable DataSourceTreeSelector dataSourceSelector;
     private @Nullable ComboBox<SchemaDescriptor> schemaCombo;
     private @Nullable ComboBox<Integer> maxRowsCombo;
     private @Nullable JButton refreshDsButton;
@@ -397,46 +397,39 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         dsLabel.setFont(JBFont.label().asBold());
         selectors.add(dsLabel);
 
-        dataSourceCombo = new ComboBox<>();
-        dataSourceCombo.setMinimumAndPreferredWidth(JBUI.scale(210));
-        dataSourceCombo.setRenderer(SimpleListCellRenderer.create((label, ds, index) -> {
-            if (ds == null) {
-                label.setText(MybatisXBundle.message("sqlConvert.dataSource.none"));
-                label.setIcon(null);
-            } else {
-                StringBuilder text = new StringBuilder(ds.name());
-                if (!ds.dbmsName().isBlank()) {
-                    text.append(" [").append(ds.dbmsName()).append(']');
-                }
-                if (ds.readOnly()) {
-                    text.append(" (RO)");
-                }
-                label.setText(text.toString());
-                label.setIcon(ds.icon());
-            }
-        }));
-        dataSourceCombo.addActionListener(e -> {
+        dataSourceSelector = new DataSourceTreeSelector((ds, schemaKey) -> {
             if (!updatingDataSourceCombos) {
-                onDataSourceChanged();
+                onDataSourceSelected(ds, schemaKey);
             }
         });
-        selectors.add(dataSourceCombo);
+        dataSourceSelector.setMinimumAndPreferredWidth(JBUI.scale(220));
+        selectors.add(dataSourceSelector);
 
         JBLabel schemaLabel = new JBLabel(MybatisXBundle.message("sqlConvert.label.schema"));
         selectors.add(schemaLabel);
 
         schemaCombo = new ComboBox<>();
         schemaCombo.setMinimumAndPreferredWidth(JBUI.scale(140));
-        schemaCombo.setRenderer(SimpleListCellRenderer.create(
-            MybatisXBundle.message("sqlConvert.schema.default"),
-            SchemaDescriptor::displayName
-        ));
+        schemaCombo.setRenderer(SimpleListCellRenderer.create((label, schema, index) -> {
+            if (schema == null || schema.key().isBlank()) {
+                label.setText(MybatisXBundle.message("sqlConvert.schema.default"));
+                label.setIcon(null);
+            } else {
+                label.setText(schema.displayName());
+                label.setIcon(schema.icon());
+            }
+        }));
         schemaCombo.addActionListener(e -> {
             if (!updatingDataSourceCombos) {
                 SchemaDescriptor selected = (SchemaDescriptor) schemaCombo.getSelectedItem();
-                SqlVariableSessionStore.setLastSchemaKey(project, selected != null ? selected.key() : "");
+                String key = selected != null ? selected.key() : "";
+                SqlVariableSessionStore.setLastSchemaKey(project, key);
+                if (dataSourceSelector != null) {
+                    dataSourceSelector.setSelectedSchemaKey(key);
+                }
             }
         });
+        dataSourceSelector.matchHeightOf(schemaCombo);
         selectors.add(schemaCombo);
 
         refreshDsButton = new JButton(AllIcons.Actions.Refresh);
@@ -1013,34 +1006,38 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     }
 
     private void reloadDataSources(boolean isInitialLoad) {
-        if (dbBridge == null || dataSourceCombo == null || schemaCombo == null) {
+        if (dbBridge == null || dataSourceSelector == null || schemaCombo == null) {
             return;
         }
         List<DataSourceDescriptor> dataSources = ReadAction.compute(dbBridge::listDataSources);
+        DataSourceDescriptor currentDs = dataSourceSelector.getSelectedDataSource();
         String preferredId = isInitialLoad
             ? SqlVariableSessionStore.getLastDataSourceId(project)
-            : (dataSourceCombo.getSelectedItem() instanceof DataSourceDescriptor d ? d.id() : null);
+            : (currentDs != null ? currentDs.id() : null);
+        SchemaDescriptor currentSchema = (SchemaDescriptor) schemaCombo.getSelectedItem();
+        String preferredSchemaKey = isInitialLoad
+            ? SqlVariableSessionStore.getLastSchemaKey(project)
+            : (currentSchema != null && !currentSchema.key().isBlank() ? currentSchema.key() : null);
+
+        DataSourceDescriptor selected = null;
+        for (DataSourceDescriptor ds : dataSources) {
+            if (Objects.equals(ds.id(), preferredId)) {
+                selected = ds;
+                break;
+            }
+        }
+        if (selected == null && !dataSources.isEmpty()) {
+            selected = dataSources.get(0);
+        }
 
         updatingDataSourceCombos = true;
         try {
-            DefaultComboBoxModel<DataSourceDescriptor> model = new DefaultComboBoxModel<>();
-            DataSourceDescriptor selected = null;
-            for (DataSourceDescriptor ds : dataSources) {
-                model.addElement(ds);
-                if (Objects.equals(ds.id(), preferredId)) {
-                    selected = ds;
-                }
-            }
-            if (selected == null && !dataSources.isEmpty()) {
-                selected = dataSources.get(0);
-            }
-            dataSourceCombo.setModel(model);
-            dataSourceCombo.setSelectedItem(selected);
+            dataSourceSelector.setDataSources(dataSources, selected, preferredSchemaKey);
         } finally {
             updatingDataSourceCombos = false;
         }
 
-        boolean hasDs = !dataSources.isEmpty();
+        boolean hasDs = selected != null;
         if (noDataSourceBanner != null) {
             noDataSourceBanner.setVisible(!hasDs);
         }
@@ -1053,7 +1050,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         schemaCombo.setEnabled(hasDs);
 
         if (hasDs) {
-            onDataSourceChanged();
+            onDataSourceSelected(selected, preferredSchemaKey);
         } else {
             schemaCombo.setModel(new DefaultComboBoxModel<>(new SchemaDescriptor[]{
                 new SchemaDescriptor("", MybatisXBundle.message("sqlConvert.schema.default"))
@@ -1061,18 +1058,18 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         }
     }
 
-    private void onDataSourceChanged() {
-        if (dbBridge == null || dataSourceCombo == null || schemaCombo == null) {
-            return;
-        }
-        DataSourceDescriptor selected = (DataSourceDescriptor) dataSourceCombo.getSelectedItem();
-        if (selected == null) {
+    private void onDataSourceSelected(@NotNull DataSourceDescriptor selected, @Nullable String explicitSchemaKey) {
+        if (dbBridge == null || dataSourceSelector == null || schemaCombo == null) {
             return;
         }
         SqlVariableSessionStore.setLastDataSourceId(project, selected.id());
 
-        List<SchemaDescriptor> schemas = ReadAction.compute(() -> dbBridge.listSchemas(selected.id()));
-        String savedSchema = SqlVariableSessionStore.getLastSchemaKey(project);
+        List<SchemaDescriptor> schemas = !selected.schemas().isEmpty()
+            ? selected.schemas()
+            : ReadAction.compute(() -> dbBridge.listSchemas(selected.id()));
+        String targetSchemaKey = explicitSchemaKey != null
+            ? explicitSchemaKey
+            : SqlVariableSessionStore.getLastSchemaKey(project);
 
         updatingDataSourceCombos = true;
         try {
@@ -1082,12 +1079,17 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             SchemaDescriptor chosen = defaultItem;
             for (SchemaDescriptor s : schemas) {
                 schemaModel.addElement(s);
-                if (Objects.equals(s.key(), savedSchema)) {
+                if (Objects.equals(s.key(), targetSchemaKey)) {
                     chosen = s;
                 }
             }
             schemaCombo.setModel(schemaModel);
             schemaCombo.setSelectedItem(chosen);
+            String effectiveSchemaKey = chosen != null && !chosen.key().isBlank() ? chosen.key() : "";
+            if (explicitSchemaKey != null) {
+                SqlVariableSessionStore.setLastSchemaKey(project, effectiveSchemaKey);
+            }
+            dataSourceSelector.setSelectedSchemaKey(effectiveSchemaKey);
 
             if (!userOverrodeDialect) {
                 String suggestedDialect = ReadAction.compute(() -> dbBridge.suggestFormatterDialect(selected.id()));
@@ -1111,11 +1113,11 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     }
 
     private void executeCurrentSql() {
-        if (dbBridge == null || dataSourceCombo == null) {
+        if (dbBridge == null || dataSourceSelector == null) {
             return;
         }
         stopCellEditing();
-        DataSourceDescriptor ds = (DataSourceDescriptor) dataSourceCombo.getSelectedItem();
+        DataSourceDescriptor ds = dataSourceSelector.getSelectedDataSource();
         if (ds == null) {
             return;
         }
@@ -1227,11 +1229,11 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     }
 
     private void openCurrentSqlInConsole() {
-        if (dbBridge == null || dataSourceCombo == null) {
+        if (dbBridge == null || dataSourceSelector == null) {
             return;
         }
         stopCellEditing();
-        DataSourceDescriptor ds = (DataSourceDescriptor) dataSourceCombo.getSelectedItem();
+        DataSourceDescriptor ds = dataSourceSelector.getSelectedDataSource();
         if (ds == null) {
             return;
         }
@@ -1251,18 +1253,18 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     }
 
     private void setRunningState(boolean running) {
+        boolean hasDs = dataSourceSelector != null && dataSourceSelector.getSelectedDataSource() != null;
         if (executeButton != null) {
-            boolean hasDs = dataSourceCombo != null && dataSourceCombo.getSelectedItem() != null;
             executeButton.setEnabled(!running && hasDs);
         }
         if (stopButton != null) {
             stopButton.setEnabled(running);
         }
-        if (dataSourceCombo != null) {
-            dataSourceCombo.setEnabled(!running);
+        if (dataSourceSelector != null) {
+            dataSourceSelector.setEnabled(!running);
         }
         if (schemaCombo != null) {
-            schemaCombo.setEnabled(!running && dataSourceCombo != null && dataSourceCombo.getSelectedItem() != null);
+            schemaCombo.setEnabled(!running && hasDs);
         }
     }
 

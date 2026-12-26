@@ -38,11 +38,25 @@ public interface SqlExecutionBridge {
                                 @NotNull String dbmsName,
                                 @Nullable String url,
                                 boolean readOnly,
-                                @Nullable Icon icon) {
+                                @Nullable Icon icon,
+                                @Nullable String groupPath,
+                                @NotNull List<SchemaDescriptor> schemas) {
+        public DataSourceDescriptor(@NotNull String id,
+                                    @NotNull String name,
+                                    @NotNull String dbmsName,
+                                    @Nullable String url,
+                                    boolean readOnly,
+                                    @Nullable Icon icon) {
+            this(id, name, dbmsName, url, readOnly, icon, null, List.of());
+        }
     }
 
     record SchemaDescriptor(@NotNull String key,
-                            @NotNull String displayName) {
+                            @NotNull String displayName,
+                            @Nullable Icon icon) {
+        public SchemaDescriptor(@NotNull String key, @NotNull String displayName) {
+            this(key, displayName, null);
+        }
     }
 
     record SqlExecutionRequest(@NotNull String dataSourceId,

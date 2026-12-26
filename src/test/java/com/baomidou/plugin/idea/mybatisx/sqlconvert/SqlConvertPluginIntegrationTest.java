@@ -16,6 +16,8 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableSpec;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableType;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableValue;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ui.ConvertXmlToSqlDialog;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.ui.DataSourceTreeModelBuilder;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.ui.DataSourceTreeSelector;
 import com.intellij.openapi.actionSystem.ActionUiKind;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
@@ -175,6 +177,8 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
         Class<?>[] coreClasses = {
             SqlExecutionBridge.class,
             ConvertXmlToSqlDialog.class,
+            DataSourceTreeModelBuilder.class,
+            DataSourceTreeSelector.class,
             ConvertXmlToSqlAction.class,
             ConvertXmlToSqlIntention.class,
             PsiXmlStatementExtractor.class,

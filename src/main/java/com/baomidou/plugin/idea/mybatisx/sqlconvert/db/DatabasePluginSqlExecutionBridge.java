@@ -19,9 +19,11 @@ import com.intellij.database.util.DbUIUtil;
 import com.intellij.database.util.GuardedRef;
 import com.intellij.database.util.ObjectPath;
 import com.intellij.database.util.SearchPath;
+import com.intellij.database.util.TreePattern;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.util.containers.JBIterable;
+import icons.DatabaseIcons;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -70,16 +72,19 @@ public final class DatabasePluginSqlExecutionBridge implements SqlExecutionBridg
             String name = local.getName() != null ? local.getName() : id;
             Dbms dbms = local.getDbms();
             String dbmsName = dbms != null ? dbms.getDisplayName() : "";
+            String groupPath = normalizeGroupPath(local.getGroupName());
+            List<SchemaDescriptor> schemas = collectSchemas(dbDs, local);
             result.add(new DataSourceDescriptor(
                 id,
                 name,
                 dbmsName,
                 local.getUrl(),
                 local.isReadOnly(),
-                local.getIcon()
+                local.getIcon(),
+                groupPath,
+                schemas
             ));
         }
-        result.sort(Comparator.comparing(DataSourceDescriptor::name, String.CASE_INSENSITIVE_ORDER));
         return result;
     }
 
@@ -89,24 +94,60 @@ public final class DatabasePluginSqlExecutionBridge implements SqlExecutionBridg
         if (dbDs == null) {
             return List.of();
         }
+        LocalDataSource local = DbImplUtilCore.getLocalDataSource(dbDs);
+        return collectSchemas(dbDs, local);
+    }
+
+    private @NotNull List<SchemaDescriptor> collectSchemas(@NotNull DbDataSource dbDs,
+                                                           @Nullable LocalDataSource local) {
         Map<String, SchemaDescriptor> schemas = new LinkedHashMap<>();
-        try {
-            JBIterable<? extends DasNamespace> iterable = DasUtil.getSchemas(dbDs);
-            if (iterable != null) {
-                for (DasNamespace ns : iterable) {
-                    if (ns == null || ns.getName() == null || ns.getName().isBlank()) {
-                        continue;
+        TreePattern scope = local != null ? local.getIntrospectionScope() : null;
+        if (scope != null) {
+            try {
+                JBIterable<? extends DasNamespace> visible = DbImplUtilCore.getNamespaces(dbDs, scope);
+                if (visible != null) {
+                    for (DasNamespace ns : visible) {
+                        addSchemaDescriptor(schemas, ns);
                     }
-                    String display = buildSchemaDisplayName(ns);
-                    schemas.putIfAbsent(display, new SchemaDescriptor(display, display));
                 }
+            } catch (RuntimeException ex) {
+                LOG.debug("Failed to enumerate visible namespaces for datasource " + dbDs.getName(), ex);
             }
-        } catch (RuntimeException ex) {
-            LOG.debug("Failed to enumerate schemas for datasource " + dataSourceId, ex);
+        }
+        if (schemas.isEmpty()) {
+            try {
+                JBIterable<? extends DasNamespace> iterable = DasUtil.getSchemas(dbDs);
+                if (iterable != null) {
+                    for (DasNamespace ns : iterable) {
+                        addSchemaDescriptor(schemas, ns);
+                    }
+                }
+            } catch (RuntimeException ex) {
+                LOG.debug("Failed to enumerate schemas for datasource " + dbDs.getName(), ex);
+            }
         }
         List<SchemaDescriptor> list = new ArrayList<>(schemas.values());
         list.sort(Comparator.comparing(SchemaDescriptor::displayName, String.CASE_INSENSITIVE_ORDER));
         return list;
+    }
+
+    private static void addSchemaDescriptor(@NotNull Map<String, SchemaDescriptor> target,
+                                            @Nullable DasNamespace ns) {
+        if (ns == null || ns.getName() == null || ns.getName().isBlank()) {
+            return;
+        }
+        String display = buildSchemaDisplayName(ns);
+        if (!display.isBlank()) {
+            target.putIfAbsent(display, new SchemaDescriptor(display, display, DatabaseIcons.Schema));
+        }
+    }
+
+    private static @Nullable String normalizeGroupPath(@Nullable String rawGroupName) {
+        if (rawGroupName == null) {
+            return null;
+        }
+        String trimmed = rawGroupName.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     @Override
@@ -385,6 +426,21 @@ public final class DatabasePluginSqlExecutionBridge implements SqlExecutionBridg
                 for (DasNamespace ns : iterable) {
                     if (ns != null && schemaKey.equals(buildSchemaDisplayName(ns))) {
                         return ns;
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        try {
+            LocalDataSource local = DbImplUtilCore.getLocalDataSource(dbDs);
+            TreePattern scope = local != null ? local.getIntrospectionScope() : null;
+            if (scope != null) {
+                JBIterable<? extends DasNamespace> visible = DbImplUtilCore.getNamespaces(dbDs, scope);
+                if (visible != null) {
+                    for (DasNamespace ns : visible) {
+                        if (ns != null && schemaKey.equals(buildSchemaDisplayName(ns))) {
+                            return ns;
+                        }
                     }
                 }
             }
