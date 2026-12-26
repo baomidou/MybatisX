@@ -1767,21 +1767,76 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         }
 
         SqlExecutionRequest request = new SqlExecutionRequest(ds.id(), schemaKey, sql, maxRows);
-        ApplicationManager.getApplication().executeOnPooledThread(() -> {
-            SqlExecutionOutcome outcome = dbBridge.executeSql(request, hook -> {
-                if (executionSeq.get() == seq) {
-                    activeCancelHook.set(hook);
+        String taskTitle = MybatisXBundle.message("sqlConvert.result.running", ds.name());
+        ProgressManager.getInstance().run(new Task.Backgroundable(project, taskTitle, true) {
+            private final AtomicReference<Runnable> stmtCancelHook = new AtomicReference<>();
+            private volatile Runnable combinedCancelHook;
+
+            @Override
+            public void onCancel() {
+                Runnable stmtCancel = stmtCancelHook.getAndSet(null);
+                if (stmtCancel != null) {
+                    ApplicationManager.getApplication().executeOnPooledThread(stmtCancel);
                 }
-            });
-            ApplicationManager.getApplication().invokeLater(() -> {
+                if (executionSeq.compareAndSet(seq, seq + 1)) {
+                    long cancelledSeq = seq + 1;
+                    Runnable combined = combinedCancelHook;
+                    if (combined != null) {
+                        activeCancelHook.compareAndSet(combined, null);
+                    }
+                    ApplicationManager.getApplication().invokeLater(() -> {
+                        if (disposed || executionSeq.get() != cancelledSeq) {
+                            return;
+                        }
+                        setRunningState(false);
+                        if (resultStatusLabel != null) {
+                            resultStatusLabel.setIcon(AllIcons.General.Warning);
+                            resultStatusLabel.setForeground(WARNING_FG);
+                            resultStatusLabel.setText(MybatisXBundle.message("sqlConvert.result.cancelled"));
+                        }
+                    }, ModalityState.any());
+                }
+            }
+
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                indicator.setIndeterminate(true);
+                Runnable combined = () -> {
+                    indicator.cancel();
+                    Runnable stmtCancel = stmtCancelHook.getAndSet(null);
+                    if (stmtCancel != null) {
+                        stmtCancel.run();
+                    }
+                };
+                combinedCancelHook = combined;
+                activeCancelHook.set(combined);
                 if (disposed || executionSeq.get() != seq) {
+                    activeCancelHook.compareAndSet(combined, null);
+                    indicator.cancel();
                     return;
                 }
-                activeCancelHook.set(null);
-                setRunningState(false);
-                this.lastExecutedRequest = request;
-                displayExecutionOutcome(outcome);
-            }, ModalityState.any());
+                SqlExecutionOutcome outcome = dbBridge.executeSql(request, hook -> {
+                    if (executionSeq.get() == seq && !indicator.isCanceled()) {
+                        stmtCancelHook.set(hook);
+                    } else if (hook != null) {
+                        ApplicationManager.getApplication().executeOnPooledThread(hook);
+                    }
+                });
+                stmtCancelHook.set(null);
+                if (indicator.isCanceled()) {
+                    activeCancelHook.compareAndSet(combined, null);
+                    return;
+                }
+                ApplicationManager.getApplication().invokeLater(() -> {
+                    if (disposed || executionSeq.get() != seq) {
+                        return;
+                    }
+                    activeCancelHook.set(null);
+                    setRunningState(false);
+                    ConvertXmlToSqlDialog.this.lastExecutedRequest = request;
+                    displayExecutionOutcome(outcome);
+                }, ModalityState.any());
+            }
         });
     }
 

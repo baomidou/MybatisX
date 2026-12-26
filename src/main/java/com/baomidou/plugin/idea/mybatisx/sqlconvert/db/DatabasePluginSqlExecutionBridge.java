@@ -56,6 +56,8 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
+import com.intellij.openapi.progress.EmptyProgressIndicator;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiFile;
@@ -81,6 +83,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 /**
@@ -1017,7 +1020,7 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
             builder.setDestination(destination);
         }
 
-        try (GuardedRef<DatabaseConnection> connRef = builder.createBlocking()) {
+        try (GuardedRef<DatabaseConnection> connRef = createConnectionBlocking(builder)) {
             DatabaseConnection dbConn = connRef.get();
             if (dbConn == null) {
                 return SqlExecutionOutcome.failure("Failed to acquire database connection.", elapsedMs(startNs));
@@ -1288,7 +1291,7 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
             builder.setDestination(target.destination());
         }
 
-        try (GuardedRef<DatabaseConnection> connRef = builder.createBlocking()) {
+        try (GuardedRef<DatabaseConnection> connRef = createConnectionBlocking(builder)) {
             DatabaseConnection dbConn = connRef.get();
             if (dbConn == null) {
                 return new ColumnCommentLookupResult(commentsByTable, metadataAccessible, permissionDenied, "Failed to acquire database connection.");
@@ -2290,6 +2293,26 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
         }
         String msg = root.getMessage();
         return (msg == null || msg.isBlank()) ? root.getClass().getSimpleName() : msg;
+    }
+
+    private static GuardedRef<DatabaseConnection> createConnectionBlocking(
+        @NotNull DatabaseConnectionManager.Builder builder) throws SQLException {
+        if (ProgressManager.getInstance().getProgressIndicator() != null) {
+            return builder.createBlocking();
+        }
+        AtomicReference<GuardedRef<DatabaseConnection>> connRef = new AtomicReference<>();
+        AtomicReference<SQLException> sqlEx = new AtomicReference<>();
+        ProgressManager.getInstance().runProcess(() -> {
+            try {
+                connRef.set(builder.createBlocking());
+            } catch (SQLException ex) {
+                sqlEx.set(ex);
+            }
+        }, new EmptyProgressIndicator());
+        if (sqlEx.get() != null) {
+            throw sqlEx.get();
+        }
+        return connRef.get();
     }
 
     private static long elapsedMs(long startNs) {
