@@ -85,6 +85,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private DataExtractorSettingsState dataExtractor;
     /**
+     * 查询结果 Excel (.xlsx) 导出配置（默认导出范围、列名替换策略）
+     */
+    private ExcelExportSettingsState excelExport;
+    /**
      * @deprecated Unified into {@code sqlFormatter.annotationSqlStyle}; kept for XML migration compatibility.
      */
     private Boolean useJdk17TextBlock;
@@ -100,6 +104,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
     @Getter(AccessLevel.NONE)
     @Setter(AccessLevel.NONE)
     private final transient List<Runnable> languageChangeListeners = new CopyOnWriteArrayList<>();
+
+    @Getter(AccessLevel.NONE)
+    @Setter(AccessLevel.NONE)
+    private final transient List<Runnable> excelExportSettingsChangeListeners = new CopyOnWriteArrayList<>();
 
     /**
      * Gets instance.
@@ -263,6 +271,32 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
             dataExtractor = new DataExtractorSettingsState();
         }
         return dataExtractor;
+    }
+
+    public @NotNull ExcelExportSettingsState getExcelExport() {
+        if (excelExport == null) {
+            excelExport = new ExcelExportSettingsState();
+        }
+        return excelExport;
+    }
+
+    public void setExcelExport(@Nullable ExcelExportSettingsState excelExport) {
+        this.excelExport = excelExport == null ? new ExcelExportSettingsState() : excelExport.copy();
+        notifyExcelExportSettingsChanged();
+    }
+
+    public void addExcelExportSettingsChangeListener(@NotNull Runnable listener) {
+        excelExportSettingsChangeListeners.add(listener);
+    }
+
+    public void removeExcelExportSettingsChangeListener(@NotNull Runnable listener) {
+        excelExportSettingsChangeListeners.remove(listener);
+    }
+
+    public void notifyExcelExportSettingsChanged() {
+        for (Runnable listener : excelExportSettingsChangeListeners) {
+            listener.run();
+        }
     }
 
     @Nullable

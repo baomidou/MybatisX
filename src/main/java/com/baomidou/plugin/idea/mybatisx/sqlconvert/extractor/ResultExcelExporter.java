@@ -89,6 +89,8 @@ public final class ResultExcelExporter {
         List<String> types = outcome.columnTypes();
         List<Integer> jdbcTypes = outcome.columnJdbcTypes();
         List<String> tableNames = outcome.columnTableNames();
+        List<String> originNames = outcome.columnOriginNames();
+        List<String> originSchemas = outcome.columnOriginSchemas();
         List<Boolean> computedFlags = outcome.columnComputed();
         List<Boolean> generatedFlags = outcome.columnGenerated();
 
@@ -99,16 +101,22 @@ public final class ResultExcelExporter {
             String typeName = c < types.size() && types.get(c) != null ? types.get(c) : "";
             int jdbcType = c < jdbcTypes.size() && jdbcTypes.get(c) != null ? jdbcTypes.get(c) : Types.OTHER;
             String tbl = c < tableNames.size() ? tableNames.get(c) : null;
+            String origCol = c < originNames.size() ? originNames.get(c) : null;
+            String origSch = c < originSchemas.size() ? originSchemas.get(c) : null;
             boolean computed = c < computedFlags.size() && Boolean.TRUE.equals(computedFlags.get(c));
             boolean generated = c < generatedFlags.size() && Boolean.TRUE.equals(generatedFlags.get(c));
+            String cleanTbl = tbl != null && !tbl.isBlank() ? tbl : null;
             columns.add(new ResultColumnMeta(
                 c,
                 name,
                 typeName,
                 jdbcType,
-                tbl != null && !tbl.isBlank() ? tbl : null,
+                cleanTbl,
                 computed,
-                generated
+                generated,
+                origSch != null && !origSch.isBlank() ? origSch : null,
+                cleanTbl,
+                origCol != null && !origCol.isBlank() ? origCol : null
             ));
         }
 

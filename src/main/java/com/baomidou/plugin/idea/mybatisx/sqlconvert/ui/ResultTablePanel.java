@@ -159,6 +159,15 @@ public class ResultTablePanel extends JBScrollPane {
         return tableModel.getColumnNames();
     }
 
+    public @NotNull List<ResultColumnMeta> getAllColumnMetas() {
+        int count = tableModel.getColumnCount();
+        List<ResultColumnMeta> metas = new ArrayList<>(count);
+        for (int c = 0; c < count; c++) {
+            metas.add(tableModel.getColumnMeta(c));
+        }
+        return metas;
+    }
+
     /**
      * Builds a {@link ResultSelectionData} snapshot strictly from currently selected cells
      * ordered by current view sort order, or {@code null} if nothing is selected.
@@ -847,6 +856,8 @@ public class ResultTablePanel extends JBScrollPane {
         private List<String> columnTypes = List.of();
         private List<Integer> columnJdbcTypes = List.of();
         private List<String> columnTableNames = List.of();
+        private List<String> columnOriginNames = List.of();
+        private List<String> columnOriginSchemas = List.of();
         private List<Boolean> columnComputed = List.of();
         private List<Boolean> columnGenerated = List.of();
         private List<List<String>> displayRows = List.of();
@@ -861,6 +872,8 @@ public class ResultTablePanel extends JBScrollPane {
             this.columnTypes = outcome.columnTypes();
             this.columnJdbcTypes = outcome.columnJdbcTypes();
             this.columnTableNames = outcome.columnTableNames();
+            this.columnOriginNames = outcome.columnOriginNames();
+            this.columnOriginSchemas = outcome.columnOriginSchemas();
             this.columnComputed = outcome.columnComputed();
             this.columnGenerated = outcome.columnGenerated();
             this.displayRows = outcome.rows();
@@ -887,9 +900,17 @@ public class ResultTablePanel extends JBScrollPane {
             String typeName = modelCol >= 0 && modelCol < columnTypes.size() ? columnTypes.get(modelCol) : "";
             int jdbcType = modelCol >= 0 && modelCol < columnJdbcTypes.size() ? columnJdbcTypes.get(modelCol) : Types.OTHER;
             String tbl = modelCol >= 0 && modelCol < columnTableNames.size() ? columnTableNames.get(modelCol) : null;
+            String originCol = modelCol >= 0 && modelCol < columnOriginNames.size() ? columnOriginNames.get(modelCol) : null;
+            String originSch = modelCol >= 0 && modelCol < columnOriginSchemas.size() ? columnOriginSchemas.get(modelCol) : null;
             boolean computed = modelCol >= 0 && modelCol < columnComputed.size() && Boolean.TRUE.equals(columnComputed.get(modelCol));
             boolean generated = modelCol >= 0 && modelCol < columnGenerated.size() && Boolean.TRUE.equals(columnGenerated.get(modelCol));
-            return new ResultColumnMeta(modelCol, name, typeName, jdbcType, tbl != null && !tbl.isBlank() ? tbl : null, computed, generated);
+            String cleanTbl = tbl != null && !tbl.isBlank() ? tbl : null;
+            String cleanOriginCol = originCol != null && !originCol.isBlank() ? originCol : null;
+            String cleanOriginSch = originSch != null && !originSch.isBlank() ? originSch : null;
+            return new ResultColumnMeta(
+                modelCol, name, typeName, jdbcType, cleanTbl, computed, generated,
+                cleanOriginSch, cleanTbl, cleanOriginCol
+            );
         }
 
         @Nullable Object getRawValueAt(int modelRow, int modelCol) {

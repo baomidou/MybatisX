@@ -93,6 +93,19 @@ public interface SqlExecutionBridge {
                                int maxRows) {
     }
 
+    record TableColumnLookup(@Nullable String schemaName,
+                             @NotNull String tableName) {
+    }
+
+    record ColumnCommentLookupResult(@NotNull Map<String, Map<String, String>> commentsByTableAndColumn,
+                                     boolean metadataAccessible,
+                                     boolean permissionDenied,
+                                     @Nullable String failureReason) {
+        public static @NotNull ColumnCommentLookupResult empty() {
+            return new ColumnCommentLookupResult(Map.of(), false, false, null);
+        }
+    }
+
     record SqlExecutionOutcome(boolean success,
                                boolean hasResultSet,
                                @NotNull List<String> columnNames,
@@ -110,7 +123,36 @@ public interface SqlExecutionBridge {
                                @Nullable String inferredTableName,
                                @Nullable String inferredSchemaName,
                                @Nullable String dialectId,
-                               @NotNull List<TableKeyInfo> tableKeys) {
+                               @NotNull List<TableKeyInfo> tableKeys,
+                               @NotNull List<String> columnOriginNames,
+                               @NotNull List<String> columnOriginSchemas) {
+
+        public SqlExecutionOutcome(boolean success,
+                                   boolean hasResultSet,
+                                   @NotNull List<String> columnNames,
+                                   @NotNull List<String> columnTypes,
+                                   @NotNull List<List<String>> rows,
+                                   boolean truncated,
+                                   int affectedRows,
+                                   long durationMs,
+                                   @Nullable String errorMessage,
+                                   @NotNull List<Integer> columnJdbcTypes,
+                                   @NotNull List<String> columnTableNames,
+                                   @NotNull List<Boolean> columnComputed,
+                                   @NotNull List<Boolean> columnGenerated,
+                                   @NotNull List<List<Object>> rawRows,
+                                   @Nullable String inferredTableName,
+                                   @Nullable String inferredSchemaName,
+                                   @Nullable String dialectId,
+                                   @NotNull List<TableKeyInfo> tableKeys) {
+            this(
+                success, hasResultSet, columnNames, columnTypes, rows,
+                truncated, affectedRows, durationMs, errorMessage,
+                columnJdbcTypes, columnTableNames, columnComputed, columnGenerated, rawRows,
+                inferredTableName, inferredSchemaName, dialectId, tableKeys,
+                List.of(), List.of()
+            );
+        }
 
         public SqlExecutionOutcome(boolean success,
                                    boolean hasResultSet,
@@ -133,7 +175,7 @@ public interface SqlExecutionBridge {
                 success, hasResultSet, columnNames, columnTypes, rows,
                 truncated, affectedRows, durationMs, errorMessage,
                 columnJdbcTypes, columnTableNames, columnComputed, columnGenerated, rawRows,
-                inferredTableName, inferredSchemaName, dialectId, List.of()
+                inferredTableName, inferredSchemaName, dialectId, List.of(), List.of(), List.of()
             );
         }
 
@@ -150,7 +192,7 @@ public interface SqlExecutionBridge {
                 success, hasResultSet, columnNames, columnTypes, rows,
                 truncated, affectedRows, durationMs, errorMessage,
                 List.of(), List.of(), List.of(), List.of(), List.of(),
-                null, null, null, List.of()
+                null, null, null, List.of(), List.of(), List.of()
             );
         }
 
@@ -178,7 +220,7 @@ public interface SqlExecutionBridge {
             return resultSetRich(
                 columnNames, columnTypes, rows, truncated, durationMs,
                 columnJdbcTypes, columnTableNames, columnComputed, columnGenerated, rawRows,
-                inferredTableName, inferredSchemaName, dialectId, List.of()
+                inferredTableName, inferredSchemaName, dialectId, List.of(), List.of(), List.of()
             );
         }
 
@@ -196,10 +238,34 @@ public interface SqlExecutionBridge {
                                                         @Nullable String inferredSchemaName,
                                                         @Nullable String dialectId,
                                                         @NotNull List<TableKeyInfo> tableKeys) {
+            return resultSetRich(
+                columnNames, columnTypes, rows, truncated, durationMs,
+                columnJdbcTypes, columnTableNames, columnComputed, columnGenerated, rawRows,
+                inferredTableName, inferredSchemaName, dialectId, tableKeys, List.of(), List.of()
+            );
+        }
+
+        public static SqlExecutionOutcome resultSetRich(@NotNull List<String> columnNames,
+                                                        @NotNull List<String> columnTypes,
+                                                        @NotNull List<List<String>> rows,
+                                                        boolean truncated,
+                                                        long durationMs,
+                                                        @NotNull List<Integer> columnJdbcTypes,
+                                                        @NotNull List<String> columnTableNames,
+                                                        @NotNull List<Boolean> columnComputed,
+                                                        @NotNull List<Boolean> columnGenerated,
+                                                        @NotNull List<List<Object>> rawRows,
+                                                        @Nullable String inferredTableName,
+                                                        @Nullable String inferredSchemaName,
+                                                        @Nullable String dialectId,
+                                                        @NotNull List<TableKeyInfo> tableKeys,
+                                                        @NotNull List<String> columnOriginNames,
+                                                        @NotNull List<String> columnOriginSchemas) {
             return new SqlExecutionOutcome(
                 true, true, columnNames, columnTypes, rows, truncated, -1, durationMs, null,
                 columnJdbcTypes, columnTableNames, columnComputed, columnGenerated, rawRows,
-                inferredTableName, inferredSchemaName, dialectId, List.copyOf(tableKeys)
+                inferredTableName, inferredSchemaName, dialectId, List.copyOf(tableKeys),
+                List.copyOf(columnOriginNames), List.copyOf(columnOriginSchemas)
             );
         }
 
@@ -271,6 +337,19 @@ public interface SqlExecutionBridge {
      */
     @NotNull SqlExecutionOutcome executeSql(@NotNull SqlExecutionRequest request,
                                             @Nullable Consumer<Runnable> cancelHookRegistrar);
+
+    /**
+     * Fetches database column comments for the specified physical tables using a multi-strategy cascade
+     * (in-memory introspected model -> dialect system catalogs -> {@code SHOW FULL COLUMNS} /
+     * {@code SHOW CREATE TABLE} / DDL parsing -> JDBC {@code DatabaseMetaData.getColumns}).
+     * <p>
+     * Call from a background thread (may perform network I/O if in-memory metadata lacks comments).
+     */
+    default @NotNull ColumnCommentLookupResult fetchColumnComments(@NotNull String dataSourceId,
+                                                                   @Nullable String defaultSchemaKey,
+                                                                   @NotNull Collection<TableColumnLookup> tables) {
+        return ColumnCommentLookupResult.empty();
+    }
 
     /**
      * Returns {@code true} when IntelliJ's optional {@code com.intellij.database} plugin

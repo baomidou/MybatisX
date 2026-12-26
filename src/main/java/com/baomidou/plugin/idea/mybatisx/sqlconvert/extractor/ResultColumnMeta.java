@@ -16,8 +16,35 @@ public record ResultColumnMeta(
     int jdbcType,
     @Nullable String tableName,
     boolean computed,
-    boolean generated
+    boolean generated,
+    @Nullable String originSchemaName,
+    @Nullable String originTableName,
+    @Nullable String originColumnName
 ) {
+    public ResultColumnMeta(int columnIndex,
+                            @NotNull String name,
+                            @NotNull String typeName,
+                            int jdbcType,
+                            @Nullable String tableName,
+                            boolean computed,
+                            boolean generated) {
+        this(columnIndex, name, typeName, jdbcType, tableName, computed, generated, null, tableName, null);
+    }
+
+    public @NotNull ResultColumnMeta withName(@NotNull String newName) {
+        return new ResultColumnMeta(
+            columnIndex,
+            newName,
+            typeName,
+            jdbcType,
+            tableName,
+            computed,
+            generated,
+            originSchemaName,
+            originTableName,
+            originColumnName
+        );
+    }
     public boolean isNumeric() {
         return switch (jdbcType) {
             case Types.TINYINT, Types.SMALLINT, Types.INTEGER, Types.BIGINT,

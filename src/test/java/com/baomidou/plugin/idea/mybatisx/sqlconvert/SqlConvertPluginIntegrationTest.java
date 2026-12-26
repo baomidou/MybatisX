@@ -22,6 +22,11 @@ import com.baomidou.plugin.idea.mybatisx.format.config.CaseOption;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
 import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlFileType;
 import com.baomidou.plugin.idea.mybatisx.setting.DataSourceConfigurable;
+import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportConfigurable;
+import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportDefaultScope;
+import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportHeaderMode;
+import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportSettingsPanel;
+import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportSettingsState;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.setting.PluginLanguage;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlCompletionContext;
@@ -35,7 +40,10 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlSchemaSwitchPlanner;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.MybatisXmlSqlConverter;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.OgnlExpressionEvaluator;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.SqlVariableExtractor;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ExcelColumnHeaderResolver;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ResultExcelExporter;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.SqlColumnCommentQueryHelper;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.SqlColumnOriginResolver;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.ConvertXmlToSqlAction;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.ConvertXmlToSqlIntention;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.PsiXmlStatementExtractor;
@@ -397,6 +405,14 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
             ConvertXmlToSqlDialog.class,
             ResultTablePanel.class,
             ResultExcelExporter.class,
+            SqlColumnOriginResolver.class,
+            SqlColumnCommentQueryHelper.class,
+            ExcelColumnHeaderResolver.class,
+            ExcelExportHeaderMode.class,
+            ExcelExportDefaultScope.class,
+            ExcelExportSettingsState.class,
+            ExcelExportSettingsPanel.class,
+            ExcelExportConfigurable.class,
             DataSourceTreeModelBuilder.class,
             DataSourceTreeSelector.class,
             ConvertXmlToSqlAction.class,

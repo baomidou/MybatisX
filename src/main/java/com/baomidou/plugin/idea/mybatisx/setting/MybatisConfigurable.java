@@ -55,6 +55,7 @@ public class MybatisConfigurable implements SearchableConfigurable, Configurable
                 new SqlFormatterConfigurable(),
                 new SqlHighlightingConfigurable(),
                 new DataExtractorConfigurable(),
+                new ExcelExportConfigurable(),
                 new DataSourceConfigurable(),
                 new TemplateSettingsConfigurable(),
                 new TypeMappingSettingsConfigurable()

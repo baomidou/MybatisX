@@ -191,6 +191,20 @@ public final class CompositeSqlExecutionBridge implements SqlExecutionBridge, Di
     }
 
     @Override
+    public @NotNull ColumnCommentLookupResult fetchColumnComments(@NotNull String dataSourceId,
+                                                                  @Nullable String defaultSchemaKey,
+                                                                  @NotNull Collection<TableColumnLookup> tables) {
+        if (tables.isEmpty()) {
+            return ColumnCommentLookupResult.empty();
+        }
+        if (isStandaloneId(dataSourceId)) {
+            return standaloneBridge.fetchColumnComments(stripStandalonePrefix(dataSourceId), defaultSchemaKey, tables);
+        }
+        IdeDatabaseSqlExecutionBridge ide = ideBridge();
+        return ide != null ? ide.fetchColumnComments(dataSourceId, defaultSchemaKey, tables) : ColumnCommentLookupResult.empty();
+    }
+
+    @Override
     public boolean openInConsole(@NotNull String dataSourceId,
                                  @Nullable String schemaKey,
                                  @NotNull String sql) {

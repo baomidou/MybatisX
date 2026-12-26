@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.sqlconvert.db;
 
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.SqlColumnCommentQueryHelper;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.TableKeyInfo;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.DataSourceRanker;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.JdbcUrlParser;
@@ -21,6 +22,7 @@ import com.intellij.database.model.ObjectKind;
 import com.intellij.database.psi.DbDataSource;
 import com.intellij.database.psi.DbPsiFacade;
 import com.intellij.database.remote.jdbc.RemoteConnection;
+import com.intellij.database.remote.jdbc.RemoteDatabaseMetaData;
 import com.intellij.database.remote.jdbc.RemoteResultSet;
 import com.intellij.database.remote.jdbc.RemoteResultSetMetaData;
 import com.intellij.database.remote.jdbc.RemoteStatement;
@@ -877,6 +879,8 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
         RemoteResultSetMetaData meta = rs.getMetaData();
         int colCount = meta != null ? meta.getColumnCount() : 0;
         List<String> colNames = new ArrayList<>(colCount);
+        List<String> colOriginNames = new ArrayList<>(colCount);
+        List<String> colOriginSchemas = new ArrayList<>(colCount);
         List<String> colTypes = new ArrayList<>(colCount);
         List<Integer> colJdbcTypes = new ArrayList<>(colCount);
         List<String> colTableNames = new ArrayList<>(colCount);
@@ -885,24 +889,36 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
 
         for (int i = 1; i <= colCount; i++) {
             String label = meta.getColumnLabel(i);
+            String rawColName = meta.getColumnName(i);
+            String origColName = invokeMetaString(meta, "getOriginalName", i);
             if (label == null || label.isBlank()) {
-                label = meta.getColumnName(i);
+                label = rawColName;
             }
             colNames.add(label != null ? label : ("col_" + i));
+            String effectiveOrigCol = (origColName != null && !origColName.isBlank())
+                ? origColName.trim()
+                : (rawColName != null ? rawColName.trim() : "");
+            colOriginNames.add(effectiveOrigCol);
             String typeName = meta.getColumnTypeName(i);
             colTypes.add(typeName != null ? typeName : "");
             colJdbcTypes.add(invokeMetaInt(meta, "getColumnType", i, java.sql.Types.OTHER));
-            String tableName = invokeMetaString(meta, "getTableName", i);
+            String origTableName = invokeMetaString(meta, "getOriginalTableName", i);
+            String tableName = (origTableName != null && !origTableName.isBlank())
+                ? origTableName
+                : invokeMetaString(meta, "getTableName", i);
             String normalizedTable = tableName != null ? tableName.trim() : "";
             colTableNames.add(normalizedTable);
             if (!normalizedTable.isEmpty()) {
                 distinctTables.add(normalizedTable);
             }
-            if (inferredSchema == null) {
-                String colSchema = invokeMetaString(meta, "getSchemaName", i);
-                if (colSchema != null && !colSchema.isBlank()) {
-                    inferredSchema = colSchema.trim();
-                }
+            String colSchema = invokeMetaString(meta, "getSchemaName", i);
+            if (colSchema == null || colSchema.isBlank()) {
+                colSchema = invokeMetaString(meta, "getCatalogName", i);
+            }
+            String normalizedColSchema = colSchema != null ? colSchema.trim() : "";
+            colOriginSchemas.add(normalizedColSchema);
+            if (inferredSchema == null && !normalizedColSchema.isEmpty()) {
+                inferredSchema = normalizedColSchema;
             }
         }
 
@@ -948,8 +964,312 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
         return SqlExecutionOutcome.resultSetRich(
             colNames, colTypes, displayRows, truncated, elapsedMs(startNs),
             colJdbcTypes, colTableNames, colComputed, colGenerated, rawRows,
-            inferredTable, inferredSchema, dialectId, tableKeys
+            inferredTable, inferredSchema, dialectId, tableKeys, colOriginNames, colOriginSchemas
         );
+    }
+
+    @Override
+    public @NotNull ColumnCommentLookupResult fetchColumnComments(@NotNull String dataSourceId,
+                                                                  @Nullable String defaultSchemaKey,
+                                                                  @NotNull Collection<TableColumnLookup> tables) {
+        if (tables.isEmpty()) {
+            return ColumnCommentLookupResult.empty();
+        }
+        Map<String, Map<String, String>> commentsByTable = new LinkedHashMap<>();
+        boolean metadataAccessible = false;
+        boolean permissionDenied = false;
+        String failureReason = null;
+
+        // Deduplicate requested tables preserving order
+        List<TableColumnLookup> distinctTables = new ArrayList<>();
+        Set<String> seenKeys = new LinkedHashSet<>();
+        for (TableColumnLookup req : tables) {
+            if (req == null || req.tableName().isBlank()) {
+                continue;
+            }
+            String sch = trimToNull(req.schemaName() != null ? req.schemaName() : defaultSchemaKey);
+            String tbl = req.tableName().trim();
+            String key = (sch == null ? "" : sch.toLowerCase(Locale.ROOT)) + "|" + tbl.toLowerCase(Locale.ROOT);
+            if (seenKeys.add(key)) {
+                distinctTables.add(new TableColumnLookup(sch, tbl));
+            }
+        }
+        if (distinctTables.isEmpty()) {
+            return ColumnCommentLookupResult.empty();
+        }
+
+        // Strategy 1: IDE introspected DAS model (0 network I/O)
+        for (TableColumnLookup req : distinctTables) {
+            List<ColumnDescriptor> dasCols = listColumns(dataSourceId, req.schemaName(), req.tableName());
+            if (!dasCols.isEmpty()) {
+                metadataAccessible = true;
+                for (ColumnDescriptor col : dasCols) {
+                    SqlColumnCommentQueryHelper.putComment(commentsByTable, req.tableName(), col.name(), col.comment());
+                }
+            }
+        }
+
+        List<TableColumnLookup> missingTables = collectTablesWithoutComments(distinctTables, commentsByTable);
+        if (missingTables.isEmpty()) {
+            return new ColumnCommentLookupResult(commentsByTable, metadataAccessible, false, null);
+        }
+
+        // Strategies 2-5: Live JDBC catalog queries, SHOW FULL COLUMNS, SHOW CREATE TABLE / sqlite_master, DatabaseMetaData
+        ExecutionTarget target = ReadAction.compute(() -> resolveExecutionTarget(dataSourceId, defaultSchemaKey));
+        if (target.local() == null) {
+            return new ColumnCommentLookupResult(commentsByTable, metadataAccessible, permissionDenied, target.errorMessage());
+        }
+        String dialectId = target.dialectKey();
+        SqlColumnCommentQueryHelper.DialectFamily family = SqlColumnCommentQueryHelper.classifyDialect(dialectId);
+
+        DatabaseConnectionManager.Builder builder = DatabaseConnectionManager.getInstance()
+            .build(project, target.local())
+            .setAskPassword(true);
+        if (target.destination() != null) {
+            builder.setDestination(target.destination());
+        }
+
+        try (GuardedRef<DatabaseConnection> connRef = builder.createBlocking()) {
+            DatabaseConnection dbConn = connRef.get();
+            if (dbConn == null) {
+                return new ColumnCommentLookupResult(commentsByTable, metadataAccessible, permissionDenied, "Failed to acquire database connection.");
+            }
+            if (target.searchPath() != null) {
+                try {
+                    DbImplUtil.switchSchemaThroughJdbc(target.searchPath(), dbConn, target.local());
+                } catch (Throwable ignored) {
+                }
+            }
+            RemoteConnection remoteConn = dbConn.getRemoteConnection();
+            if (remoteConn == null) {
+                return new ColumnCommentLookupResult(commentsByTable, metadataAccessible, permissionDenied, "Remote JDBC connection is unavailable.");
+            }
+            applyExplicitSchemaSwitch(remoteConn, target, defaultSchemaKey);
+
+            // Strategy 2: Dialect system catalog queries grouped by schema
+            Map<String, List<String>> bySchema = groupMissingBySchema(missingTables);
+            for (Map.Entry<String, List<String>> entry : bySchema.entrySet()) {
+                String sch = entry.getKey().isEmpty() ? null : entry.getKey();
+                List<String> tblList = entry.getValue();
+                for (String catalogSql : SqlColumnCommentQueryHelper.buildCatalogQueries(dialectId, sch, tblList)) {
+                    RemoteStatement st = null;
+                    RemoteResultSet rs = null;
+                    try {
+                        st = remoteConn.createStatement();
+                        rs = st.executeQuery(catalogSql);
+                        int rowHits = 0;
+                        while (rs != null && rs.next()) {
+                            rowHits++;
+                            String tbl = rs.getString(1);
+                            String col = rs.getString(2);
+                            String comment = rs.getString(3);
+                            SqlColumnCommentQueryHelper.putComment(commentsByTable, tbl, col, comment);
+                        }
+                        if (rowHits > 0) {
+                            metadataAccessible = true;
+                        }
+                        if (allTablesHaveComments(tblList, commentsByTable)) {
+                            break;
+                        }
+                    } catch (Throwable ex) {
+                        if (SqlColumnCommentQueryHelper.isPermissionDeniedError(ex)) {
+                            permissionDenied = true;
+                            failureReason = formatExecutionError(ex);
+                        }
+                        LOG.debug("Catalog comment query failed [" + catalogSql + "]: " + ex.getMessage());
+                    } finally {
+                        closeQuietly(rs);
+                        closeQuietly(st);
+                    }
+                }
+            }
+
+            // Strategy 3: MySQL-like SHOW FULL COLUMNS
+            missingTables = collectTablesWithoutComments(distinctTables, commentsByTable);
+            if (!missingTables.isEmpty() && family == SqlColumnCommentQueryHelper.DialectFamily.MYSQL_LIKE) {
+                for (TableColumnLookup req : missingTables) {
+                    String sql = SqlColumnCommentQueryHelper.buildMySqlShowFullColumnsSql(req.schemaName(), req.tableName());
+                    RemoteStatement st = null;
+                    RemoteResultSet rs = null;
+                    try {
+                        st = remoteConn.createStatement();
+                        rs = st.executeQuery(sql);
+                        int rowHits = 0;
+                        while (rs != null && rs.next()) {
+                            rowHits++;
+                            String col = safeRemoteString(rs, "Field", 1);
+                            String comment = safeRemoteString(rs, "Comment", 9);
+                            SqlColumnCommentQueryHelper.putComment(commentsByTable, req.tableName(), col, comment);
+                        }
+                        if (rowHits > 0) {
+                            metadataAccessible = true;
+                        }
+                    } catch (Throwable ex) {
+                        if (SqlColumnCommentQueryHelper.isPermissionDeniedError(ex)) {
+                            permissionDenied = true;
+                            failureReason = formatExecutionError(ex);
+                        }
+                        LOG.debug("SHOW FULL COLUMNS failed for " + req.tableName() + ": " + ex.getMessage());
+                    } finally {
+                        closeQuietly(rs);
+                        closeQuietly(st);
+                    }
+                }
+            }
+
+            // Strategy 4: SHOW CREATE TABLE (MySQL-like) or sqlite_master DDL parsing (SQLite)
+            missingTables = collectTablesWithoutComments(distinctTables, commentsByTable);
+            if (!missingTables.isEmpty() && (family == SqlColumnCommentQueryHelper.DialectFamily.MYSQL_LIKE
+                || family == SqlColumnCommentQueryHelper.DialectFamily.SQLITE)) {
+                for (TableColumnLookup req : missingTables) {
+                    String ddlSql = family == SqlColumnCommentQueryHelper.DialectFamily.SQLITE
+                        ? SqlColumnCommentQueryHelper.buildSqliteMasterSql(req.tableName())
+                        : SqlColumnCommentQueryHelper.buildMySqlShowCreateTableSql(req.schemaName(), req.tableName());
+                    RemoteStatement st = null;
+                    RemoteResultSet rs = null;
+                    try {
+                        st = remoteConn.createStatement();
+                        rs = st.executeQuery(ddlSql);
+                        if (rs != null && rs.next()) {
+                            metadataAccessible = true;
+                            String ddl = family == SqlColumnCommentQueryHelper.DialectFamily.SQLITE
+                                ? rs.getString(1)
+                                : rs.getString(2);
+                            Map<String, String> parsed = family == SqlColumnCommentQueryHelper.DialectFamily.SQLITE
+                                ? SqlColumnCommentQueryHelper.parseSqliteCreateTableComments(ddl)
+                                : SqlColumnCommentQueryHelper.parseMySqlCreateTableComments(ddl);
+                            for (Map.Entry<String, String> e : parsed.entrySet()) {
+                                SqlColumnCommentQueryHelper.putComment(commentsByTable, req.tableName(), e.getKey(), e.getValue());
+                            }
+                        }
+                    } catch (Throwable ex) {
+                        if (SqlColumnCommentQueryHelper.isPermissionDeniedError(ex)) {
+                            permissionDenied = true;
+                            failureReason = formatExecutionError(ex);
+                        }
+                        LOG.debug("DDL comment lookup failed for " + req.tableName() + ": " + ex.getMessage());
+                    } finally {
+                        closeQuietly(rs);
+                        closeQuietly(st);
+                    }
+                }
+            }
+
+            // Strategy 5: JDBC DatabaseMetaData.getColumns -> REMARKS
+            missingTables = collectTablesWithoutComments(distinctTables, commentsByTable);
+            if (!missingTables.isEmpty()) {
+                try {
+                    RemoteDatabaseMetaData dbMeta = remoteConn.getMetaData();
+                    if (dbMeta != null) {
+                        boolean useCatalog = family == SqlColumnCommentQueryHelper.DialectFamily.MYSQL_LIKE;
+                        for (TableColumnLookup req : missingTables) {
+                            String cat = useCatalog ? req.schemaName() : null;
+                            String sch = useCatalog ? null : req.schemaName();
+                            RemoteResultSet rs = null;
+                            try {
+                                rs = dbMeta.getColumns(cat, sch, req.tableName(), "%");
+                                int rowHits = 0;
+                                while (rs != null && rs.next()) {
+                                    rowHits++;
+                                    String col = safeRemoteString(rs, "COLUMN_NAME", 4);
+                                    String remarks = safeRemoteString(rs, "REMARKS", 12);
+                                    SqlColumnCommentQueryHelper.putComment(commentsByTable, req.tableName(), col, remarks);
+                                }
+                                if (rowHits > 0) {
+                                    metadataAccessible = true;
+                                }
+                            } catch (Throwable ex) {
+                                if (SqlColumnCommentQueryHelper.isPermissionDeniedError(ex)) {
+                                    permissionDenied = true;
+                                    failureReason = formatExecutionError(ex);
+                                }
+                            } finally {
+                                closeQuietly(rs);
+                            }
+                        }
+                    }
+                } catch (Throwable ex) {
+                    if (SqlColumnCommentQueryHelper.isPermissionDeniedError(ex)) {
+                        permissionDenied = true;
+                        failureReason = formatExecutionError(ex);
+                    }
+                }
+            }
+        } catch (Throwable ex) {
+            if (SqlColumnCommentQueryHelper.isPermissionDeniedError(ex)) {
+                permissionDenied = true;
+            }
+            failureReason = formatExecutionError(ex);
+            LOG.debug("Live column comment lookup failed: " + ex.getMessage());
+        }
+
+        return new ColumnCommentLookupResult(commentsByTable, metadataAccessible, permissionDenied, failureReason);
+    }
+
+    private static @NotNull List<TableColumnLookup> collectTablesWithoutComments(
+        @NotNull List<TableColumnLookup> all,
+        @NotNull Map<String, Map<String, String>> commentsByTable
+    ) {
+        List<TableColumnLookup> missing = new ArrayList<>();
+        for (TableColumnLookup req : all) {
+            Map<String, String> found = commentsByTable.get(req.tableName().toLowerCase(Locale.ROOT));
+            if (found == null || found.isEmpty()) {
+                missing.add(req);
+            }
+        }
+        return missing;
+    }
+
+    private static boolean allTablesHaveComments(@NotNull List<String> tables,
+                                                 @NotNull Map<String, Map<String, String>> commentsByTable) {
+        for (String t : tables) {
+            Map<String, String> found = commentsByTable.get(t.toLowerCase(Locale.ROOT));
+            if (found == null || found.isEmpty()) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static @NotNull Map<String, List<String>> groupMissingBySchema(@NotNull List<TableColumnLookup> missing) {
+        Map<String, List<String>> grouped = new LinkedHashMap<>();
+        for (TableColumnLookup req : missing) {
+            String key = req.schemaName() != null ? req.schemaName() : "";
+            grouped.computeIfAbsent(key, k -> new ArrayList<>()).add(req.tableName());
+        }
+        return grouped;
+    }
+
+    private static @Nullable String safeRemoteString(@NotNull RemoteResultSet rs,
+                                                     @NotNull String columnLabel,
+                                                     int fallbackIndex) {
+        try {
+            return rs.getString(columnLabel);
+        } catch (Throwable ignored) {
+            try {
+                return rs.getString(fallbackIndex);
+            } catch (Throwable ignored2) {
+                return null;
+            }
+        }
+    }
+
+    private static void closeQuietly(@Nullable RemoteResultSet rs) {
+        if (rs != null) {
+            try {
+                rs.close();
+            } catch (Throwable ignored) {
+            }
+        }
+    }
+
+    private static void closeQuietly(@Nullable RemoteStatement st) {
+        if (st != null) {
+            try {
+                st.close();
+            } catch (Throwable ignored) {
+            }
+        }
     }
 
     private void populateComputedAndGeneratedFlags(@NotNull String dataSourceId,

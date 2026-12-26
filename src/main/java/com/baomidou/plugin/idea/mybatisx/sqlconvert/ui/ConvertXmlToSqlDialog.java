@@ -9,16 +9,25 @@ import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
 import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlFileType;
 import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlSyntaxHighlighter;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportConfigurable;
+import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportDefaultScope;
+import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportHeaderMode;
+import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportSettingsState;
+import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlCompletionContextAnalyzer;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlPreviewCompletionContext;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.ColumnCommentLookupResult;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.DataSourceDescriptor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.SchemaDescriptor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.SqlExecutionOutcome;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.SqlExecutionRequest;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.TableColumnLookup;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.MiniJsonParser;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.DataExtractorEngine;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ExcelColumnHeaderResolver;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ExtractorDescriptor;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ResultColumnMeta;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ResultExcelExporter;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ResultSelectionData;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.MybatisXmlSqlConverter;
@@ -61,6 +70,7 @@ import com.intellij.openapi.fileChooser.FileChooserFactory;
 import com.intellij.openapi.fileChooser.FileSaverDescriptor;
 import com.intellij.openapi.fileChooser.FileSaverDialog;
 import com.intellij.openapi.ide.CopyPasteManager;
+import com.intellij.openapi.options.ShowSettingsUtil;
 import com.intellij.openapi.progress.ProcessCanceledException;
 import com.intellij.openapi.progress.ProgressIndicator;
 import com.intellij.openapi.progress.ProgressManager;
@@ -197,6 +207,8 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     private @Nullable SqlConversionResult lastConversionResult;
     private @Nullable SqlExecutionRequest lastExecutedRequest;
     private @Nullable SqlExecutionOutcome lastExecutionOutcome;
+    private final Map<String, Map<String, String>> cachedTableComments = new LinkedHashMap<>();
+    private final @Nullable Runnable excelExportSettingsListener;
 
     // Execution DB toolbar components (works with both Ultimate Database plugin & MyBatisX standalone DataSources)
     private @Nullable DataSourceTreeSelector dataSourceSelector;
@@ -242,9 +254,9 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
 
     // Bottom copy / export actions & feedback
     private final JBLabel copyFeedbackLabel = new JBLabel();
-    private final @Nullable Action exportExcelMainAction;
-    private final @Nullable Action exportExcelAllAction;
-    private final @Nullable Action exportExcelSelectedAction;
+    private @Nullable Action exportExcelMainAction;
+    private @Nullable Action exportExcelSecondaryAction;
+    private final @Nullable Action openExcelExportSettingsAction;
     private final @Nullable JBOptionButton exportExcelOptionButton;
     private final Action copySqlAction;
     private final Action copySingleLineAction;
@@ -327,42 +339,37 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         this.verticalSplitter = new OnePixelSplitter(true, 0.62f);
 
         if (dbBridge != null) {
-            this.exportExcelMainAction = new AbstractAction(
-                MybatisXBundle.message("sqlConvert.button.exportExcel"),
-                AllIcons.ToolbarDecorator.Export
+            this.openExcelExportSettingsAction = new AbstractAction(
+                MybatisXBundle.message("sqlConvert.button.exportExcelSettings"),
+                AllIcons.General.Settings
             ) {
                 @Override
                 public void actionPerformed(ActionEvent e) {
-                    exportResultsToExcel(ExcelExportScope.ALL);
+                    ShowSettingsUtil.getInstance().showSettingsDialog(project, ExcelExportConfigurable.class);
+                    applyExcelExportButtonConfig();
                 }
             };
-            this.exportExcelAllAction = new AbstractAction(
-                MybatisXBundle.message("sqlConvert.button.exportExcelAll")
-            ) {
-                @Override
-                public void actionPerformed(ActionEvent e) {
-                    exportResultsToExcel(ExcelExportScope.ALL);
-                }
-            };
-            this.exportExcelSelectedAction = new AbstractAction(
-                MybatisXBundle.message("sqlConvert.button.exportExcelSelected")
-            ) {
-                @Override
-                public void actionPerformed(ActionEvent e) {
-                    exportResultsToExcel(ExcelExportScope.SELECTED);
-                }
-            };
+            ExcelExportDefaultScope initialScope = MybatisXSettings.getInstance().getExcelExport().resolveDefaultScope();
+            this.exportExcelMainAction = createExcelMainAction(initialScope);
+            this.exportExcelSecondaryAction = createExcelSecondaryAction(initialScope);
             this.exportExcelOptionButton = new JBOptionButton(
                 exportExcelMainAction,
-                new Action[]{exportExcelSelectedAction, exportExcelAllAction}
+                new Action[]{exportExcelSecondaryAction, openExcelExportSettingsAction}
             );
             this.exportExcelOptionButton.setAddSeparator(true);
             updateExportExcelState();
+            this.excelExportSettingsListener = () -> ApplicationManager.getApplication().invokeLater(() -> {
+                if (!disposed) {
+                    applyExcelExportButtonConfig();
+                }
+            }, ModalityState.any());
+            MybatisXSettings.getInstance().addExcelExportSettingsChangeListener(this.excelExportSettingsListener);
         } else {
             this.exportExcelMainAction = null;
-            this.exportExcelAllAction = null;
-            this.exportExcelSelectedAction = null;
+            this.exportExcelSecondaryAction = null;
+            this.openExcelExportSettingsAction = null;
             this.exportExcelOptionButton = null;
+            this.excelExportSettingsListener = null;
         }
 
         this.copySqlAction = new AbstractAction(MybatisXBundle.message("sqlConvert.button.copySql"), AllIcons.Actions.Copy) {
@@ -1644,6 +1651,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
 
     private void displayExecutionOutcome(@NotNull SqlExecutionOutcome outcome) {
         this.lastExecutionOutcome = outcome;
+        this.cachedTableComments.clear();
         ensureResultPanelExpanded();
         if (!outcome.success()) {
             showResultError(outcome.errorMessage() != null ? outcome.errorMessage() : "Unknown error", outcome.durationMs());
@@ -1699,6 +1707,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         if (lastExecutionOutcome != null && lastExecutionOutcome.success()) {
             lastExecutionOutcome = null;
         }
+        this.cachedTableComments.clear();
         ensureResultPanelExpanded();
         if (resultStatusLabel != null) {
             resultStatusLabel.setIcon(AllIcons.General.Error);
@@ -1744,6 +1753,62 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         showFeedbackMessage(MybatisXBundle.message(feedbackKey));
     }
 
+    private @NotNull Action createExcelMainAction(@NotNull ExcelExportDefaultScope defaultScope) {
+        if (defaultScope == ExcelExportDefaultScope.SELECTED) {
+            return new AbstractAction(
+                MybatisXBundle.message("sqlConvert.button.exportExcelSelectedShort"),
+                AllIcons.ToolbarDecorator.Export
+            ) {
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                    exportResultsToExcel(ExcelExportScope.SELECTED);
+                }
+            };
+        }
+        return new AbstractAction(
+            MybatisXBundle.message("sqlConvert.button.exportExcelAllShort"),
+            AllIcons.ToolbarDecorator.Export
+        ) {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                exportResultsToExcel(ExcelExportScope.ALL);
+            }
+        };
+    }
+
+    private @NotNull Action createExcelSecondaryAction(@NotNull ExcelExportDefaultScope defaultScope) {
+        if (defaultScope == ExcelExportDefaultScope.SELECTED) {
+            return new AbstractAction(MybatisXBundle.message("sqlConvert.button.exportExcelAll")) {
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                    exportResultsToExcel(ExcelExportScope.ALL);
+                }
+            };
+        }
+        return new AbstractAction(MybatisXBundle.message("sqlConvert.button.exportExcelSelected")) {
+            @Override
+            public void actionPerformed(ActionEvent e) {
+                exportResultsToExcel(ExcelExportScope.SELECTED);
+            }
+        };
+    }
+
+    private void applyExcelExportButtonConfig() {
+        if (exportExcelOptionButton == null || openExcelExportSettingsAction == null) {
+            return;
+        }
+        ExcelExportSettingsState excelSettings = MybatisXSettings.getInstance().getExcelExport();
+        ExcelExportDefaultScope defaultScope = excelSettings.resolveDefaultScope();
+        openExcelExportSettingsAction.putValue(Action.NAME, MybatisXBundle.message("sqlConvert.button.exportExcelSettings"));
+        this.exportExcelMainAction = createExcelMainAction(defaultScope);
+        this.exportExcelSecondaryAction = createExcelSecondaryAction(defaultScope);
+        exportExcelOptionButton.setAction(exportExcelMainAction);
+        exportExcelOptionButton.setOptions(new Action[]{exportExcelSecondaryAction, openExcelExportSettingsAction});
+        updateExportExcelState();
+        exportExcelOptionButton.revalidate();
+        exportExcelOptionButton.repaint();
+    }
+
     private void updateExportExcelState() {
         if (exportExcelOptionButton == null) {
             return;
@@ -1756,19 +1821,34 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             && resultTablePanel != null
             && resultTablePanel.hasResultColumns();
         boolean hasSelection = hasResultSet && resultTablePanel.hasSelectedCells();
+        ExcelExportSettingsState excelSettings = MybatisXSettings.getInstance().getExcelExport();
+        ExcelExportDefaultScope defaultScope = excelSettings.resolveDefaultScope();
+        ExcelExportHeaderMode headerMode = excelSettings.resolveHeaderMode();
+
         if (exportExcelMainAction != null) {
+            // Keep main button (and dropdown arrow) enabled whenever results exist so switching scope is always reachable
             exportExcelMainAction.setEnabled(hasResultSet);
         }
-        if (exportExcelAllAction != null) {
-            exportExcelAllAction.setEnabled(hasResultSet);
+        if (exportExcelSecondaryAction != null) {
+            exportExcelSecondaryAction.setEnabled(
+                defaultScope == ExcelExportDefaultScope.ALL ? hasSelection : hasResultSet
+            );
         }
-        if (exportExcelSelectedAction != null) {
-            exportExcelSelectedAction.setEnabled(hasSelection);
+        if (openExcelExportSettingsAction != null) {
+            openExcelExportSettingsAction.setEnabled(true);
         }
         exportExcelOptionButton.setEnabled(hasResultSet);
-        exportExcelOptionButton.setToolTipText(MybatisXBundle.message(
-            hasResultSet ? "sqlConvert.tooltip.exportExcelReady" : "sqlConvert.tooltip.exportExcelDisabled"
-        ));
+        if (hasResultSet) {
+            String mainText = MybatisXBundle.message(defaultScope.getButtonBundleKey());
+            String headerText = MybatisXBundle.message(headerMode.getBundleKey());
+            exportExcelOptionButton.setToolTipText(MybatisXBundle.message(
+                "sqlConvert.tooltip.exportExcelReadyConfigured",
+                mainText,
+                headerText
+            ));
+        } else {
+            exportExcelOptionButton.setToolTipText(MybatisXBundle.message("sqlConvert.tooltip.exportExcelDisabled"));
+        }
     }
 
     private void exportResultsToExcel(@NotNull ExcelExportScope scope) {
@@ -1827,6 +1907,37 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             }
         }
 
+        // Resolve column comment headers right when the user clicks Export if configured to COLUMN_COMMENT
+        ExcelColumnHeaderResolver.HeaderResolutionResult headerResolution = null;
+        ExcelExportHeaderMode headerMode = MybatisXSettings.getInstance().getExcelExport().resolveHeaderMode();
+        if (headerMode == ExcelExportHeaderMode.COLUMN_COMMENT) {
+            List<ResultColumnMeta> fullCols = resultTablePanel.getAllColumnMetas();
+            List<ResultColumnMeta> targetCols = selectionOnly && snapshotToWrite != null
+                ? snapshotToWrite.getColumns()
+                : fullCols;
+            headerResolution = resolveExcelHeadersWithProgress(fullCols, targetCols);
+            if (headerResolution == null) {
+                // User cancelled metadata resolution progress
+                showFeedbackMessage(MybatisXBundle.message("sqlConvert.feedback.exportCancelled"), WARNING_FG);
+                return;
+            }
+            if (headerResolution.commentUnavailable()) {
+                int fallbackChoice = Messages.showYesNoDialog(
+                    project,
+                    MybatisXBundle.message("sqlConvert.export.commentPermissionDeniedPrompt"),
+                    MybatisXBundle.message("sqlConvert.export.dialogTitle"),
+                    MybatisXBundle.message("sqlConvert.export.continueWithOriginalNames"),
+                    MybatisXBundle.message("common.button.cancel"),
+                    Messages.getWarningIcon()
+                );
+                if (fallbackChoice != Messages.YES) {
+                    showFeedbackMessage(MybatisXBundle.message("sqlConvert.export.commentPermissionDenied"), WARNING_FG);
+                    return;
+                }
+                headerResolution = null;
+            }
+        }
+
         Path targetPath = chooseExcelSavePath(selectionOnly);
         if (targetPath == null) {
             return;
@@ -1835,6 +1946,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         String sheetName = ResultExcelExporter.sanitizeSheetName(resolveExportBaseName());
         final ResultSelectionData finalSnapshot = snapshotToWrite;
         final SqlExecutionRequest finalFullQuery = fullQueryRequest;
+        final ExcelColumnHeaderResolver.HeaderResolutionResult finalHeaderResolution = headerResolution;
 
         ProgressManager.getInstance().run(new Task.Backgroundable(
             project,
@@ -1879,6 +1991,9 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
                     }
                     if (dataToExport == null) {
                         throw new IllegalStateException(MybatisXBundle.message("sqlConvert.export.noResult"));
+                    }
+                    if (finalHeaderResolution != null) {
+                        dataToExport = finalHeaderResolution.applyTo(dataToExport);
                     }
                     indicator.checkCanceled();
                     indicator.setText(MybatisXBundle.message("sqlConvert.export.progressWriting", dataToExport.getRowCount()));
@@ -1930,6 +2045,82 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
                 }
             }
         });
+    }
+
+    private @Nullable ExcelColumnHeaderResolver.HeaderResolutionResult resolveExcelHeadersWithProgress(
+        @NotNull List<ResultColumnMeta> fullCols,
+        @NotNull List<ResultColumnMeta> targetCols
+    ) {
+        String executedSql = lastExecutedRequest != null ? lastExecutedRequest.sql() : getCurrentSqlText();
+        String dialectId = lastExecutionOutcome != null && lastExecutionOutcome.dialectId() != null
+            ? lastExecutionOutcome.dialectId()
+            : getSelectedDialectName();
+        String defaultSchema = lastExecutedRequest != null && lastExecutedRequest.schemaKey() != null
+            ? lastExecutedRequest.schemaKey()
+            : (lastExecutionOutcome != null ? lastExecutionOutcome.inferredSchemaName() : null);
+        DataSourceDescriptor selectedDs = dataSourceSelector != null ? dataSourceSelector.getSelectedDataSource() : null;
+        String dsId = lastExecutedRequest != null
+            ? lastExecutedRequest.dataSourceId()
+            : (selectedDs != null ? selectedDs.id() : null);
+
+        AtomicReference<ExcelColumnHeaderResolver.HeaderResolutionResult> resultRef = new AtomicReference<>();
+        boolean completed = ProgressManager.getInstance().runProcessWithProgressSynchronously(() -> {
+            ExcelColumnHeaderResolver.HeaderResolutionResult res = ExcelColumnHeaderResolver.resolve(
+                fullCols,
+                targetCols,
+                executedSql,
+                dialectId,
+                defaultSchema,
+                tables -> fetchCommentsWithCache(dsId, defaultSchema, tables)
+            );
+            resultRef.set(res);
+        }, MybatisXBundle.message("sqlConvert.export.progressLoadingComments"), true, project);
+        return completed ? resultRef.get() : null;
+    }
+
+    private @NotNull ColumnCommentLookupResult fetchCommentsWithCache(
+        @Nullable String dataSourceId,
+        @Nullable String defaultSchema,
+        @NotNull java.util.Collection<TableColumnLookup> tables
+    ) {
+        if (tables.isEmpty()) {
+            return ColumnCommentLookupResult.empty();
+        }
+        List<TableColumnLookup> uncached = new ArrayList<>();
+        synchronized (cachedTableComments) {
+            for (TableColumnLookup t : tables) {
+                Map<String, String> existing = cachedTableComments.get(t.tableName().trim().toLowerCase(Locale.ROOT));
+                if (existing == null || existing.isEmpty()) {
+                    uncached.add(t);
+                }
+            }
+        }
+        boolean accessible = !uncached.isEmpty() ? false : true;
+        boolean permissionDenied = false;
+        String failureReason = null;
+        if (!uncached.isEmpty() && dbBridge != null && dataSourceId != null && !dataSourceId.isBlank()) {
+            ColumnCommentLookupResult fetched = dbBridge.fetchColumnComments(dataSourceId, defaultSchema, uncached);
+            accessible = fetched.metadataAccessible();
+            permissionDenied = fetched.permissionDenied();
+            failureReason = fetched.failureReason();
+            synchronized (cachedTableComments) {
+                for (Map.Entry<String, Map<String, String>> entry : fetched.commentsByTableAndColumn().entrySet()) {
+                    if (entry.getValue() == null || entry.getValue().isEmpty()) {
+                        continue;
+                    }
+                    cachedTableComments
+                        .computeIfAbsent(entry.getKey(), k -> new LinkedHashMap<>())
+                        .putAll(entry.getValue());
+                }
+            }
+        }
+        Map<String, Map<String, String>> snapshot = new LinkedHashMap<>();
+        synchronized (cachedTableComments) {
+            for (Map.Entry<String, Map<String, String>> entry : cachedTableComments.entrySet()) {
+                snapshot.put(entry.getKey(), new LinkedHashMap<>(entry.getValue()));
+            }
+        }
+        return new ColumnCommentLookupResult(snapshot, accessible || !snapshot.isEmpty(), permissionDenied, failureReason);
     }
 
     private @Nullable Path chooseExcelSavePath(boolean selectionOnly) {
@@ -2167,6 +2358,9 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     @Override
     protected void dispose() {
         disposed = true;
+        if (excelExportSettingsListener != null) {
+            MybatisXSettings.getInstance().removeExcelExportSettingsChangeListener(excelExportSettingsListener);
+        }
         regenerateDebounceTimer.stop();
         copyFeedbackTimer.stop();
         stopCellEditing();
