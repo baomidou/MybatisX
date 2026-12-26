@@ -4,6 +4,7 @@ import com.baomidou.plugin.idea.mybatisx.format.config.ConfigValidationException
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig;
 import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRuleRegistry;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.options.ConfigurationException;
@@ -89,6 +90,8 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
         }
         panel.applyTexts();
         panel.loadDialectState(sessionContext.getSqlDialectDraft(), sessionContext.getCustomDialectsDraftCopy());
+        panel.loadValidationRulesJson(settings.getSqlFormatter().getValidationRulesJson());
+        panel.loadForeachCompletionState(settings.getForeachCompletion());
         return panel.getRootPanel();
     }
 
@@ -102,8 +105,11 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
             ? "ansi"
             : savedState.getDialect().trim();
         Map<String, CustomDialectConfig> savedCustom = extractCustomDialects(savedState);
+        String savedRules = savedState.getValidationRulesJson() == null ? "" : savedState.getValidationRulesJson().trim();
         return !Objects.equals(panel.getSelectedDialect(), savedDialect)
-            || !SettingsSessionContext.customDialectMapsEqual(panel.getCustomDialectsCopy(), savedCustom);
+            || !SettingsSessionContext.customDialectMapsEqual(panel.getCustomDialectsCopy(), savedCustom)
+            || !Objects.equals(panel.getValidationRulesJson(), savedRules)
+            || !Objects.equals(panel.getForeachCompletionStateCopy(), settings.getForeachCompletion());
     }
 
     @Override
@@ -113,6 +119,14 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
         }
         String nextDialect = panel.getSelectedDialect();
         Map<String, CustomDialectConfig> nextCustom = panel.getCustomDialectsCopy();
+        String nextRules = panel.getValidationRulesJson();
+
+        String rulesError = SqlValidationRuleRegistry.validateRulesJson(nextRules);
+        if (rulesError != null) {
+            throw new ConfigurationException(
+                MybatisXBundle.message("settings.sqlLanguage.validationRules.invalid", rulesError)
+            );
+        }
 
         // Validate dialect & custom dialect inheritance chain before persisting
         SqlFormatterConfig validator = settings.getSqlFormatter().toSqlFormatterConfig();
@@ -127,21 +141,23 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
         SqlFormatterSettingsState state = settings.getSqlFormatter();
         String prevDialect = state.getDialect();
         Map<String, CustomDialectConfig> prevCustom = extractCustomDialects(state);
+        String prevRules = state.getValidationRulesJson() == null ? "" : state.getValidationRulesJson().trim();
 
         state.setDialect(nextDialect);
+        state.setValidationRulesJson(nextRules.isEmpty() ? null : nextRules);
         Map<String, SqlFormatterSettingsState.CustomDialectState> persistedCustom = new LinkedHashMap<>();
         for (Map.Entry<String, CustomDialectConfig> entry : nextCustom.entrySet()) {
             persistedCustom.put(entry.getKey(), SqlFormatterSettingsState.CustomDialectState.from(entry.getValue()));
         }
         state.setCustomDialects(persistedCustom);
+        settings.setForeachCompletion(panel.getForeachCompletionStateCopy());
         sessionContext.updateSqlDialectDraft(nextDialect, nextCustom, this);
 
         boolean dialectChanged = !Objects.equals(prevDialect, nextDialect)
-            || !SettingsSessionContext.customDialectMapsEqual(prevCustom, nextCustom);
+            || !SettingsSessionContext.customDialectMapsEqual(prevCustom, nextCustom)
+            || !Objects.equals(prevRules, nextRules);
         if (dialectChanged) {
-            boolean followsFormatterDialect = settings.getSqlAnalysisDialect() == null
-                || settings.getSqlAnalysisDialect().isBlank();
-            SqlLanguageResolver.invalidateAndRefreshEditors(followsFormatterDialect);
+            SqlLanguageResolver.invalidateAndRefreshEditors(true);
         }
     }
 
@@ -151,6 +167,8 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
         if (panel != null) {
             panel.applyTexts();
             panel.loadDialectState(sessionContext.getSqlDialectDraft(), sessionContext.getCustomDialectsDraftCopy());
+            panel.loadValidationRulesJson(settings.getSqlFormatter().getValidationRulesJson());
+            panel.loadForeachCompletionState(settings.getForeachCompletion());
         }
     }
 

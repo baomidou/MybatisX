@@ -67,10 +67,6 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private String xmlComparisonFixStrategy;
     /**
-     * SQL 着色与语法校验使用的方言（为空表示跟随 SQL 格式化配置的方言）
-     */
-    private String sqlAnalysisDialect;
-    /**
      * @deprecated Unified into {@link #sqlValidationMode}; kept for XML migration compatibility.
      */
     @Deprecated
@@ -88,6 +84,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      * 查询结果 Excel (.xlsx) 导出配置（默认导出范围、列名替换策略、是否导出原始查询语句）
      */
     private ExcelExportSettingsState excelExport;
+    /**
+     * Mapper XML {@code <foreach>} 智能补全与常用属性模板配置
+     */
+    private ForeachCompletionSettingsState foreachCompletion;
     /**
      * @deprecated Unified into {@code sqlFormatter.annotationSqlStyle}; kept for XML migration compatibility.
      */
@@ -283,6 +283,19 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
     public void setExcelExport(@Nullable ExcelExportSettingsState excelExport) {
         this.excelExport = excelExport == null ? new ExcelExportSettingsState() : excelExport.copy();
         notifyExcelExportSettingsChanged();
+    }
+
+    public @NotNull ForeachCompletionSettingsState getForeachCompletion() {
+        if (foreachCompletion == null) {
+            foreachCompletion = new ForeachCompletionSettingsState();
+        }
+        return foreachCompletion;
+    }
+
+    public void setForeachCompletion(@Nullable ForeachCompletionSettingsState foreachCompletion) {
+        this.foreachCompletion = foreachCompletion == null
+            ? new ForeachCompletionSettingsState()
+            : foreachCompletion.copy();
     }
 
     public void updateExcelExportDefaultScope(@NotNull ExcelExportDefaultScope scope) {

@@ -1,8 +1,12 @@
 package com.baomidou.plugin.idea.mybatisx.reference;
 
 import com.baomidou.plugin.idea.mybatisx.dom.model.Sql;
+import com.baomidou.plugin.idea.mybatisx.inspection.MapperParameterValidator;
+import com.baomidou.plugin.idea.mybatisx.inspection.ParameterQuickFixFactory;
 import com.baomidou.plugin.idea.mybatisx.util.MapperUtils;
 import com.baomidou.plugin.idea.mybatisx.util.OgnlUtils;
+import com.intellij.codeInspection.LocalQuickFix;
+import com.intellij.codeInspection.LocalQuickFixProvider;
 import com.intellij.util.xml.DomUtil;
 import com.intellij.codeInsight.lookup.LookupElementBuilder;
 import com.intellij.openapi.project.DumbService;
@@ -181,7 +185,7 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
             || "eq".equals(value) || "neq".equals(value);
     }
 
-    private static class TestParamReference extends PsiReferenceBase<PsiElement> {
+    private static class TestParamReference extends PsiReferenceBase<PsiElement> implements LocalQuickFixProvider {
         private final String value;
         private final boolean inSqlFragment;
 
@@ -196,15 +200,21 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
             if (DumbService.isDumb(myElement.getProject())) {
                 return true;
             }
+            if (value.startsWith("@")) {
+                return super.isSoft();
+            }
             if (!inSqlFragment) {
+                if (MapperParameterValidator.isImplicitOrDynamicAllowed(myElement, value)) {
+                    return true;
+                }
                 return super.isSoft();
             }
             // 在公共 <sql> 片段中：
             // 如果能找到候选方法，且表达式的根参数（如 param）在候选方法中能匹配到，
             // 说明该公共片段针对这些方法有明确的来源。此时不是软引用，需严格校验字段是否存在；
             // 否则（找不到引用该 sql 的方法，或者根参数都不匹配），保持为软引用，避免误报红。
-            if (value.startsWith("@")) {
-                return super.isSoft();
+            if (MapperParameterValidator.isImplicitOrDynamicAllowed(myElement, value)) {
+                return true;
             }
             List<PsiMethod> candidatePsiMethods = OgnlUtils.findCandidatePsiMethods(myElement);
             if (candidatePsiMethods.isEmpty()) {
@@ -218,6 +228,23 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
                 }
             }
             return true;
+        }
+
+        @Override
+        public LocalQuickFix @Nullable [] getQuickFixes() {
+            if (DumbService.isDumb(myElement.getProject()) || value.startsWith("@")) {
+                return LocalQuickFix.EMPTY_ARRAY;
+            }
+            boolean preferCollection = COLLECTION_ATTRIBUTE_VALUE.accepts(myElement);
+            MapperParameterValidator.ValidationResult result = MapperParameterValidator.validate(
+                myElement, value, true, false, preferCollection
+            );
+            if (result.valid() || result.suggestions().isEmpty()) {
+                return LocalQuickFix.EMPTY_ARRAY;
+            }
+            return ParameterQuickFixFactory.createQuickFixes(
+                value, result.failingSegment(), result.suggestions(), getRangeInElement()
+            );
         }
 
         @Override
@@ -289,6 +316,18 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
 
             int lastDot = value.lastIndexOf('.');
             if (lastDot == -1) {
+                if (COLLECTION_ATTRIBUTE_VALUE.accepts(myElement)) {
+                    com.baomidou.plugin.idea.mybatisx.setting.ForeachCompletionSettingsState foreachSettings =
+                        ForeachCompletionSupport.getSettings();
+                    if (foreachSettings.isPrioritizeCollectionsEnabled()) {
+                        return ForeachCompletionSupport.buildCollectionAttributeVariants(
+                            myElement, psiMethods, foreachSettings
+                        );
+                    }
+                    if (foreachSettings.isExpandTemplatesInCollectionEnabled()) {
+                        return mergeTemplatesIntoLegacyVariants(getTopLevelVariants(psiMethods), psiMethods, foreachSettings);
+                    }
+                }
                 return getTopLevelVariants(psiMethods);
             } else {
                 String prefix = value.substring(0, lastDot);
@@ -370,6 +409,30 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
             // Add keywords
             addKeywords(variants);
             return variants.toArray();
+        }
+
+        private Object[] mergeTemplatesIntoLegacyVariants(
+            Object[] legacyVariants,
+            List<PsiMethod> psiMethods,
+            com.baomidou.plugin.idea.mybatisx.setting.ForeachCompletionSettingsState foreachSettings
+        ) {
+            List<Object> merged = new ArrayList<>(List.of(legacyVariants));
+            Object[] smartVariants = ForeachCompletionSupport.buildCollectionAttributeVariants(
+                myElement, psiMethods, foreachSettings
+            );
+            for (Object variant : smartVariants) {
+                if (variant instanceof com.intellij.codeInsight.lookup.LookupElement el
+                    && el.getLookupString() != null) {
+                    // Append template-expanded lookup entries (distinct non-String objects)
+                    Object unwrapped = el instanceof com.intellij.codeInsight.lookup.LookupElementDecorator<?> dec
+                        ? dec.getDelegate().getObject()
+                        : el.getObject();
+                    if (!(unwrapped instanceof String)) {
+                        merged.add(variant);
+                    }
+                }
+            }
+            return merged.toArray();
         }
 
         private void addKeywords(List<Object> variants) {

@@ -2,14 +2,19 @@ package com.baomidou.plugin.idea.mybatisx.setting;
 
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRuleRegistry;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.intellij.icons.AllIcons;
 import com.intellij.openapi.ui.ComboBox;
+import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.ui.JBColor;
+import com.intellij.ui.SimpleListCellRenderer;
 import com.intellij.ui.TitledSeparator;
 import com.intellij.ui.ToolbarDecorator;
 import com.intellij.ui.components.ActionLink;
+import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
+import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.table.JBTable;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBFont;
@@ -19,13 +24,17 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.DefaultComboBoxModel;
+import javax.swing.JButton;
+import javax.swing.JComponent;
 import javax.swing.JPanel;
+import javax.swing.JTextArea;
 import javax.swing.ListSelectionModel;
 import javax.swing.SwingConstants;
 import javax.swing.table.AbstractTableModel;
 import java.awt.BorderLayout;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
+import java.awt.Font;
 import java.awt.GridLayout;
 import java.awt.event.ActionListener;
 import java.util.ArrayList;
@@ -49,18 +58,37 @@ public final class SqlLanguageSettingsPanel {
     private final @Nullable BiConsumer<String, Map<String, CustomDialectConfig>> onDialectChanged;
     private final JPanel rootPanel;
 
-    private final JBLabel introBannerLabel = new JBLabel("", AllIcons.General.Information, SwingConstants.LEFT);
+    private final JBLabel introIconLabel = new JBLabel(AllIcons.General.Information);
+    private final JTextArea introBannerArea = createWrapHintArea();
 
     private final TitledSeparator dialectSeparator = new TitledSeparator();
     private final JBLabel defaultDialectLabel = new JBLabel();
     private final ComboBox<String> dialectCombo = new ComboBox<>();
-    private final JBLabel defaultDialectHint = new JBLabel();
+    private final JTextArea defaultDialectHintArea = createWrapHintArea();
 
     private final TitledSeparator customDialectsSeparator = new TitledSeparator();
     private final JBLabel customDialectsDescLabel = new JBLabel();
     private final Map<String, CustomDialectConfig> customDialects = new LinkedHashMap<>();
     private final CustomDialectTableModel customDialectTableModel = new CustomDialectTableModel();
     private final JBTable customDialectTable = new JBTable(customDialectTableModel);
+
+    private final TitledSeparator validationRulesSeparator = new TitledSeparator();
+    private final JTextArea validationRulesHintArea = createWrapHintArea();
+    private final JTextArea validationRulesArea = new JTextArea(8, 40);
+    private final JButton viewBuiltInRulesButton = new JButton();
+    private final JButton insertSampleRulesButton = new JButton();
+
+    private final TitledSeparator foreachSeparator = new TitledSeparator();
+    private final JBCheckBox foreachPrioritizeCollectionsCheckBox = new JBCheckBox("", true);
+    private final JBCheckBox foreachExpandTemplatesCheckBox = new JBCheckBox("", true);
+    private final JBLabel foreachItemNamingLabel = new JBLabel();
+    private final ComboBox<ForeachItemNamingStrategy> foreachItemNamingCombo =
+        new ComboBox<>(ForeachItemNamingStrategy.values());
+    private final JBLabel foreachTemplatesDescLabel = new JBLabel();
+    private final List<ForeachTemplateConfig> foreachTemplates = new ArrayList<>();
+    private final ForeachTemplateTableModel foreachTemplateTableModel = new ForeachTemplateTableModel();
+    private final JBTable foreachTemplateTable = new JBTable(foreachTemplateTableModel);
+    private final JButton foreachRestoreDefaultsButton = new JButton();
 
     private final TitledSeparator childrenSeparator = new TitledSeparator();
     private final JBLabel formatterSummaryLabel = new JBLabel();
@@ -77,8 +105,7 @@ public final class SqlLanguageSettingsPanel {
 
         dialectCombo.setEditable(true);
         defaultDialectLabel.setLabelFor(dialectCombo);
-        defaultDialectHint.setFont(JBUI.Fonts.smallFont());
-        defaultDialectHint.setForeground(UIUtil.getContextHelpForeground());
+        defaultDialectHintArea.setForeground(UIUtil.getContextHelpForeground());
         customDialectsDescLabel.setFont(JBUI.Fonts.smallFont());
         customDialectsDescLabel.setForeground(UIUtil.getContextHelpForeground());
 
@@ -88,8 +115,9 @@ public final class SqlLanguageSettingsPanel {
             JBUI.Borders.customLine(JBColor.border()),
             JBUI.Borders.empty(6, 10)
         ));
-        introBannerLabel.setFont(JBUI.Fonts.smallFont());
-        introBanner.add(introBannerLabel, BorderLayout.CENTER);
+        introIconLabel.setVerticalAlignment(SwingConstants.TOP);
+        introBanner.add(introIconLabel, BorderLayout.WEST);
+        introBanner.add(introBannerArea, BorderLayout.CENTER);
 
         customDialectTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
         customDialectTable.setFillsViewportHeight(true);
@@ -106,6 +134,66 @@ public final class SqlLanguageSettingsPanel {
         customSection.add(customDialectsDescLabel, BorderLayout.NORTH);
         customSection.add(tablePanel, BorderLayout.CENTER);
 
+        validationRulesHintArea.setForeground(UIUtil.getContextHelpForeground());
+        validationRulesArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, JBUI.Fonts.label().getSize()));
+        validationRulesArea.setLineWrap(false);
+        validationRulesArea.setTabSize(2);
+        JBScrollPane rulesScrollPane = new JBScrollPane(validationRulesArea);
+        rulesScrollPane.setPreferredSize(new Dimension(-1, JBUI.scale(150)));
+        rulesScrollPane.setMinimumSize(new Dimension(JBUI.scale(320), JBUI.scale(110)));
+
+        JPanel rulesButtonsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0));
+        rulesButtonsPanel.setOpaque(false);
+        viewBuiltInRulesButton.addActionListener(e -> showBuiltInRulesDialog());
+        insertSampleRulesButton.addActionListener(e -> insertSampleRules());
+        rulesButtonsPanel.add(viewBuiltInRulesButton);
+        rulesButtonsPanel.add(insertSampleRulesButton);
+
+        JPanel rulesSection = new JPanel(new BorderLayout(0, JBUI.scale(6)));
+        rulesSection.add(validationRulesHintArea, BorderLayout.NORTH);
+        rulesSection.add(rulesScrollPane, BorderLayout.CENTER);
+        rulesSection.add(rulesButtonsPanel, BorderLayout.SOUTH);
+
+        foreachItemNamingLabel.setLabelFor(foreachItemNamingCombo);
+        foreachItemNamingCombo.setRenderer(SimpleListCellRenderer.create("", strategy ->
+            strategy == null ? "" : MybatisXBundle.message("foreachCompletion.itemNaming." + strategy.name())
+        ));
+        foreachItemNamingCombo.setSelectedItem(ForeachItemNamingStrategy.SMART_SINGULAR);
+        foreachTemplatesDescLabel.setFont(JBUI.Fonts.smallFont());
+        foreachTemplatesDescLabel.setForeground(UIUtil.getContextHelpForeground());
+
+        foreachTemplateTable.setSelectionMode(ListSelectionModel.SINGLE_SELECTION);
+        foreachTemplateTable.setFillsViewportHeight(true);
+        foreachTemplateTable.getColumnModel().getColumn(0).setMaxWidth(JBUI.scale(56));
+        foreachTemplateTable.getColumnModel().getColumn(5).setMaxWidth(JBUI.scale(64));
+        JPanel foreachTablePanel = ToolbarDecorator.createDecorator(foreachTemplateTable)
+            .setAddAction(btn -> addForeachTemplate())
+            .setEditAction(btn -> editSelectedForeachTemplate())
+            .setRemoveAction(btn -> removeSelectedForeachTemplate())
+            .setMoveUpAction(btn -> moveSelectedForeachTemplate(-1))
+            .setMoveDownAction(btn -> moveSelectedForeachTemplate(1))
+            .createPanel();
+        foreachTablePanel.setPreferredSize(new Dimension(-1, JBUI.scale(150)));
+        foreachTablePanel.setMinimumSize(new Dimension(JBUI.scale(320), JBUI.scale(110)));
+
+        JPanel foreachRestoreRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        foreachRestoreRow.setOpaque(false);
+        foreachRestoreDefaultsButton.addActionListener(e -> restoreDefaultForeachTemplates());
+        foreachRestoreRow.add(foreachRestoreDefaultsButton);
+
+        JPanel foreachTableSection = new JPanel(new BorderLayout(0, JBUI.scale(6)));
+        foreachTableSection.add(foreachTemplatesDescLabel, BorderLayout.NORTH);
+        foreachTableSection.add(foreachTablePanel, BorderLayout.CENTER);
+        foreachTableSection.add(foreachRestoreRow, BorderLayout.SOUTH);
+
+        JPanel foreachSection = FormBuilder.createFormBuilder()
+            .addComponent(foreachPrioritizeCollectionsCheckBox)
+            .addComponent(foreachExpandTemplatesCheckBox)
+            .addLabeledComponent(foreachItemNamingLabel, foreachItemNamingCombo)
+            .addVerticalGap(4)
+            .addComponent(foreachTableSection)
+            .getPanel();
+
         JPanel childrenCard = new JPanel(new GridLayout(2, 1, 0, JBUI.scale(6)));
         childrenCard.setBorder(JBUI.Borders.compound(
             JBUI.Borders.customLine(JBColor.border()),
@@ -119,8 +207,8 @@ public final class SqlLanguageSettingsPanel {
 
         JPanel dialectHintWrapper = new JPanel(new BorderLayout());
         dialectHintWrapper.setOpaque(false);
-        dialectHintWrapper.setBorder(JBUI.Borders.emptyLeft(4));
-        dialectHintWrapper.add(defaultDialectHint, BorderLayout.CENTER);
+        dialectHintWrapper.setBorder(JBUI.Borders.empty(4, 4, 0, 0));
+        dialectHintWrapper.add(defaultDialectHintArea, BorderLayout.CENTER);
 
         rootPanel = FormBuilder.createFormBuilder()
             .addComponent(introBanner)
@@ -131,6 +219,12 @@ public final class SqlLanguageSettingsPanel {
             .addVerticalGap(10)
             .addComponent(customDialectsSeparator)
             .addComponentFillVertically(customSection, 4)
+            .addVerticalGap(10)
+            .addComponent(validationRulesSeparator)
+            .addComponent(rulesSection)
+            .addVerticalGap(10)
+            .addComponent(foreachSeparator)
+            .addComponent(foreachSection)
             .addVerticalGap(10)
             .addComponent(childrenSeparator)
             .addComponent(childrenCard)
@@ -144,7 +238,22 @@ public final class SqlLanguageSettingsPanel {
         });
 
         refreshDialectCombo("ansi");
+        loadForeachCompletionState(new ForeachCompletionSettingsState());
         applyTexts();
+    }
+
+    private static @NotNull JTextArea createWrapHintArea() {
+        JTextArea area = new JTextArea();
+        area.setLineWrap(true);
+        area.setWrapStyleWord(true);
+        area.setEditable(false);
+        area.setFocusable(false);
+        area.setOpaque(false);
+        area.setBorder(JBUI.Borders.empty());
+        area.setFont(JBUI.Fonts.smallFont());
+        area.setColumns(20);
+        area.setMinimumSize(new Dimension(0, 0));
+        return area;
     }
 
     private static @NotNull JPanel buildChildRow(@NotNull JBLabel label, @NotNull ActionLink link) {
@@ -186,14 +295,73 @@ public final class SqlLanguageSettingsPanel {
         return SettingsSessionContext.deepCopyCustomDialects(customDialects);
     }
 
+    public @NotNull String getValidationRulesJson() {
+        String text = validationRulesArea.getText();
+        return text == null ? "" : text.trim();
+    }
+
+    public void loadValidationRulesJson(@Nullable String json) {
+        validationRulesArea.setText(json == null ? "" : json);
+        validationRulesArea.setCaretPosition(0);
+    }
+
+    public void loadForeachCompletionState(@Nullable ForeachCompletionSettingsState state) {
+        ForeachCompletionSettingsState effective = state == null ? new ForeachCompletionSettingsState() : state;
+        boolean prevUpdating = updatingUi;
+        updatingUi = true;
+        try {
+            foreachPrioritizeCollectionsCheckBox.setSelected(effective.isPrioritizeCollectionsEnabled());
+            foreachExpandTemplatesCheckBox.setSelected(effective.isExpandTemplatesInCollectionEnabled());
+            foreachItemNamingCombo.setSelectedItem(effective.resolveItemNamingStrategy());
+            foreachTemplates.clear();
+            for (ForeachTemplateConfig tpl : effective.resolveTemplates()) {
+                foreachTemplates.add(tpl.copy());
+            }
+            foreachTemplateTableModel.fireTableDataChanged();
+        } finally {
+            updatingUi = prevUpdating;
+        }
+    }
+
+    public @NotNull ForeachCompletionSettingsState getForeachCompletionStateCopy() {
+        ForeachCompletionSettingsState copy = new ForeachCompletionSettingsState();
+        copy.setPrioritizeCollections(foreachPrioritizeCollectionsCheckBox.isSelected());
+        copy.setExpandTemplatesInCollection(foreachExpandTemplatesCheckBox.isSelected());
+        Object selected = foreachItemNamingCombo.getSelectedItem();
+        copy.setItemNamingStrategyOption(selected instanceof ForeachItemNamingStrategy strategy
+            ? strategy
+            : ForeachItemNamingStrategy.SMART_SINGULAR);
+        List<ForeachTemplateConfig> tplCopies = new ArrayList<>(foreachTemplates.size());
+        for (ForeachTemplateConfig tpl : foreachTemplates) {
+            tplCopies.add(tpl.copy());
+        }
+        copy.setTemplates(tplCopies);
+        return copy;
+    }
+
     public void applyTexts() {
-        introBannerLabel.setText("<html>" + MybatisXBundle.message("settings.sqlLanguage.intro") + "</html>");
+        introBannerArea.setText(MybatisXBundle.message("settings.sqlLanguage.intro"));
         dialectSeparator.setText(MybatisXBundle.message("settings.sqlLanguage.section.defaultDialect"));
         defaultDialectLabel.setText(MybatisXBundle.message("sqlFormatter.label.dialect"));
-        defaultDialectHint.setText("<html>" + MybatisXBundle.message("settings.sqlLanguage.defaultDialect.hint") + "</html>");
+        defaultDialectHintArea.setText(MybatisXBundle.message("settings.sqlLanguage.defaultDialect.hint"));
         customDialectsSeparator.setText(MybatisXBundle.message("settings.sqlLanguage.section.customDialects"));
         customDialectsDescLabel.setText(MybatisXBundle.message("sqlFormatter.customDialects.description"));
         customDialectTableModel.fireTableStructureChanged();
+
+        validationRulesSeparator.setText(MybatisXBundle.message("settings.sqlLanguage.section.validationRules"));
+        validationRulesHintArea.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.hint"));
+        viewBuiltInRulesButton.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.viewBuiltIn"));
+        insertSampleRulesButton.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.insertSample"));
+
+        foreachSeparator.setText(MybatisXBundle.message("settings.sqlLanguage.section.foreachCompletion"));
+        foreachPrioritizeCollectionsCheckBox.setText(MybatisXBundle.message("foreachCompletion.checkbox.prioritizeCollections"));
+        foreachExpandTemplatesCheckBox.setText(MybatisXBundle.message("foreachCompletion.checkbox.expandTemplatesInCollection"));
+        foreachItemNamingLabel.setText(MybatisXBundle.message("foreachCompletion.label.itemNamingStrategy"));
+        foreachItemNamingCombo.repaint();
+        foreachTemplatesDescLabel.setText(MybatisXBundle.message("foreachCompletion.templates.description"));
+        foreachRestoreDefaultsButton.setText(MybatisXBundle.message("foreachCompletion.button.restoreDefaults"));
+        foreachTemplateTableModel.fireTableStructureChanged();
+        configureForeachTableColumnWidths();
 
         childrenSeparator.setText(MybatisXBundle.message("settings.sqlLanguage.section.subpages"));
         formatterSummaryLabel.setText(MybatisXBundle.message("settings.sqlLanguage.subpage.formatter"));
@@ -204,6 +372,60 @@ public final class SqlLanguageSettingsPanel {
 
         rootPanel.revalidate();
         rootPanel.repaint();
+    }
+
+    private void showBuiltInRulesDialog() {
+        JTextArea area = new JTextArea(SqlValidationRuleRegistry.getBuiltInRulesJson());
+        area.setEditable(false);
+        area.setFont(new Font(Font.MONOSPACED, Font.PLAIN, JBUI.Fonts.label().getSize()));
+        area.setCaretPosition(0);
+        JBScrollPane scroll = new JBScrollPane(area);
+        scroll.setPreferredSize(new Dimension(JBUI.scale(620), JBUI.scale(420)));
+        DialogWrapper dialog = new DialogWrapper(rootPanel, false) {
+            {
+                setTitle(MybatisXBundle.message("settings.sqlLanguage.validationRules.builtInTitle"));
+                init();
+            }
+
+            @Override
+            protected @Nullable JComponent createCenterPanel() {
+                return scroll;
+            }
+        };
+        dialog.show();
+    }
+
+    private void insertSampleRules() {
+        String sample = """
+            {
+              "dialects": {
+                "mysql": {
+                  "astRules": [
+                    { "node": "binaryOp", "operator": "COLLATE", "action": "skipRight" }
+                  ],
+                  "ignoreIdentifiers": [],
+                  "ignorePropertyNames": [],
+                  "functionArgTokenRules": [
+                    {
+                      "functions": ["CONVERT"],
+                      "tokenPattern": "^(?:utf8mb4|utf8|latin1)(?:_[a-z0-9]+)*$"
+                    }
+                  ],
+                  "parserRewrites": [
+                    {
+                      "name": "strip-example-hint",
+                      "pattern": "/\\\\*\\\\+[^*]*\\\\*/",
+                      "replacement": " ",
+                      "action": "replace",
+                      "skipCommentsAndStrings": false
+                    }
+                  ]
+                }
+              }
+            }
+            """;
+        validationRulesArea.setText(sample);
+        validationRulesArea.setCaretPosition(0);
     }
 
     private void addCustomDialect() {
@@ -287,6 +509,134 @@ public final class SqlLanguageSettingsPanel {
     private void notifyDialectDraftChanged() {
         if (onDialectChanged != null) {
             onDialectChanged.accept(getSelectedDialect(), getCustomDialectsCopy());
+        }
+    }
+
+    private void addForeachTemplate() {
+        ForeachTemplateEditorDialog dialog = new ForeachTemplateEditorDialog(rootPanel, null);
+        if (dialog.showAndGet()) {
+            foreachTemplates.add(dialog.toConfig());
+            int last = foreachTemplates.size() - 1;
+            foreachTemplateTableModel.fireTableRowsInserted(last, last);
+            foreachTemplateTable.getSelectionModel().setSelectionInterval(last, last);
+        }
+    }
+
+    private void editSelectedForeachTemplate() {
+        int row = foreachTemplateTable.getSelectedRow();
+        if (row < 0 || row >= foreachTemplates.size()) {
+            return;
+        }
+        ForeachTemplateEditorDialog dialog = new ForeachTemplateEditorDialog(rootPanel, foreachTemplates.get(row));
+        if (dialog.showAndGet()) {
+            foreachTemplates.set(row, dialog.toConfig());
+            foreachTemplateTableModel.fireTableRowsUpdated(row, row);
+        }
+    }
+
+    private void removeSelectedForeachTemplate() {
+        int row = foreachTemplateTable.getSelectedRow();
+        if (row < 0 || row >= foreachTemplates.size()) {
+            return;
+        }
+        foreachTemplates.remove(row);
+        foreachTemplateTableModel.fireTableDataChanged();
+        if (!foreachTemplates.isEmpty()) {
+            int next = Math.min(row, foreachTemplates.size() - 1);
+            foreachTemplateTable.getSelectionModel().setSelectionInterval(next, next);
+        }
+    }
+
+    private void moveSelectedForeachTemplate(int delta) {
+        int row = foreachTemplateTable.getSelectedRow();
+        int target = row + delta;
+        if (row < 0 || target < 0 || target >= foreachTemplates.size()) {
+            return;
+        }
+        ForeachTemplateConfig item = foreachTemplates.remove(row);
+        foreachTemplates.add(target, item);
+        foreachTemplateTableModel.fireTableDataChanged();
+        foreachTemplateTable.getSelectionModel().setSelectionInterval(target, target);
+    }
+
+    private void restoreDefaultForeachTemplates() {
+        foreachPrioritizeCollectionsCheckBox.setSelected(true);
+        foreachExpandTemplatesCheckBox.setSelected(true);
+        foreachItemNamingCombo.setSelectedItem(ForeachItemNamingStrategy.SMART_SINGULAR);
+        foreachTemplates.clear();
+        foreachTemplates.addAll(ForeachTemplateConfig.defaultTemplates());
+        foreachTemplateTableModel.fireTableDataChanged();
+    }
+
+    private void configureForeachTableColumnWidths() {
+        if (foreachTemplateTable.getColumnModel().getColumnCount() >= 6) {
+            foreachTemplateTable.getColumnModel().getColumn(0).setMaxWidth(JBUI.scale(56));
+            foreachTemplateTable.getColumnModel().getColumn(5).setMaxWidth(JBUI.scale(64));
+        }
+    }
+
+    private final class ForeachTemplateTableModel extends AbstractTableModel {
+        private final String[] columnKeys = {
+            "foreachCompletion.templates.column.enabled",
+            "foreachCompletion.templates.column.name",
+            "foreachCompletion.templates.column.open",
+            "foreachCompletion.templates.column.separator",
+            "foreachCompletion.templates.column.close",
+            "foreachCompletion.templates.column.insertBody"
+        };
+
+        @Override
+        public int getRowCount() {
+            return foreachTemplates.size();
+        }
+
+        @Override
+        public int getColumnCount() {
+            return columnKeys.length;
+        }
+
+        @Override
+        public String getColumnName(int column) {
+            return MybatisXBundle.message(columnKeys[column]);
+        }
+
+        @Override
+        public Class<?> getColumnClass(int columnIndex) {
+            return (columnIndex == 0 || columnIndex == 5) ? Boolean.class : String.class;
+        }
+
+        @Override
+        public boolean isCellEditable(int rowIndex, int columnIndex) {
+            return columnIndex == 0 || columnIndex == 5;
+        }
+
+        @Override
+        public Object getValueAt(int rowIndex, int columnIndex) {
+            ForeachTemplateConfig tpl = foreachTemplates.get(rowIndex);
+            return switch (columnIndex) {
+                case 0 -> tpl.isEnabled();
+                case 1 -> tpl.resolveDisplayName();
+                case 2 -> tpl.getOpen() == null ? "" : tpl.getOpen();
+                case 3 -> tpl.getSeparator() == null ? "" : tpl.getSeparator();
+                case 4 -> tpl.getClose() == null ? "" : tpl.getClose();
+                case 5 -> tpl.isInsertItemBody();
+                default -> "";
+            };
+        }
+
+        @Override
+        public void setValueAt(Object aValue, int rowIndex, int columnIndex) {
+            if (rowIndex < 0 || rowIndex >= foreachTemplates.size()) {
+                return;
+            }
+            ForeachTemplateConfig tpl = foreachTemplates.get(rowIndex);
+            if (columnIndex == 0 && aValue instanceof Boolean b) {
+                tpl.setEnabled(b);
+                fireTableCellUpdated(rowIndex, columnIndex);
+            } else if (columnIndex == 5 && aValue instanceof Boolean b) {
+                tpl.setInsertItemBody(b);
+                fireTableCellUpdated(rowIndex, columnIndex);
+            }
         }
     }
 
