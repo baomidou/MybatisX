@@ -176,4 +176,39 @@ public class ResultTablePanelTest {
         Assert.assertNotNull(multi);
         Assert.assertTrue(multi.contains("2"));
     }
+
+    @Test
+    public void testCjkCellRenderingUsesFallbackFontAbleToDisplayChinese() {
+        String sample = "Adidas 2026款 运动鞋 (白色-3XL)";
+        Font latinOnly = new Font("Consolas", Font.PLAIN, 13);
+        Font resolved = ResultTablePanel.resolveGridFallbackFont(latinOnly);
+        Assert.assertEquals(
+            "Fallback font should display all CJK characters: " + resolved,
+            -1,
+            resolved.canDisplayUpTo(sample)
+        );
+
+        ResultTablePanel panel = new ResultTablePanel(() -> {
+        });
+        SqlExecutionOutcome outcome = SqlExecutionOutcome.resultSet(
+            List.of("sku_name"),
+            List.of("VARCHAR"),
+            List.of(List.of(sample)),
+            false,
+            2L
+        );
+        panel.setOutcome(outcome);
+
+        JBTable table = panel.getTable();
+        TableCellRenderer renderer = table.getCellRenderer(0, 0);
+        Component comp = renderer.getTableCellRendererComponent(table, sample, false, false, 0, 0);
+        Assert.assertTrue(comp instanceof JLabel);
+        JLabel label = (JLabel) comp;
+        Assert.assertEquals(sample, label.getText());
+        Assert.assertEquals(
+            "Rendered cell font should display all CJK characters: " + label.getFont(),
+            -1,
+            label.getFont().canDisplayUpTo(sample)
+        );
+    }
 }

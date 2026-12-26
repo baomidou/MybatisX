@@ -149,6 +149,7 @@ public class ResultTablePanel extends JBScrollPane {
     private @Nullable Runnable onExportAllRequested;
 
     private Font gridFont;
+    private Font gridFallbackFont;
     private Font gridFontItalic;
     private Font rowNumberFont;
     private Color tableBackground;
@@ -414,6 +415,7 @@ public class ResultTablePanel extends JBScrollPane {
             resolvedFont = new Font(Font.MONOSPACED, Font.PLAIN, baseSize);
         }
         this.gridFont = resolvedFont;
+        this.gridFallbackFont = resolveGridFallbackFont(resolvedFont);
         this.gridFontItalic = resolvedFont.deriveFont(Font.ITALIC);
         this.rowNumberFont = resolvedFont.deriveFont(Math.max(10f, resolvedFont.getSize2D() - 1f));
 
@@ -440,7 +442,11 @@ public class ResultTablePanel extends JBScrollPane {
         dataTable.setSelectionForeground(CELL_SELECTED_FG);
 
         FontMetrics fm = dataTable.getFontMetrics(gridFont);
-        int rowHeight = Math.max(JBUI.scale(24), fm.getHeight() + JBUI.scale(6));
+        int fontHeight = fm.getHeight();
+        if (gridFallbackFont != gridFont) {
+            fontHeight = Math.max(fontHeight, dataTable.getFontMetrics(gridFallbackFont).getHeight());
+        }
+        int rowHeight = Math.max(JBUI.scale(24), fontHeight + JBUI.scale(6));
         dataTable.setRowHeight(rowHeight);
         rowHeaderTable.setRowHeight(rowHeight);
         rowHeaderTable.setFont(rowNumberFont);
@@ -995,7 +1001,7 @@ public class ResultTablePanel extends JBScrollPane {
         area.setEditable(false);
         area.setLineWrap(true);
         area.setWrapStyleWord(true);
-        area.setFont(isNull ? gridFontItalic : gridFont);
+        area.setFont(isNull ? gridFontItalic : resolveFontForText(displayText));
         area.setBackground(tableBackground);
         area.setForeground(isNull ? NULL_FG : tableForeground);
         area.setBorder(JBUI.Borders.empty(6, 8));
@@ -1043,6 +1049,9 @@ public class ResultTablePanel extends JBScrollPane {
         Font headerFont = JBFont.label().asBold();
         FontMetrics headerFm = dataTable.getFontMetrics(headerFont);
         FontMetrics cellFm = dataTable.getFontMetrics(gridFont);
+        FontMetrics fallbackCellFm = gridFallbackFont == gridFont
+            ? cellFm
+            : dataTable.getFontMetrics(gridFallbackFont);
 
         int width = headerFm.stringWidth(header)
             + TYPE_ICON_WIDTH
@@ -1063,7 +1072,9 @@ public class ResultTablePanel extends JBScrollPane {
             } else {
                 String singleLine = formatSingleLineDisplay(String.valueOf(raw));
                 String clipped = singleLine.length() > 96 ? singleLine.substring(0, 96) : singleLine;
-                cellW = cellFm.stringWidth(clipped);
+                cellW = (gridFallbackFont != gridFont && gridFont.canDisplayUpTo(clipped) >= 0
+                    ? fallbackCellFm
+                    : cellFm).stringWidth(clipped);
             }
             width = Math.max(width, cellW + CELL_HORIZONTAL_PAD * 2 + JBUI.scale(10));
             if (width >= maxWidth) {
@@ -1088,6 +1099,45 @@ public class ResultTablePanel extends JBScrollPane {
         col.setMinWidth(width);
         col.setMaxWidth(width);
         rowHeaderTable.setPreferredScrollableViewportSize(new Dimension(width, 0));
+    }
+
+    static @NotNull Font resolveGridFallbackFont(@NotNull Font baseFont) {
+        if (canDisplaySampleCjk(baseFont)) {
+            return baseFont;
+        }
+        int size = baseFont.getSize();
+        float size2D = baseFont.getSize2D();
+        Font mono = new Font(Font.MONOSPACED, Font.PLAIN, size);
+        if (canDisplaySampleCjk(mono)) {
+            return mono;
+        }
+        Font labelFont = null;
+        try {
+            labelFont = UIUtil.getLabelFont();
+        } catch (Throwable ignored) {
+        }
+        if (labelFont != null) {
+            Font derivedLabel = labelFont.deriveFont(Font.PLAIN, size2D);
+            if (canDisplaySampleCjk(derivedLabel)) {
+                return derivedLabel;
+            }
+        }
+        Font dialog = new Font(Font.DIALOG, Font.PLAIN, size);
+        if (canDisplaySampleCjk(dialog)) {
+            return dialog;
+        }
+        return labelFont != null ? labelFont.deriveFont(Font.PLAIN, size2D) : baseFont;
+    }
+
+    private static boolean canDisplaySampleCjk(@NotNull Font font) {
+        return font.canDisplay('中') && font.canDisplay('国') && font.canDisplay('品');
+    }
+
+    private @NotNull Font resolveFontForText(@NotNull String text) {
+        if (gridFallbackFont == gridFont || text.isEmpty() || gridFont.canDisplayUpTo(text) < 0) {
+            return gridFont;
+        }
+        return gridFallbackFont;
     }
 
     private static @Nullable EditorColorsScheme getGlobalEditorScheme() {
@@ -1190,7 +1240,8 @@ public class ResultTablePanel extends JBScrollPane {
             String text = String.valueOf(val);
             boolean multiline = text.indexOf('\n') >= 0 || text.indexOf('\r') >= 0;
             int colWidth = getColumnModel().getColumn(viewCol).getWidth();
-            int textWidth = getFontMetrics(gridFont).stringWidth(multiline ? formatSingleLineDisplay(text) : text);
+            String singleLine = multiline ? formatSingleLineDisplay(text) : text;
+            int textWidth = getFontMetrics(resolveFontForText(singleLine)).stringWidth(singleLine);
             if (!multiline && textWidth + CELL_HORIZONTAL_PAD * 2 <= colWidth) {
                 return null;
             }
@@ -1818,8 +1869,9 @@ public class ResultTablePanel extends JBScrollPane {
                 label.setFont(gridFontItalic);
                 label.setForeground(isSelected ? NULL_SELECTED_FG : NULL_FG);
             } else {
-                label.setText(formatSingleLineDisplay(String.valueOf(value)));
-                label.setFont(gridFont);
+                String displayText = formatSingleLineDisplay(String.valueOf(value));
+                label.setText(displayText);
+                label.setFont(resolveFontForText(displayText));
                 label.setForeground(isSelected ? CELL_SELECTED_FG : tableForeground);
             }
 
