@@ -211,6 +211,15 @@
                          groupName="Mybatis"
                          hasStaticDescription="true"
                          implementationClass="com.baomidou.plugin.idea.mybatisx.inspection.MapperAnnotationParameterInspection"/>
+        <localInspection language="XML" shortName="MybatisXMapperXmlDateParamInspection"
+                         enabledByDefault="true"
+                         level="WARNING"
+                         id="baomidou.MybatisMapperXmlDateParamInspection"
+                         bundle="messages.MybatisXBundle"
+                         key="mapperXml.inspection.dateParam.displayName"
+                         groupName="Mybatis"
+                         hasStaticDescription="true"
+                         implementationClass="com.baomidou.plugin.idea.mybatisx.dateparam.MapperXmlDateParamInspection"/>
 
         <!--提示动作 start-->
         <!-- 生成参数注解 @Param -->
@@ -242,6 +251,10 @@
         <!-- 将 Mapper XML 标签转换为可执行 SQL 弹窗（Alt+Enter） -->
         <intentionAction id="baomidou.ConvertXmlToSqlIntention">
             <className>com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.ConvertXmlToSqlIntention</className>
+        </intentionAction>
+        <!-- 快速切换日期/时间参数的 jdbcType=DATE 传参粒度（Alt+Enter） -->
+        <intentionAction id="baomidou.ToggleDateParamJdbcTypeIntention">
+            <className>com.baomidou.plugin.idea.mybatisx.dateparam.ToggleDateParamJdbcTypeIntention</className>
         </intentionAction>
         <!--提示动作 end-->
 
@@ -357,6 +370,9 @@
         <!-- Mapper XML 语句标签上方行内快捷操作（运行 SQL） -->
         <codeInsight.inlayProvider language="XML"
                                    implementationClass="com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.MapperXmlSqlInlayHintsProvider"/>
+        <!-- Mapper XML 日期/时间参数实际传参粒度行内提示与推演卡片 -->
+        <codeInsight.inlayProvider language="XML"
+                                   implementationClass="com.baomidou.plugin.idea.mybatisx.dateparam.MapperXmlDateParamInlayHintsProvider"/>
     </extensions>
 
     <actions>
