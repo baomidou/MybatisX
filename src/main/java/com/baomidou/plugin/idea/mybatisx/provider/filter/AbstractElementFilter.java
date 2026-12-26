@@ -1,12 +1,13 @@
 package com.baomidou.plugin.idea.mybatisx.provider.filter;
 
 import com.baomidou.plugin.idea.mybatisx.provider.GotoMapperXmlSchemaTypePresentationProvider;
+import com.baomidou.plugin.idea.mybatisx.util.Icons;
 import com.baomidou.plugin.idea.mybatisx.util.MapperUtils;
 import com.intellij.codeInsight.daemon.RelatedItemLineMarkerInfo;
 import com.intellij.codeInsight.navigation.NavigationGutterIconBuilder;
 import com.intellij.ide.util.PsiElementListCellRenderer;
 import com.intellij.openapi.editor.markup.GutterIconRenderer;
-import com.intellij.openapi.util.IconLoader;
+import com.intellij.openapi.util.NotNullLazyValue;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiNameIdentifierOwner;
 import com.intellij.psi.impl.source.xml.XmlTagImpl;
@@ -19,8 +20,6 @@ import java.util.List;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
-import static com.baomidou.plugin.idea.mybatisx.util.Icons.IMAGES_MAPPER_METHOD_SVG;
-
 public abstract class AbstractElementFilter {
 
     protected abstract Collection<? extends DomElement> getResults(@NotNull PsiElement element);
@@ -30,7 +29,7 @@ public abstract class AbstractElementFilter {
         if (!results.isEmpty()) {
             final List<XmlTag> xmlTags = results.stream().map(DomElement::getXmlTag).collect(Collectors.toList());
             NavigationGutterIconBuilder<PsiElement> builder =
-                NavigationGutterIconBuilder.create(IconLoader.getIcon(IMAGES_MAPPER_METHOD_SVG, this.getClass()))
+                NavigationGutterIconBuilder.create(Icons.MAPPER_LINE_MARKER_ICON)
                     .setCellRenderer(new MapperXmlCellRenderer())
                     .setAlignment(GutterIconRenderer.Alignment.CENTER)
                     .setTargets(xmlTags)
@@ -40,7 +39,25 @@ public abstract class AbstractElementFilter {
         }
     }
 
-    private static class MapperXmlCellRenderer extends PsiElementListCellRenderer<PsiElement> {
+    /**
+     * 构造延迟解析目标的 Mapper XML 跳转图标信息：渲染图标时零 XML/DOM 加载，点击或调用 Related Symbol 时再按需解析。
+     */
+    @NotNull
+    public static RelatedItemLineMarkerInfo<PsiElement> createLazyXmlMarker(
+        @NotNull PsiElement leafAnchor,
+        @NotNull NotNullLazyValue<Collection<? extends PsiElement>> lazyTargets
+    ) {
+        NavigationGutterIconBuilder<PsiElement> builder =
+            NavigationGutterIconBuilder.create(Icons.MAPPER_LINE_MARKER_ICON)
+                .setCellRenderer(new MapperXmlCellRenderer())
+                .setAlignment(GutterIconRenderer.Alignment.CENTER)
+                .setTargets(lazyTargets)
+                .setTooltipText("Navigation to target in mapper xml")
+                .setTooltipTitle("Navigation to target in mapper xml");
+        return builder.createLineMarkerInfo(leafAnchor);
+    }
+
+    public static class MapperXmlCellRenderer extends PsiElementListCellRenderer<PsiElement> {
         @Override
         public String getElementText(PsiElement element) {
             if (element instanceof XmlTagImpl xmlTag && MapperUtils.isElementWithinMybatisFile(xmlTag)) {

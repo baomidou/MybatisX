@@ -16,13 +16,18 @@ import com.intellij.lang.annotation.AnnotationHolder;
 import com.intellij.lang.annotation.Annotator;
 import com.intellij.lang.annotation.HighlightSeverity;
 import com.intellij.lang.injection.InjectedLanguageManager;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.util.Key;
 import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
+import com.intellij.psi.util.CachedValue;
+import com.intellij.psi.util.CachedValueProvider;
+import com.intellij.psi.util.CachedValuesManager;
 import com.intellij.psi.xml.XmlFile;
 import com.intellij.psi.xml.XmlTag;
 import com.intellij.psi.xml.XmlTokenType;
@@ -30,6 +35,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Collection;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -51,6 +57,9 @@ public class MybatisXmlSqlSyntaxAnnotator implements Annotator, DumbAware {
 
     private static final Set<String> VALIDATABLE_TAGS = Set.of("select", "insert", "update", "delete");
 
+    private static final Key<CachedValue<Map<String, String>>> LOCAL_SQL_FRAGMENTS_KEY =
+        Key.create("mybatisx.localSqlFragments");
+
     @Override
     public void annotate(@NotNull PsiElement element, @NotNull AnnotationHolder holder) {
         if (!isMapperTagSqlValidationEnabled()) {
@@ -59,6 +68,7 @@ public class MybatisXmlSqlSyntaxAnnotator implements Annotator, DumbAware {
         if (!(element instanceof XmlTag tag)) {
             return;
         }
+        ProgressManager.checkCanceled();
         PsiFile containingFile = tag.getContainingFile();
         if (!DomUtils.isMybatisFile(containingFile)) {
             return;
@@ -233,16 +243,13 @@ public class MybatisXmlSqlSyntaxAnnotator implements Annotator, DumbAware {
         return tagText.substring(relStart, relEnd);
     }
 
-    private static @NotNull Function<String, String> buildIncludeResolver(@NotNull PsiFile file, @NotNull Project project) {
-        Map<String, String> localFragments = new HashMap<>();
-        String localNamespace = null;
-        if (file instanceof XmlFile xmlFile) {
+    private static @NotNull Map<String, String> getLocalSqlFragments(@NotNull XmlFile xmlFile) {
+        return CachedValuesManager.getManager(xmlFile.getProject()).getCachedValue(xmlFile, LOCAL_SQL_FRAGMENTS_KEY, () -> {
+            Map<String, String> localFragments = new HashMap<>();
             XmlTag rootTag = xmlFile.getRootTag();
             if (rootTag != null) {
                 String ns = rootTag.getAttributeValue("namespace");
-                if (ns != null && !ns.isBlank()) {
-                    localNamespace = ns.trim();
-                }
+                String localNamespace = (ns != null && !ns.isBlank()) ? ns.trim() : null;
                 for (XmlTag subTag : rootTag.getSubTags()) {
                     if ("sql".equalsIgnoreCase(subTag.getName())) {
                         String id = subTag.getAttributeValue("id");
@@ -259,7 +266,17 @@ public class MybatisXmlSqlSyntaxAnnotator implements Annotator, DumbAware {
                     }
                 }
             }
-        }
+            return CachedValueProvider.Result.create(
+                localFragments.isEmpty() ? Collections.emptyMap() : Collections.unmodifiableMap(localFragments),
+                xmlFile
+            );
+        }, false);
+    }
+
+    private static @NotNull Function<String, String> buildIncludeResolver(@NotNull PsiFile file, @NotNull Project project) {
+        Map<String, String> localFragments = file instanceof XmlFile xmlFile
+            ? getLocalSqlFragments(xmlFile)
+            : Collections.emptyMap();
 
         return refid -> {
             if (refid == null || refid.isBlank()) {

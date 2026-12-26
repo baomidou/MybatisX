@@ -1,51 +1,63 @@
 package com.baomidou.plugin.idea.mybatisx.locator;
 
-import com.baomidou.plugin.idea.mybatisx.dom.model.Mapper;
-import com.baomidou.plugin.idea.mybatisx.util.JavaUtils;
-import com.baomidou.plugin.idea.mybatisx.model.MapperNamespace;
-import com.baomidou.plugin.idea.mybatisx.util.MapperUtils;
-import com.google.common.collect.Sets;
+import com.baomidou.plugin.idea.mybatisx.index.MybatisMapperXmlIndex;
+import com.intellij.openapi.progress.ProgressManager;
+import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.roots.ProjectRootManager;
+import com.intellij.openapi.util.Key;
 import com.intellij.psi.JavaPsiFacade;
-import com.intellij.psi.PsiClass;
-import com.intellij.psi.PsiFile;
-import com.intellij.psi.PsiJavaFile;
 import com.intellij.psi.PsiPackage;
-import com.intellij.psi.search.GlobalSearchScope;
+import com.intellij.psi.util.CachedValue;
+import com.intellij.psi.util.CachedValueProvider;
+import com.intellij.psi.util.CachedValuesManager;
 import org.jetbrains.annotations.NotNull;
 
-import java.util.Collection;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.Set;
 
 /**
  * The type Mapper xml package provider.
+ * 基于 {@link MybatisMapperXmlIndex} 与项目级缓存提供 Mapper 包集合，避免每次检查全量扫描 XML 与查类。
  *
  * @author yanglin
  */
 public class MapperXmlPackageProvider extends PackageProvider {
 
+    private static final Key<CachedValue<Set<PsiPackage>>> MAPPER_PACKAGES_KEY =
+        Key.create("mybatisx.mapperXmlPsiPackages");
+
     @NotNull
     @Override
     public Set<PsiPackage> getPackages(@NotNull Project project) {
-        HashSet<PsiPackage> res = Sets.newHashSet();
-        Collection<Mapper> mappers = MapperUtils.findMappers(project);
-        JavaPsiFacade javaPsiFacade = JavaPsiFacade.getInstance(project);
-        for (Mapper mapper : mappers) {
-            MapperNamespace namespace = MapperUtils.getNamespace(mapper);
-            PsiClass clazz = namespace.findPsiClass(project).orElse(null);
-            if (null != clazz) {
-                PsiFile file = clazz.getContainingFile();
-                if (file instanceof PsiJavaFile) {
-                    String packageName = ((PsiJavaFile) file).getPackageName();
-                    PsiPackage pkg = javaPsiFacade.findPackage(packageName);
-                    if (null != pkg) {
-                        res.add(pkg);
-                    }
+        if (DumbService.isDumb(project)) {
+            return Collections.emptySet();
+        }
+        return CachedValuesManager.getManager(project).getCachedValue(project, MAPPER_PACKAGES_KEY, () -> {
+            Set<String> packageNames = MybatisMapperXmlIndex.getAllMapperPackageNames(project);
+            if (packageNames.isEmpty()) {
+                return CachedValueProvider.Result.create(
+                    Collections.emptySet(),
+                    MybatisMapperXmlIndex.getModificationTracker(project),
+                    ProjectRootManager.getInstance(project)
+                );
+            }
+            JavaPsiFacade javaPsiFacade = JavaPsiFacade.getInstance(project);
+            Set<PsiPackage> res = new HashSet<>(packageNames.size());
+            for (String packageName : packageNames) {
+                ProgressManager.checkCanceled();
+                PsiPackage pkg = javaPsiFacade.findPackage(packageName);
+                if (pkg != null) {
+                    res.add(pkg);
                 }
             }
-        }
-        return res;
+            return CachedValueProvider.Result.create(
+                Collections.unmodifiableSet(res),
+                MybatisMapperXmlIndex.getModificationTracker(project),
+                ProjectRootManager.getInstance(project)
+            );
+        }, false);
     }
 
 }

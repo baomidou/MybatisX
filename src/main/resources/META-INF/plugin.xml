@@ -79,6 +79,11 @@
                         serviceImplementation="com.baomidou.plugin.idea.mybatisx.alias.AliasFacade"/>
 
 
+        <!-- Mapper XML 增量文件索引（namespace -> 语句 id 集合），消除全量 DOM/AST 扫描 -->
+        <fileBasedIndex implementation="com.baomidou.plugin.idea.mybatisx.index.MybatisMapperXmlIndex"/>
+        <projectService id="baomidou.MapperQuickLinkCache"
+                        serviceImplementation="com.baomidou.plugin.idea.mybatisx.index.MapperQuickLinkCache"/>
+
         <projectService id="baomidou.MapperLocator"
                         serviceImplementation="com.baomidou.plugin.idea.mybatisx.locator.MapperLocator"/>
 

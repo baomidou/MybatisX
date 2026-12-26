@@ -1,68 +1,87 @@
 package com.baomidou.plugin.idea.mybatisx.provider;
 
 import com.baomidou.plugin.idea.mybatisx.annotation.Annotation;
-import com.baomidou.plugin.idea.mybatisx.dom.model.Mapper;
+import com.baomidou.plugin.idea.mybatisx.index.MybatisMapperXmlIndex;
+import com.baomidou.plugin.idea.mybatisx.model.MapperNamespace;
+import com.baomidou.plugin.idea.mybatisx.util.Icons;
 import com.baomidou.plugin.idea.mybatisx.util.JavaUtils;
-import com.baomidou.plugin.idea.mybatisx.util.MapperUtils;
-import com.intellij.codeInsight.daemon.RelatedItemLineMarkerInfo;
-import com.intellij.codeInsight.daemon.RelatedItemLineMarkerProvider;
+import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
+import com.intellij.codeInsight.daemon.LineMarkerInfo;
+import com.intellij.codeInsight.daemon.LineMarkerProviderDescriptor;
 import com.intellij.codeInsight.navigation.NavigationGutterIconBuilder;
 import com.intellij.openapi.editor.markup.GutterIconRenderer;
 import com.intellij.openapi.project.DumbService;
-import com.intellij.openapi.util.IconLoader;
+import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiAnnotation;
 import com.intellij.psi.PsiAnnotationMemberValue;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiField;
+import com.intellij.psi.PsiIdentifier;
 import com.intellij.psi.PsiType;
 import com.intellij.psi.impl.source.PsiClassReferenceType;
-import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 
-import java.util.Collection;
+import javax.swing.*;
 import java.util.Optional;
-
-import static com.baomidou.plugin.idea.mybatisx.util.Icons.IMAGES_STATEMENT_SVG;
 
 /**
  * The type Injection line marker provider.
+ * 升级为 Fast Pass + 叶子 {@link PsiIdentifier} 锚定 + 直接 {@code resolve()} + O(1) {@link MybatisMapperXmlIndex} 判定。
  *
  * @author yanglin
  */
-public class InjectionLineMarkerProvider extends RelatedItemLineMarkerProvider {
+public class InjectionLineMarkerProvider extends LineMarkerProviderDescriptor {
 
     @Override
-    protected void collectNavigationMarkers(@NotNull PsiElement element, @NotNull Collection<? super RelatedItemLineMarkerInfo<?>> result) {
-        if (!(element instanceof PsiField field) || DumbService.isDumb(element.getProject())) {
-            return;
+    @Nullable
+    public LineMarkerInfo<?> getLineMarkerInfo(@NotNull PsiElement element) {
+        if (!(element instanceof PsiIdentifier)) {
+            return null;
         }
-        if (!isTargetField(field)) {
-            return;
+        PsiElement parent = element.getParent();
+        if (!(parent instanceof PsiField field) || element != field.getNameIdentifier()) {
+            return null;
+        }
+        Project project = element.getProject();
+        if (DumbService.isDumb(project) || !isTargetField(field)) {
+            return null;
         }
 
         PsiType type = field.getType();
-        if (!(type instanceof PsiClassReferenceType)) {
-            return;
+        if (!(type instanceof PsiClassReferenceType refType)) {
+            return null;
         }
 
-        Optional<PsiClass> clazz = JavaUtils.findClazz(element.getProject(), type.getCanonicalText());
-        if (clazz.isEmpty()) {
-            return;
+        PsiClass psiClass = refType.resolve();
+        if (psiClass == null || !psiClass.isInterface() || psiClass.isAnnotationType()) {
+            return null;
         }
 
-        PsiClass psiClass = clazz.get();
-        Optional<Mapper> mapper = MapperUtils.findFirstMapper(element.getProject(), psiClass);
-        if (mapper.isEmpty()) {
-            return;
+        String canonicalNs = MapperNamespace.fromPsiClass(psiClass).getCanonicalName();
+        if (canonicalNs.isEmpty() || !MybatisMapperXmlIndex.hasMapper(project, canonicalNs)) {
+            return null;
         }
 
         NavigationGutterIconBuilder<PsiElement> builder =
-            NavigationGutterIconBuilder.create(IconLoader.getIcon(IMAGES_STATEMENT_SVG, this.getClass()))
+            NavigationGutterIconBuilder.create(Icons.STATEMENT_LINE_MARKER_ICON)
                 .setAlignment(GutterIconRenderer.Alignment.CENTER)
                 .setTarget(psiClass)
                 .setTooltipTitle("Data access object found - " + psiClass.getQualifiedName());
-        result.add(builder.createLineMarkerInfo(field.getNameIdentifier()));
+        return builder.createLineMarkerInfo(element);
+    }
+
+    @Override
+    @NotNull
+    public String getName() {
+        return "MyBatisX Mapper injection line marker";
+    }
+
+    @Override
+    @NotNull
+    public Icon getIcon() {
+        return Icons.STATEMENT_LINE_MARKER_ICON;
     }
 
     private boolean isTargetField(PsiField field) {

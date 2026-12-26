@@ -16,9 +16,9 @@ import com.intellij.codeInsight.completion.PrioritizedLookupElement;
 import com.intellij.codeInsight.lookup.LookupElement;
 import com.intellij.codeInsight.lookup.LookupElementBuilder;
 import com.intellij.lang.java.JavaLanguage;
+import com.baomidou.plugin.idea.mybatisx.util.Icons;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.util.IconLoader;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiClass;
 import com.intellij.sql.dialects.SqlLanguageDialect;
@@ -30,8 +30,6 @@ import java.util.LinkedList;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
-
-import static com.baomidou.plugin.idea.mybatisx.util.Icons.IMAGES_MAPPER_METHOD_SVG;
 
 /**
  * The type Smart jpa completion provider.
@@ -156,7 +154,7 @@ public class SmartJpaCompletionProvider {
 
     private LookupElement buildLookupElement(final String str, InsertHandler<LookupElement> insertHandler) {
         LookupElementBuilder builder = LookupElementBuilder.create(str)
-            .withIcon(IconLoader.getIcon(IMAGES_MAPPER_METHOD_SVG, this.getClass()))
+            .withIcon(Icons.MAPPER_LINE_MARKER_ICON)
             .bold()
             .withInsertHandler(insertHandler);
         return PrioritizedLookupElement.withPriority(builder, 100.0);

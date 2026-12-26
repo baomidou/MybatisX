@@ -6,44 +6,41 @@ import com.baomidou.plugin.idea.mybatisx.dom.model.Mapper;
 import com.baomidou.plugin.idea.mybatisx.dom.model.Package;
 import com.baomidou.plugin.idea.mybatisx.dom.model.TypeAlias;
 import com.baomidou.plugin.idea.mybatisx.dom.model.TypeAliases;
+import com.baomidou.plugin.idea.mybatisx.index.MybatisMapperXmlIndex;
 import com.baomidou.plugin.idea.mybatisx.model.MapperNamespace;
 import com.baomidou.plugin.idea.mybatisx.model.MapperStatementId;
+import com.baomidou.plugin.idea.mybatisx.service.JavaService;
 import com.google.common.collect.Collections2;
 import com.google.common.collect.Lists;
 import com.intellij.ide.fileTemplates.FileTemplate;
 import com.intellij.ide.fileTemplates.FileTemplateManager;
 import com.intellij.ide.fileTemplates.FileTemplateUtil;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.roots.ProjectRootManager;
-import com.intellij.openapi.util.Key;
 import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiDirectory;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
+import com.intellij.psi.PsiManager;
 import com.intellij.psi.PsiMethod;
-import com.intellij.psi.util.CachedValue;
-import com.intellij.psi.util.CachedValueProvider;
-import com.intellij.psi.util.CachedValuesManager;
-import com.intellij.psi.util.PsiModificationTracker;
 import com.intellij.psi.xml.XmlElement;
+import com.intellij.psi.xml.XmlFile;
 import com.intellij.psi.xml.XmlTag;
 import com.intellij.util.Processor;
 import com.intellij.util.xml.DomElement;
+import com.intellij.util.xml.DomFileElement;
+import com.intellij.util.xml.DomManager;
 import com.intellij.util.xml.DomUtil;
-import com.intellij.util.xml.GenericAttributeValue;
-import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
 import org.jetbrains.annotations.NonNls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
-import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Properties;
@@ -55,12 +52,6 @@ import java.util.Properties;
  * @author yanglin
  */
 public final class MapperUtils {
-
-    /**
-     * 项目级 namespace -> Mapper 索引缓存，PSI 或项目结构变化时自动失效
-     */
-    private static final Key<CachedValue<Map<String, List<Mapper>>>> MAPPER_NAMESPACE_INDEX =
-        Key.create("mybatisx.mapperNamespaceIndex");
 
     private MapperUtils() {
         throw new UnsupportedOperationException();
@@ -153,44 +144,31 @@ public final class MapperUtils {
     @NotNull
     @NonNls
     public static Collection<Mapper> findMappers(@NotNull Project project, @NotNull MapperNamespace namespace) {
-        if (namespace.isEmpty()) {
+        if (namespace.isEmpty() || DumbService.isDumb(project)) {
             return Collections.emptyList();
         }
-        List<Mapper> mappers = getMapperNamespaceIndex(project).get(namespace.getCanonicalName());
-        if (mappers == null) {
+        String canonicalName = namespace.getCanonicalName();
+        List<VirtualFile> files = MybatisMapperXmlIndex.findMapperFiles(project, canonicalName);
+        if (files.isEmpty()) {
             return Collections.emptyList();
         }
-        List<Mapper> result = Lists.newArrayListWithCapacity(mappers.size());
-        for (Mapper mapper : mappers) {
-            if (mapper.isValid()) {
-                result.add(mapper);
+        PsiManager psiManager = PsiManager.getInstance(project);
+        DomManager domManager = DomManager.getDomManager(project);
+        List<Mapper> result = Lists.newArrayListWithCapacity(files.size());
+        for (VirtualFile file : files) {
+            ProgressManager.checkCanceled();
+            PsiFile psiFile = psiManager.findFile(file);
+            if (psiFile instanceof XmlFile xmlFile) {
+                DomFileElement<Mapper> fileElement = domManager.getFileElement(xmlFile, Mapper.class);
+                if (fileElement != null) {
+                    Mapper mapper = fileElement.getRootElement();
+                    if (mapper.isValid()) {
+                        result.add(mapper);
+                    }
+                }
             }
         }
         return result;
-    }
-
-    /**
-     * 获取 namespace -> Mapper 索引：全项目 Mapper XML 只扫描一次，后续按 namespace 直接命中。
-     * 索引键使用 XML 中 namespace 的原始文本归一化结果，避免逐个解析 PsiClass 引用。
-     */
-    @NotNull
-    private static Map<String, List<Mapper>> getMapperNamespaceIndex(@NotNull Project project) {
-        if (DumbService.isDumb(project)) {
-            // 索引未就绪时不缓存空结果，避免 dumb 模式结束后仍命中空索引
-            return Collections.emptyMap();
-        }
-        return CachedValuesManager.getManager(project).getCachedValue(project, MAPPER_NAMESPACE_INDEX, () -> {
-            Map<String, List<Mapper>> index = new HashMap<>();
-            for (Mapper mapper : findMappers(project)) {
-                String key = mapper.getNamespace() == null ? "" :
-                    MapperNamespace.of(mapper.getNamespace().getStringValue()).getCanonicalName();
-                if (!key.isEmpty()) {
-                    index.computeIfAbsent(key, k -> new ArrayList<>(1)).add(mapper);
-                }
-            }
-            return CachedValueProvider.Result.create(Collections.unmodifiableMap(index),
-                PsiModificationTracker.MODIFICATION_COUNT, ProjectRootManager.getInstance(project));
-        }, false);
     }
 
     @NotNull
@@ -202,26 +180,11 @@ public final class MapperUtils {
     @NotNull
     @NonNls
     public static Collection<XmlElement> findTags(@NotNull Project project, @NotNull PsiMethod method) {
-        final PsiClass containingClass = method.getContainingClass();
-        if (containingClass == null) {
+        List<XmlTag> tags = JavaService.getInstance(project).findStatementXmlTags(method);
+        if (tags.isEmpty()) {
             return Collections.emptyList();
         }
-        List<XmlElement> result = Lists.newArrayList();
-        for (Mapper mapper : findMappers(project)) {
-            final GenericAttributeValue<PsiClass> namespace = mapper.getNamespace();
-            final PsiClass namespaceValue = namespace.getValue();
-            if (namespaceValue == null) {
-                continue;
-            }
-            if (namespaceValue.equals(containingClass) ||
-                namespaceValue.isInheritor(containingClass, true)) {
-                final Optional<IdDomElement> first = mapper.getDaoElements().stream()
-                    .filter(item -> method.getName().equals(item.getId().getStringValue()))
-                    .findFirst();
-                first.ifPresent(item -> result.add(item.getXmlElement()));
-            }
-        }
-        return result;
+        return Lists.newArrayList(tags);
     }
 
     public static XmlTag findTag(Project project, PsiMethod psiMethod) {

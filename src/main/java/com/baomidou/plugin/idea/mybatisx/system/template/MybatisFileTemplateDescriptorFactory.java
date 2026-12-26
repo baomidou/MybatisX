@@ -1,13 +1,11 @@
 package com.baomidou.plugin.idea.mybatisx.system.template;
 
+import com.baomidou.plugin.idea.mybatisx.util.Icons;
 import com.intellij.ide.fileTemplates.FileTemplateDescriptor;
 import com.intellij.ide.fileTemplates.FileTemplateGroupDescriptor;
 import com.intellij.ide.fileTemplates.FileTemplateGroupDescriptorFactory;
-import com.intellij.openapi.util.IconLoader;
 
 import javax.swing.*;
-
-import static com.baomidou.plugin.idea.mybatisx.util.Icons.JAVAEE_PERSISTENCE_ID_PNG;
 
 /**
  * The type Mybatis file template descriptor factory.
@@ -23,7 +21,7 @@ public class MybatisFileTemplateDescriptorFactory implements FileTemplateGroupDe
 
     @Override
     public FileTemplateGroupDescriptor getFileTemplatesDescriptor() {
-        Icon icon = IconLoader.getIcon(JAVAEE_PERSISTENCE_ID_PNG, this.getClass());
+        Icon icon = Icons.PERSISTENCE_ID_ICON;
         FileTemplateGroupDescriptor group = new FileTemplateGroupDescriptor("Mybatis", icon);
         group.addTemplate(new FileTemplateDescriptor(MYBATIS_MAPPER_XML_TEMPLATE, icon));
         return group;

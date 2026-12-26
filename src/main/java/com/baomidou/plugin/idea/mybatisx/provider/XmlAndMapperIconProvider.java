@@ -1,23 +1,20 @@
 package com.baomidou.plugin.idea.mybatisx.provider;
 
-import com.baomidou.plugin.idea.mybatisx.dom.model.Mapper;
+import com.baomidou.plugin.idea.mybatisx.index.MybatisMapperXmlIndex;
+import com.baomidou.plugin.idea.mybatisx.model.MapperNamespace;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
+import com.baomidou.plugin.idea.mybatisx.util.Icons;
 import com.baomidou.plugin.idea.mybatisx.util.MapperUtils;
 import com.intellij.ide.IconProvider;
 import com.intellij.lang.Language;
 import com.intellij.lang.java.JavaLanguage;
 import com.intellij.openapi.project.DumbService;
-import com.intellij.openapi.util.IconLoader;
 import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiElement;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.*;
-import java.util.Collection;
-
-import static com.baomidou.plugin.idea.mybatisx.util.Icons.IMAGES_MAPPER_METHOD_SVG;
-import static com.baomidou.plugin.idea.mybatisx.util.Icons.IMAGES_STATEMENT_SVG;
 
 /**
  * mapper.xml 和 mapperClass 的文件图标修改为骚气的小鸟
@@ -44,10 +41,10 @@ public class XmlAndMapperIconProvider extends IconProvider {
             return null;
         }
         if (isMapperClass(element)) {
-            return IconLoader.getIcon(IMAGES_STATEMENT_SVG, this.getClass());
+            return Icons.STATEMENT_LINE_MARKER_ICON;
         }
         if (MapperUtils.isElementWithinMybatisFile(element)) {
-            return IconLoader.getIcon(IMAGES_MAPPER_METHOD_SVG, this.getClass());
+            return Icons.MAPPER_LINE_MARKER_ICON;
         }
         return null;
     }
@@ -72,11 +69,10 @@ public class XmlAndMapperIconProvider extends IconProvider {
         if (!(element instanceof PsiClass mayMapperClass)) {
             return false;
         }
-        if (!mayMapperClass.isInterface()) {
+        if (!mayMapperClass.isInterface() || mayMapperClass.isAnnotationType()) {
             return false;
         }
-
-        Collection<Mapper> mappers = MapperUtils.findMappers(element.getProject(), mayMapperClass);
-        return !mappers.isEmpty();
+        String canonicalNs = MapperNamespace.fromPsiClass(mayMapperClass).getCanonicalName();
+        return !canonicalNs.isEmpty() && MybatisMapperXmlIndex.hasMapper(element.getProject(), canonicalNs);
     }
 }

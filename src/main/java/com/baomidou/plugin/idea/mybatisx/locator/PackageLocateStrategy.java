@@ -1,9 +1,11 @@
 package com.baomidou.plugin.idea.mybatisx.locator;
 
-import com.intellij.psi.JavaPsiFacade;
+import com.baomidou.plugin.idea.mybatisx.index.MybatisMapperXmlIndex;
+import com.intellij.openapi.project.DumbService;
+import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiClass;
+import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiJavaFile;
-import com.intellij.psi.PsiPackage;
 import org.jetbrains.annotations.NotNull;
 
 /**
@@ -13,13 +15,18 @@ import org.jetbrains.annotations.NotNull;
  */
 public class PackageLocateStrategy extends LocateStrategy {
 
-    private final PackageProvider provider = new MapperXmlPackageProvider();
-
     @Override
     public boolean apply(@NotNull PsiClass clazz) {
-        String packageName = ((PsiJavaFile) clazz.getContainingFile()).getPackageName();
-        PsiPackage pkg = JavaPsiFacade.getInstance(clazz.getProject()).findPackage(packageName);
-        return provider.getPackages(clazz.getProject()).stream().anyMatch(tmp -> tmp.equals(pkg));
+        Project project = clazz.getProject();
+        if (DumbService.isDumb(project)) {
+            return false;
+        }
+        PsiFile containingFile = clazz.getContainingFile();
+        if (!(containingFile instanceof PsiJavaFile javaFile)) {
+            return false;
+        }
+        String packageName = javaFile.getPackageName();
+        return MybatisMapperXmlIndex.getAllMapperPackageNames(project).contains(packageName);
     }
 
 }
