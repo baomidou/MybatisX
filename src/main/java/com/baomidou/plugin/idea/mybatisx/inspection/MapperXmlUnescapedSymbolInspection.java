@@ -4,6 +4,7 @@ import com.baomidou.plugin.idea.mybatisx.format.config.XmlComparisonFixStrategy;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.util.DomUtils;
+import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
 import com.intellij.codeInsight.intention.PriorityAction;
 import com.intellij.codeInspection.InspectionManager;
 import com.intellij.codeInspection.LocalInspectionTool;
@@ -16,6 +17,7 @@ import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.TextRange;
+import com.intellij.openapi.util.text.StringUtil;
 import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
@@ -37,6 +39,11 @@ public class MapperXmlUnescapedSymbolInspection extends LocalInspectionTool impl
     @Override
     public @Nullable String getStaticDescription() {
         return MybatisXBundle.message("mapperXml.inspection.unescapedSymbol.description");
+    }
+
+    @Override
+    public boolean runForWholeFile() {
+        return true;
     }
 
     @Override
@@ -77,8 +84,8 @@ public class MapperXmlUnescapedSymbolInspection extends LocalInspectionTool impl
                 : finding.entityReplacement();
             String message = MybatisXBundle.message(
                 "mapperXml.inspection.unescapedSymbol.message",
-                finding.symbol(),
-                preferredReplacement
+                StringUtil.escapeXmlEntities(finding.symbol()),
+                StringUtil.escapeXmlEntities(preferredReplacement)
             );
 
             descriptors[i] = manager.createProblemDescriptor(
@@ -170,6 +177,10 @@ public class MapperXmlUnescapedSymbolInspection extends LocalInspectionTool impl
                 return;
             }
             document.replaceString(start, end, replacement);
+            if (targetFile.isPhysical()) {
+                PsiDocumentManager.getInstance(project).commitDocument(document);
+                DaemonCodeAnalyzer.getInstance(project).restart(targetFile);
+            }
         }
 
         private static @Nullable TextRange resolveCurrentRange(@NotNull ProblemDescriptor descriptor,

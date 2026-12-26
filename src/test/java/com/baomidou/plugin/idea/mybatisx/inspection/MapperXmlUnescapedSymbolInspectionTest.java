@@ -51,6 +51,12 @@ public class MapperXmlUnescapedSymbolInspectionTest extends BasePlatformTestCase
                 && info.getDescription().contains(">"))
             .toList();
         assertSize(1, errors);
+        String description = errors.get(0).getDescription();
+        String tooltip = errors.get(0).getToolTip();
+        assertTrue("Expected literal '&gt;' entity in description, got: " + description,
+            description != null && description.contains("'&gt;'"));
+        assertTrue("Expected HTML-escaped '&amp;gt;' in tooltip, got: " + tooltip,
+            tooltip != null && tooltip.contains("&amp;gt;"));
 
         List<IntentionAction> fixes = myFixture.getAvailableIntentions().stream()
             .filter(a -> a.getText().contains("&gt;") || a.getText().contains("<![CDATA[>]]>"))
@@ -80,6 +86,12 @@ public class MapperXmlUnescapedSymbolInspectionTest extends BasePlatformTestCase
 
         List<HighlightInfo> errors = findInspectionErrors();
         assertFalse(errors.isEmpty());
+        String description = errors.get(0).getDescription();
+        String tooltip = errors.get(0).getToolTip();
+        assertTrue("Expected '<=' and '<![CDATA[<=]]>' in description, got: " + description,
+            description != null && description.contains("<=") && description.contains("<![CDATA[<=]]>"));
+        assertTrue("Expected HTML-escaped CDATA snippet in tooltip, got: " + tooltip,
+            tooltip != null && tooltip.contains("&lt;![CDATA[&lt;=]]&gt;"));
 
         List<IntentionAction> fixes = myFixture.getAvailableIntentions().stream()
             .filter(a -> a.getText().contains("&lt;=") || a.getText().contains("<![CDATA[<=]]>"))
