@@ -264,6 +264,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     private final OnePixelSplitter verticalSplitter;
     private @Nullable JPanel resultPanel;
     private @Nullable JBLabel resultStatusLabel;
+    private @Nullable JBLabel resultSelectionSummaryLabel;
     private @Nullable ExtractorSelectorButton extractorSelectorButton;
     private @Nullable CardLayout resultCardLayout;
     private @Nullable JPanel resultCardsPanel;
@@ -466,20 +467,24 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         JPanel south = new JPanel(new BorderLayout(JBUI.scale(12), 0));
         south.setBorder(JBUI.Borders.compound(
             JBUI.Borders.customLineTop(JBColor.border()),
-            JBUI.Borders.empty(8, 0, 0, 0)
+            JBUI.Borders.empty(10, 0, 2, 0)
         ));
 
-        JPanel left = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0));
+        JPanel left = new JPanel();
+        left.setLayout(new BoxLayout(left, BoxLayout.X_AXIS));
         left.setOpaque(false);
         shortcutHintLabel = new JBLabel(MybatisXBundle.message(
             dbBridge != null ? "sqlConvert.hint.shortcutsUltimate" : "sqlConvert.hint.shortcutsCommunity"
         ));
         shortcutHintLabel.setFont(JBUI.Fonts.smallFont());
         shortcutHintLabel.setForeground(UIUtil.getContextHelpForeground());
+        shortcutHintLabel.setAlignmentY(Component.CENTER_ALIGNMENT);
         left.add(shortcutHintLabel);
+        left.add(Box.createHorizontalStrut(JBUI.scale(10)));
 
         copyFeedbackLabel.setFont(JBUI.Fonts.smallFont());
         copyFeedbackLabel.setForeground(SUCCESS_FG);
+        copyFeedbackLabel.setAlignmentY(Component.CENTER_ALIGNMENT);
         left.add(copyFeedbackLabel);
         south.add(left, BorderLayout.CENTER);
 
@@ -807,10 +812,26 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
 
         JPanel header = new JPanel(new BorderLayout(JBUI.scale(8), 0));
         header.setOpaque(false);
+        header.setBorder(JBUI.Borders.empty(2, 2, 2, 0));
+
+        JPanel statusLeft = new JPanel();
+        statusLeft.setLayout(new BoxLayout(statusLeft, BoxLayout.X_AXIS));
+        statusLeft.setOpaque(false);
 
         resultStatusLabel = new JBLabel(MybatisXBundle.message("sqlConvert.result.ready"));
         resultStatusLabel.setFont(JBFont.label().asBold());
-        header.add(resultStatusLabel, BorderLayout.WEST);
+        resultStatusLabel.setAlignmentY(Component.CENTER_ALIGNMENT);
+        statusLeft.add(resultStatusLabel);
+
+        resultSelectionSummaryLabel = new JBLabel();
+        resultSelectionSummaryLabel.setFont(JBUI.Fonts.smallFont());
+        resultSelectionSummaryLabel.setForeground(UIUtil.getContextHelpForeground());
+        resultSelectionSummaryLabel.setBorder(JBUI.Borders.emptyLeft(10));
+        resultSelectionSummaryLabel.setAlignmentY(Component.CENTER_ALIGNMENT);
+        resultSelectionSummaryLabel.setVisible(false);
+        statusLeft.add(resultSelectionSummaryLabel);
+
+        header.add(statusLeft, BorderLayout.WEST);
 
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0));
         actions.setOpaque(false);
@@ -842,7 +863,10 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             () -> exportResultsToExcel(ExcelExportScope.SELECTED),
             () -> exportResultsToExcel(ExcelExportScope.ALL)
         );
-        resultTablePanel.addSelectionChangeListener(this::updateExportExcelState);
+        resultTablePanel.addSelectionChangeListener(() -> {
+            updateExportExcelState();
+            updateResultSelectionSummary();
+        });
         resultCardsPanel.add(resultTablePanel, CARD_TABLE);
 
         resultMessageArea = new JBTextArea();
@@ -1878,11 +1902,36 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             if (extractorSelectorButton != null) {
                 extractorSelectorButton.setVisible(false);
             }
+            if (resultSelectionSummaryLabel != null) {
+                resultSelectionSummaryLabel.setVisible(false);
+            }
         }
         updateExportExcelState();
+        updateResultSelectionSummary();
+    }
+
+    private void updateResultSelectionSummary() {
+        if (resultSelectionSummaryLabel == null) {
+            return;
+        }
+        boolean showingTable = lastExecutionOutcome != null
+            && lastExecutionOutcome.success()
+            && lastExecutionOutcome.hasResultSet()
+            && resultTablePanel != null;
+        String summary = showingTable ? resultTablePanel.getSelectionSummaryText() : null;
+        if (summary == null || summary.isBlank()) {
+            resultSelectionSummaryLabel.setText("");
+            resultSelectionSummaryLabel.setVisible(false);
+        } else {
+            resultSelectionSummaryLabel.setText("· " + summary);
+            resultSelectionSummaryLabel.setVisible(true);
+        }
     }
 
     private void showResultError(@NotNull String errorMessage, long durationMs) {
+        if (resultSelectionSummaryLabel != null) {
+            resultSelectionSummaryLabel.setVisible(false);
+        }
         if (lastExecutionOutcome != null && lastExecutionOutcome.success()) {
             lastExecutionOutcome = null;
         }
@@ -2383,7 +2432,8 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
                 executedSql,
                 dialectId,
                 defaultSchema,
-                tables -> fetchCommentsWithCache(dsId, defaultSchema, tables)
+                tables -> fetchCommentsWithCache(dsId, defaultSchema, tables),
+                project
             );
             resultRef.set(res);
         }, MybatisXBundle.message("sqlConvert.export.progressLoadingComments"), true, project);
