@@ -3,6 +3,7 @@ package com.baomidou.plugin.idea.mybatisx.setting;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceBindingScope;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.injection.IdeaBuiltInSqlInjectionManager;
 import com.intellij.icons.AllIcons;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.TitledSeparator;
@@ -57,6 +58,10 @@ public final class DataSourceQuerySettingsPanel {
     private final TitledSeparator validationSeparator = new TitledSeparator();
     private final JBCheckBox validateTagSqlSyntaxCheckBox = new JBCheckBox("", true);
     private final JBLabel validateTagSqlSyntaxHint = new JBLabel();
+    private final JPanel ideaSqlInjectionPanel = new JPanel(new BorderLayout(JBUI.scale(8), JBUI.scale(2)));
+    private final JBLabel ideaSqlInjectionStatusLabel = new JBLabel();
+    private final ActionLink ideaSqlInjectionToggleLink = new ActionLink();
+    private final JBLabel ideaSqlInjectionHintLabel = new JBLabel();
 
     private final TitledSeparator bindingScopeSeparator = new TitledSeparator();
     private final JBRadioButton scopeProjectRadio = new JBRadioButton();
@@ -65,7 +70,7 @@ public final class DataSourceQuerySettingsPanel {
     private final JBLabel scopeXmlFileHint = new JBLabel();
     private final JBRadioButton scopeTagRadio = new JBRadioButton();
     private final JBLabel scopeTagHint = new JBLabel();
-    private final JBCheckBox syncIdeaScopeCheckBox = new JBCheckBox("", true);
+    private final JBCheckBox syncIdeaScopeCheckBox = new JBCheckBox("", false);
     private final JBLabel syncIdeaScopeHint = new JBLabel();
 
     private final TitledSeparator cascadeSeparator = new TitledSeparator();
@@ -110,10 +115,25 @@ public final class DataSourceQuerySettingsPanel {
         styleHint(mybatisXHint);
         styleHint(noneHint);
         styleHint(validateTagSqlSyntaxHint);
+        styleHint(ideaSqlInjectionHintLabel);
         styleHint(scopeProjectHint);
         styleHint(scopeXmlFileHint);
         styleHint(scopeTagHint);
         styleHint(syncIdeaScopeHint);
+
+        ideaSqlInjectionPanel.setOpaque(false);
+        JPanel injectionTopRow = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0));
+        injectionTopRow.setOpaque(false);
+        ideaSqlInjectionStatusLabel.setFont(JBFont.label());
+        injectionTopRow.add(ideaSqlInjectionStatusLabel);
+        ideaSqlInjectionToggleLink.addActionListener(e -> {
+            boolean currentlyEnabled = IdeaBuiltInSqlInjectionManager.hasEnabledMybatisMapperSqlInjection(null);
+            IdeaBuiltInSqlInjectionManager.setMybatisMapperSqlInjectionEnabled(null, !currentlyEnabled);
+            updateIdeaSqlInjectionControls();
+        });
+        injectionTopRow.add(ideaSqlInjectionToggleLink);
+        ideaSqlInjectionPanel.add(injectionTopRow, BorderLayout.NORTH);
+        ideaSqlInjectionPanel.add(indentHint(ideaSqlInjectionHintLabel), BorderLayout.CENTER);
 
         ActionListener radioListener = e -> {
             if (!updatingUi) {
@@ -188,6 +208,8 @@ public final class DataSourceQuerySettingsPanel {
             .addComponent(validationSeparator)
             .addComponent(validateTagSqlSyntaxCheckBox)
             .addComponent(indentHint(validateTagSqlSyntaxHint))
+            .addVerticalGap(6)
+            .addComponent(ideaSqlInjectionPanel)
             .addVerticalGap(12)
             .addComponent(cascadeSeparator)
             .addComponent(summaryCard)
@@ -197,7 +219,7 @@ public final class DataSourceQuerySettingsPanel {
 
         setSelectedMode(databasePluginAvailable ? DataSourceProviderMode.DATAGRIP : DataSourceProviderMode.MYBATISX);
         setBindingScope(DataSourceBindingScope.PROJECT);
-        setSyncIdeaSqlResolutionScope(true);
+        setSyncIdeaSqlResolutionScope(false);
         applyTexts();
     }
 
@@ -333,6 +355,7 @@ public final class DataSourceQuerySettingsPanel {
         validateTagSqlSyntaxCheckBox.setText(MybatisXBundle.message("dataSource.validateTagSqlSyntax.label"));
         validateTagSqlSyntaxCheckBox.setToolTipText(MybatisXBundle.message("dataSource.validateTagSqlSyntax.tooltip"));
         validateTagSqlSyntaxHint.setText("<html>" + MybatisXBundle.message("settings.dataSourceQuery.validation.hint") + "</html>");
+        updateIdeaSqlInjectionControls();
 
         cascadeSeparator.setText(MybatisXBundle.message("settings.dataSourceQuery.section.cascadeSummary"));
 
@@ -344,6 +367,27 @@ public final class DataSourceQuerySettingsPanel {
         updateCascadeSummary();
         rootPanel.revalidate();
         rootPanel.repaint();
+    }
+
+    public void updateIdeaSqlInjectionControls() {
+        boolean hasRule = IdeaBuiltInSqlInjectionManager.hasAnyMybatisMapperSqlInjectionRule(null);
+        ideaSqlInjectionPanel.setVisible(hasRule);
+        if (!hasRule) {
+            return;
+        }
+        boolean enabled = IdeaBuiltInSqlInjectionManager.hasEnabledMybatisMapperSqlInjection(null);
+        if (enabled) {
+            ideaSqlInjectionStatusLabel.setText(MybatisXBundle.message("settings.dataSourceQuery.ideaSqlInjection.enabled"));
+            ideaSqlInjectionStatusLabel.setIcon(AllIcons.General.Warning);
+            ideaSqlInjectionToggleLink.setText(MybatisXBundle.message("xmlDataSource.action.disableIdeaSqlInjection"));
+        } else {
+            ideaSqlInjectionStatusLabel.setText(MybatisXBundle.message("settings.dataSourceQuery.ideaSqlInjection.disabled"));
+            ideaSqlInjectionStatusLabel.setIcon(AllIcons.General.InspectionsOK);
+            ideaSqlInjectionToggleLink.setText(MybatisXBundle.message("xmlDataSource.action.restoreIdeaSqlInjection"));
+        }
+        ideaSqlInjectionHintLabel.setText("<html>" + MybatisXBundle.message("settings.dataSourceQuery.ideaSqlInjection.hint") + "</html>");
+        ideaSqlInjectionPanel.revalidate();
+        ideaSqlInjectionPanel.repaint();
     }
 
     private void updateCascadeSummary() {

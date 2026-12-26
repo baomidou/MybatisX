@@ -58,6 +58,7 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.SqlColumnCommentQu
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.SqlColumnOriginResolver;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.ConvertXmlToSqlAction;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.ConvertXmlToSqlIntention;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.MapperXmlSqlInlayHintsProvider;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.PsiXmlStatementExtractor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.SqlVariableSessionStore;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.DataSourceRanker;
@@ -515,13 +516,23 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
         }
     }
 
-    public void testDataGripModeSkipsMybatisXSchemaValidation() {
-        assertFalse(MybatisXmlSqlSyntaxAnnotator.shouldRunSchemaValidation(DataSourceProviderMode.DATAGRIP, true));
+    public void testDataGripModeEnablesMybatisXCompletionAndSchemaValidation() {
+        assertTrue(MybatisXmlSqlSyntaxAnnotator.shouldValidateXmlStatement(DataSourceProviderMode.DATAGRIP));
+        assertTrue(MybatisXmlSqlSyntaxAnnotator.shouldValidateXmlStatement(DataSourceProviderMode.MYBATISX));
+        assertTrue(MybatisXmlSqlSyntaxAnnotator.shouldValidateXmlStatement(DataSourceProviderMode.NONE));
+        assertTrue(MybatisXmlSqlSyntaxAnnotator.shouldValidateXmlStatement(null));
+
+        assertTrue(MybatisXmlSqlSyntaxAnnotator.shouldRunSchemaValidation(DataSourceProviderMode.DATAGRIP, true));
         assertTrue(MybatisXmlSqlSyntaxAnnotator.shouldRunSchemaValidation(DataSourceProviderMode.DATAGRIP, false));
         assertTrue(MybatisXmlSqlSyntaxAnnotator.shouldRunSchemaValidation(DataSourceProviderMode.MYBATISX, true));
         assertTrue(MybatisXmlSqlSyntaxAnnotator.shouldRunSchemaValidation(DataSourceProviderMode.MYBATISX, false));
-        assertTrue(MybatisXmlSqlSyntaxAnnotator.shouldRunSchemaValidation(DataSourceProviderMode.NONE, true));
+        assertFalse(MybatisXmlSqlSyntaxAnnotator.shouldRunSchemaValidation(DataSourceProviderMode.NONE, true));
         assertTrue(MybatisXmlSqlSyntaxAnnotator.shouldRunSchemaValidation(null, true));
+
+        assertTrue(MapperXmlTableColumnCompletionContributor.isEnabledForMode(DataSourceProviderMode.DATAGRIP));
+        assertTrue(MapperXmlTableColumnCompletionContributor.isEnabledForMode(DataSourceProviderMode.MYBATISX));
+        assertFalse(MapperXmlTableColumnCompletionContributor.isEnabledForMode(DataSourceProviderMode.NONE));
+        assertFalse(MapperXmlTableColumnCompletionContributor.isEnabledForMode(null));
 
         ProjectMapperDataSourceService projectDs = ProjectMapperDataSourceService.getInstance(getProject());
         assertNotNull(projectDs);
@@ -623,6 +634,7 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
             DataSourceTreeSelector.class,
             ConvertXmlToSqlAction.class,
             ConvertXmlToSqlIntention.class,
+            MapperXmlSqlInlayHintsProvider.class,
             PsiXmlStatementExtractor.class,
             SqlVariableSessionStore.class,
             MybatisXmlSqlConverter.class,

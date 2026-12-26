@@ -39,11 +39,9 @@ import java.util.function.Function;
 /**
  * Validates complete SQL statements inside MyBatis Mapper XML statement tags
  * ({@code <select>}, {@code <insert>}, {@code <update>}, {@code <delete>}) using Druid
- * for SQL syntax parsing and, outside DataGrip mode, {@link SqlSchemaValidator} for
- * table/alias/column validation against the selected MyBatisX standalone DataSource and Database.
- * When DataGrip mode is active with the external {@code SQL} language available, table and column
- * hints, navigation, and resolution are delegated entirely to DataGrip so MyBatisX never emits
- * duplicate or false-positive table/column errors.
+ * for SQL syntax parsing and {@link SqlSchemaValidator} for table/alias/column validation
+ * against the active DataSource and Database (both MyBatisX standalone and DataGrip metadata
+ * via {@code SqlExecutionBridge}).
  * <p>
  * Controlled by {@link MybatisXDataSourceState#isValidateTagSqlSyntax()} (default enabled)
  * and {@link SqlValidationMode}. Reusable {@code <sql>} fragments are skipped directly, while
@@ -76,6 +74,13 @@ public class MybatisXmlSqlSyntaxAnnotator implements Annotator, DumbAware {
             return;
         }
 
+        // Run MyBatisX SQL syntax and schema validation in both MyBatisX and DataGrip modes
+        // using cached metadata from SqlExecutionBridge (independent of IDEA SQL injection).
+        ProjectMapperDataSourceService dsService = ProjectMapperDataSourceService.getInstance(project);
+        if (!shouldValidateXmlStatement(dsService != null ? dsService.getActiveProviderMode() : null)) {
+            return;
+        }
+
         int[] bodyRange = extractTagBodyRange(tag);
         if (bodyRange == null) {
             return;
@@ -98,7 +103,6 @@ public class MybatisXmlSqlSyntaxAnnotator implements Annotator, DumbAware {
         String filePath = virtualFile != null ? virtualFile.getPath() : null;
         String statementId = tag.getAttributeValue("id");
 
-        ProjectMapperDataSourceService dsService = ProjectMapperDataSourceService.getInstance(project);
         SqlDialect dialect = dsService != null
             ? dsService.resolveEffectiveDialect(filePath, statementId)
             : SqlLanguageResolver.resolveGlobalDialect();
@@ -112,6 +116,7 @@ public class MybatisXmlSqlSyntaxAnnotator implements Annotator, DumbAware {
             ? dsService.resolveEffectiveSchemaMetadata(filePath, statementId)
             : null;
 
+        SqlLanguageResolver.ensureValidationRulesProviderRegistered();
         SqlSyntaxValidator.ValidationResult result = SqlSyntaxValidator.validateMybatisXmlStatementWithSchema(
             xmlBody,
             dialect,
@@ -127,11 +132,13 @@ public class MybatisXmlSqlSyntaxAnnotator implements Annotator, DumbAware {
         }
     }
 
+    public static boolean shouldValidateXmlStatement(@Nullable DataSourceProviderMode mode) {
+        return true;
+    }
+
     public static boolean shouldRunSchemaValidation(@Nullable DataSourceProviderMode mode,
                                                     boolean hasExternalSqlLanguage) {
-        // In DataGrip mode with the external SQL language plugin present, tables and columns
-        // are handled by DataGrip (completion hints, navigation, and native resolution).
-        return !(mode == DataSourceProviderMode.DATAGRIP && hasExternalSqlLanguage);
+        return mode != DataSourceProviderMode.NONE;
     }
 
     private static boolean isMapperTagSqlValidationEnabled() {

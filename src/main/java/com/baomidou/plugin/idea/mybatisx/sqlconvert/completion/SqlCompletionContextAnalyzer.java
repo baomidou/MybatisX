@@ -189,7 +189,17 @@ public final class SqlCompletionContextAnalyzer {
         int localCaret = clampedCaret - stmtStart;
 
         PrefixParse parsed = parsePrefixAndQualifiers(stmtText, localCaret);
-        List<TokenSpan> stmtSpans = LEXER.tokenizeWithSpans(stmtText, effectiveDialect);
+        // When the caret sits right after a trailing '.' (e.g. "SELECT tp.| FROM tbl tp"),
+        // mask that single dot with a space so SqlLexer does not reclassify the following
+        // clause keyword (FROM/JOIN/WHERE/SET/...) as an identifier.
+        String tokenizableStmt = stmtText;
+        if (parsed.qualifier != null && parsed.prefix.isEmpty() && parsed.quoteChar == 0) {
+            int dotPos = skipHorizontalWhitespaceBack(stmtText, localCaret) - 1;
+            if (dotPos >= 0 && stmtText.charAt(dotPos) == '.') {
+                tokenizableStmt = stmtText.substring(0, dotPos) + ' ' + stmtText.substring(dotPos + 1);
+            }
+        }
+        List<TokenSpan> stmtSpans = LEXER.tokenizeWithSpans(tokenizableStmt, effectiveDialect);
         List<SigToken> allTokens = extractSignificantTokens(stmtText, stmtSpans);
         List<SigToken> beforeTokens = new ArrayList<>();
         for (SigToken tok : allTokens) {

@@ -167,4 +167,39 @@ public class MapperXmlSqlContextHelperTest {
         assertEquals("TEXT", StandaloneMetadataCache.formatColumnType("TEXT", 65535, 0));
         assertEquals("JSON", StandaloneMetadataCache.formatColumnType("JSON", 1073741824, 0));
     }
+
+    @Test
+    public void testCteForeachUpdateJoinResolvesTableAliasAndCteColumns() {
+        String xml = """
+            with t1 as (
+            <foreach collection="boxLocationList" item="item" separator="UNION ALL" >
+                SELECT #{item.boxNo} as box_no , #{item.locationNo} as location_no , #{item.locationName} as location_name
+            </foreach>
+            )
+            update ftw_factory_order_box ffot
+            inner join t1 on ffot.box_no = t1.box_no
+            and ffot.order_no = #{orderNo}
+            set ffot.location_no = t1.location_no,
+            ffot.location_name = t1.location_name
+            where ffot.order_no = #{orderNo}
+            """;
+        int caretOnFfot = xml.indexOf("ffot.location_no") + "ffot.".length();
+        NormalizedSql normFfot = MapperXmlSqlContextHelper.normalize(xml, caretOnFfot, null);
+        assertTrue(normFfot.caretInSqlText());
+        SqlCompletionContext ctxFfot = SqlCompletionContextAnalyzer.analyze(
+            normFfot.sql(),
+            normFfot.caretOffset(),
+            BuiltInDialects.find("mysql")
+        );
+        assertEquals(SqlCompletionContext.Kind.QUALIFIED_COLUMN, ctxFfot.kind());
+        assertEquals("ffot", ctxFfot.qualifier());
+        assertTrue(ctxFfot.tableRefs().stream().anyMatch(ref -> ref.matchesQualifier("ffot")
+            && "ftw_factory_order_box".equalsIgnoreCase(ref.tableName())));
+
+        assertEquals(1, ctxFfot.cteDefs().size());
+        assertEquals("t1", ctxFfot.cteDefs().get(0).name());
+        assertTrue(ctxFfot.cteDefs().get(0).columns().contains("box_no"));
+        assertTrue(ctxFfot.cteDefs().get(0).columns().contains("location_no"));
+        assertTrue(ctxFfot.cteDefs().get(0).columns().contains("location_name"));
+    }
 }

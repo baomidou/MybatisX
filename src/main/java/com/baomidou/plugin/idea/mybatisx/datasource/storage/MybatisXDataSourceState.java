@@ -43,7 +43,7 @@ public final class MybatisXDataSourceState implements PersistentStateComponent<M
     private String customDriversDir = "";
     private String dataSourceProviderMode = "";
     private String dataSourceBindingScope = "";
-    private boolean syncIdeaSqlResolutionScope = true;
+    private boolean syncIdeaSqlResolutionScope = false;
     private boolean validateTagSqlSyntax = true;
     private boolean showInUltimateWhenDatabasePluginPresent = true;
 
@@ -218,13 +218,13 @@ public final class MybatisXDataSourceState implements PersistentStateComponent<M
 
     public static boolean isSyncIdeaSqlResolutionScopeSafe() {
         if (ApplicationManager.getApplication() == null) {
-            return true;
+            return false;
         }
         try {
             MybatisXDataSourceState state = getInstance();
-            return state == null || state.isSyncIdeaSqlResolutionScope();
+            return state != null && state.isSyncIdeaSqlResolutionScope();
         } catch (RuntimeException ignored) {
-            return true;
+            return false;
         }
     }
 

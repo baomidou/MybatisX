@@ -4,9 +4,9 @@ import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceBindingScope
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSourceService;
-import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSourceService.IdeaScopeSyncStatus;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSourceService.ResolvedBinding;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.injection.IdeaBuiltInSqlInjectionManager;
 import com.baomidou.plugin.idea.mybatisx.setting.DataSourceQueryConfigurable;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.DataSourceDescriptor;
@@ -92,7 +92,7 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
         @Nullable String selectedSchemaKey,
         boolean refreshing,
         int loadedTableCount,
-        @NotNull IdeaScopeSyncStatus ideaScopeSyncStatus
+        boolean ideaBuiltInSqlInjectionEnabled
     ) {
     }
 
@@ -161,13 +161,7 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
                 loadedTableCount = ReadAction.compute(() -> bridge.getLoadedTableCount(dsId, effectiveSchemaKey));
             }
 
-            IdeaScopeSyncStatus syncStatus = (mode == DataSourceProviderMode.DATAGRIP && selectedDs != null)
-                ? service.getIdeaSqlResolutionSyncStatus(file, activeStatementId)
-                : IdeaScopeSyncStatus.NOT_APPLICABLE;
-            if (syncStatus == IdeaScopeSyncStatus.OUT_OF_SYNC
-                && service.ensureIdeaSqlResolutionScopeSynced(file, activeStatementId)) {
-                syncStatus = service.getIdeaSqlResolutionSyncStatus(file, activeStatementId);
-            }
+            boolean ideaBuiltInSqlInjectionEnabled = IdeaBuiltInSqlInjectionManager.hasEnabledMybatisMapperSqlInjection(project);
 
             BannerSnapshot snapshot = new BannerSnapshot(
                 mode,
@@ -183,7 +177,7 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
                 effectiveSchemaKey,
                 refreshing,
                 loadedTableCount,
-                syncStatus
+                ideaBuiltInSqlInjectionEnabled
             );
             return buildHeaderBar(project, service, snapshot);
         };
@@ -541,37 +535,28 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
             target.add(emptyMeta);
         }
 
-        if (snapshot.ideaScopeSyncStatus() == IdeaScopeSyncStatus.OUT_OF_SYNC) {
-            JBLabel outOfSync = new JBLabel(
-                MybatisXBundle.message("xmlDataSource.status.ideaScopeOutOfSync"),
+        if (snapshot.ideaBuiltInSqlInjectionEnabled()) {
+            JBLabel injWarn = new JBLabel(
+                MybatisXBundle.message("xmlDataSource.status.ideaSqlInjectionEnabled"),
                 AllIcons.General.Warning,
                 JBLabel.LEFT
             );
-            outOfSync.setFont(JBUI.Fonts.smallFont());
-            outOfSync.setForeground(WARN_FG);
-            outOfSync.setToolTipText(MybatisXBundle.message("xmlDataSource.tooltip.ideaScopeOutOfSync"));
-            target.add(outOfSync);
+            injWarn.setFont(JBUI.Fonts.smallFont());
+            injWarn.setForeground(WARN_FG);
+            injWarn.setToolTipText(MybatisXBundle.message("xmlDataSource.tooltip.ideaSqlInjectionEnabled"));
+            target.add(injWarn);
 
-            ActionLink syncLink = new ActionLink(
-                MybatisXBundle.message("xmlDataSource.action.syncIdeaScope"),
+            ActionLink disableLink = new ActionLink(
+                MybatisXBundle.message("xmlDataSource.action.disableIdeaSqlInjection"),
                 (ActionListener) e -> {
                     if (!project.isDisposed()) {
-                        service.syncIdeaSqlResolutionScope(snapshot.file(), snapshot.activeStatementId());
+                        IdeaBuiltInSqlInjectionManager.setMybatisMapperSqlInjectionEnabled(project, false);
                     }
                 }
             );
-            syncLink.setFont(JBUI.Fonts.smallFont());
-            target.add(syncLink);
-        } else if (snapshot.ideaScopeSyncStatus() == IdeaScopeSyncStatus.TAG_CONFLICT) {
-            JBLabel conflict = new JBLabel(
-                MybatisXBundle.message("xmlDataSource.status.ideaScopeTagConflict"),
-                AllIcons.General.Information,
-                JBLabel.LEFT
-            );
-            conflict.setFont(JBUI.Fonts.smallFont());
-            conflict.setForeground(WARN_FG);
-            conflict.setToolTipText(MybatisXBundle.message("xmlDataSource.tooltip.ideaScopeTagConflict"));
-            target.add(conflict);
+            disableLink.setFont(JBUI.Fonts.smallFont());
+            disableLink.setToolTipText(MybatisXBundle.message("xmlDataSource.tooltip.ideaSqlInjectionEnabled"));
+            target.add(disableLink);
         }
     }
 

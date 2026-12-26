@@ -6,6 +6,8 @@ import com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.DialectRegistry;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRuleRegistry;
+import com.baomidou.plugin.idea.mybatisx.injection.IdeaBuiltInSqlInjectionManager;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.setting.SqlFormatterSettingsState;
 import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
@@ -32,8 +34,34 @@ import java.util.Objects;
 public final class SqlLanguageResolver {
 
     private static volatile DialectSnapshot cachedDialect;
+    private static volatile boolean rulesSupplierRegistered;
 
     private SqlLanguageResolver() {
+    }
+
+    /**
+     * Ensures {@link SqlValidationRuleRegistry} reads user-configured JSON validation/rewrite rules
+     * from {@link MybatisXSettings}. Safe to call in unit tests without an IntelliJ application.
+     */
+    public static void ensureValidationRulesProviderRegistered() {
+        if (rulesSupplierRegistered) {
+            return;
+        }
+        if (ApplicationManager.getApplication() == null) {
+            return;
+        }
+        rulesSupplierRegistered = true;
+        SqlValidationRuleRegistry.setUserRulesSupplier(() -> {
+            if (ApplicationManager.getApplication() == null) {
+                return null;
+            }
+            try {
+                SqlFormatterSettingsState state = MybatisXSettings.getInstance().getSqlFormatter();
+                return state == null ? null : state.getValidationRulesJson();
+            } catch (RuntimeException ignored) {
+                return null;
+            }
+        });
     }
 
     public static boolean hasExternalSqlLanguage() {
@@ -72,10 +100,28 @@ public final class SqlLanguageResolver {
     }
 
     /**
-     * Returns {@code true} when {@link MyBatisXSqlLanguage#INSTANCE} is the active injection target.
+     * Returns {@code true} when {@link MyBatisXSqlLanguage#INSTANCE} should be injected inside
+     * Mapper XML statement tags ({@code ALWAYS}, no external SQL plugin, or IDEA's built-in
+     * MyBatis/iBatis XML SQL injection rules are explicitly disabled).
      */
     public static boolean shouldInjectFallbackSql() {
-        return resolveTargetSqlLanguage() == MyBatisXSqlLanguage.INSTANCE;
+        return shouldInjectFallbackSql(
+            getHighlightingMode(),
+            hasExternalSqlLanguage(),
+            IdeaBuiltInSqlInjectionManager.areMybatisMapperSqlInjectionsDisabled(null)
+        );
+    }
+
+    public static boolean shouldInjectFallbackSql(@NotNull SqlHighlightingMode mode,
+                                                  boolean hasExternalSqlLanguage,
+                                                  boolean ideaBuiltInMybatisInjectionDisabled) {
+        if (mode == SqlHighlightingMode.DISABLED) {
+            return false;
+        }
+        if (mode == SqlHighlightingMode.ALWAYS) {
+            return true;
+        }
+        return !hasExternalSqlLanguage || ideaBuiltInMybatisInjectionDisabled;
     }
 
     /**
@@ -127,11 +173,12 @@ public final class SqlLanguageResolver {
     }
 
     /**
-     * Resolves the global {@link SqlDialect} used by SQL highlighting and syntax validation:
-     * prefers {@link MybatisXSettings#getSqlAnalysisDialect()} when explicitly set, otherwise follows
-     * the SQL Formatter dialect (including custom dialects). Cached by value with zero file I/O.
+     * Resolves the global {@link SqlDialect} used by SQL highlighting and syntax validation
+     * from {@link MybatisXSettings#getSqlFormatter()} (including custom dialects).
+     * Cached by value with zero file I/O.
      */
     public static @NotNull SqlDialect resolveGlobalDialect() {
+        ensureValidationRulesProviderRegistered();
         if (ApplicationManager.getApplication() == null) {
             return BuiltInDialects.ansi();
         }
@@ -143,15 +190,9 @@ public final class SqlLanguageResolver {
         } catch (RuntimeException ignored) {
             return BuiltInDialects.ansi();
         }
-        String explicitDialect = settings.getSqlAnalysisDialect();
-        String dialectName;
-        if (explicitDialect != null && !explicitDialect.isBlank()) {
-            dialectName = explicitDialect.trim();
-        } else if (state != null && state.getDialect() != null && !state.getDialect().isBlank()) {
-            dialectName = state.getDialect().trim();
-        } else {
-            dialectName = "ansi";
-        }
+        String dialectName = (state != null && state.getDialect() != null && !state.getDialect().isBlank())
+            ? state.getDialect().trim()
+            : "ansi";
         Map<String, SqlFormatterSettingsState.CustomDialectState> rawCustom = state == null ? null : state.getCustomDialects();
         int customHash = rawCustom == null ? 0 : rawCustom.hashCode();
         DialectSnapshot snap = cachedDialect;
@@ -189,6 +230,8 @@ public final class SqlLanguageResolver {
      */
     public static void invalidateAndRefreshEditors(boolean reparseOpenFiles) {
         cachedDialect = null;
+        ensureValidationRulesProviderRegistered();
+        SqlValidationRuleRegistry.invalidateUserRules();
         if (ApplicationManager.getApplication() == null) {
             return;
         }

@@ -112,13 +112,15 @@
         <completion.contributor id="baomidou.XmlSqlParamCompletionContributor" language="XML"
                                 implementationClass="com.baomidou.plugin.idea.mybatisx.system.contributor.SqlParamCompletionContributor"
                                 order="first"/>
-        <!-- Mapper XML 语句内的表名与列名补全（MyBatisX 独立数据源模式，重点展示类型 / 可空 / 注释） -->
+        <!-- Mapper XML 语句内的表名与列名补全（MyBatisX / DataGrip 双模式统一走 bridge 元数据，重点展示类型 / 可空 / 注释） -->
         <completion.contributor id="baomidou.MyBatisXSqlXmlTableColCompletionContributor" language="MyBatisXSql"
                                 implementationClass="com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperXmlTableColumnCompletionContributor"/>
         <completion.contributor id="baomidou.SqlXmlTableColCompletionContributor" language="SQL"
-                                implementationClass="com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperXmlTableColumnCompletionContributor"/>
+                                implementationClass="com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperXmlTableColumnCompletionContributor"
+                                order="first"/>
         <completion.contributor id="baomidou.XmlTableColCompletionContributor" language="XML"
-                                implementationClass="com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperXmlTableColumnCompletionContributor"/>
+                                implementationClass="com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperXmlTableColumnCompletionContributor"
+                                order="first"/>
         <!-- Mapper XML 语句内输入 for/foreach 快捷生成常用 <foreach> 模板（结合方法集合参数智能排序与单数推导） -->
         <completion.contributor id="baomidou.XmlForeachTagCompletionContributor" language="XML"
                                 implementationClass="com.baomidou.plugin.idea.mybatisx.system.contributor.ForeachTagCompletionContributor"/>

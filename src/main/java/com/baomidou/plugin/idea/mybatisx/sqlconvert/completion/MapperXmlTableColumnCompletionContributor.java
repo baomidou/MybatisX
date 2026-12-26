@@ -34,7 +34,10 @@ import java.util.Set;
 
 /**
  * Provides in-editor table and column completion inside Mapper XML statement tags
- * when using MyBatisX standalone data sources ({@link DataSourceProviderMode#MYBATISX}).
+ * using cached metadata from {@link SqlExecutionBridge} (supporting both
+ * {@link DataSourceProviderMode#MYBATISX} standalone data sources and
+ * {@link DataSourceProviderMode#DATAGRIP} in-memory DAS metadata without depending on
+ * IDEA's built-in SQL injection or SQL Resolution Scopes).
  * <p>
  * Column suggestions prominently display:
  * <ul>
@@ -64,7 +67,7 @@ public final class MapperXmlTableColumnCompletionContributor extends CompletionC
             return;
         }
         ProjectMapperDataSourceService dsService = ProjectMapperDataSourceService.getInstance(project);
-        if (dsService == null || dsService.getActiveProviderMode() != DataSourceProviderMode.MYBATISX) {
+        if (dsService == null || !isEnabledForMode(dsService.getActiveProviderMode())) {
             return;
         }
         SqlExecutionBridge bridge = SqlExecutionBridge.getInstance(project);
@@ -141,6 +144,10 @@ public final class MapperXmlTableColumnCompletionContributor extends CompletionC
             default -> {
             }
         }
+    }
+
+    public static boolean isEnabledForMode(@Nullable DataSourceProviderMode mode) {
+        return mode == DataSourceProviderMode.MYBATISX || mode == DataSourceProviderMode.DATAGRIP;
     }
 
     private static void handleQualifiedColumn(@NotNull CompletionResultSet rs,
