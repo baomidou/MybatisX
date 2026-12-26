@@ -106,6 +106,9 @@
         <completion.contributor id="baomidou.MyBatisXSqlParamCompletionContributor" language="MyBatisXSql"
                                 implementationClass="com.baomidou.plugin.idea.mybatisx.system.contributor.SqlParamCompletionContributor"
                                 order="first"/>
+        <!-- XML 转 SQL 预览编辑器的类 DataGrip 补全（表/视图/字段/Schema/别名/CTE/关键字/函数/数据类型） -->
+        <completion.contributor id="baomidou.SqlPreviewCompletionContributor" language="MyBatisXSql"
+                                implementationClass="com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlPreviewCompletionContributor"/>
         <completion.contributor id="baomidou.XmlSqlParamCompletionContributor" language="XML"
                                 implementationClass="com.baomidou.plugin.idea.mybatisx.system.contributor.SqlParamCompletionContributor"
                                 order="first"/>

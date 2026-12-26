@@ -2,6 +2,7 @@ package com.baomidou.plugin.idea.mybatisx.highlight;
 
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSyntaxError;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSyntaxValidator;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlPreviewCompletionContext;
 import com.intellij.lang.annotation.AnnotationHolder;
 import com.intellij.lang.annotation.Annotator;
 import com.intellij.lang.annotation.HighlightSeverity;
@@ -52,7 +53,10 @@ public class MyBatisXSqlAnnotator implements Annotator, DumbAware {
         }
 
         // Top-level standalone .sql file in Community Edition: run Druid SQL syntax validation.
-        if (element instanceof MyBatisXSqlFile sqlFile && SqlLanguageResolver.isSqlSyntaxValidationEnabled()) {
+        // Skip the transient SQL preview dialog editor, which manages its own dialect independently.
+        if (element instanceof MyBatisXSqlFile sqlFile
+            && sqlFile.getUserData(SqlPreviewCompletionContext.KEY) == null
+            && SqlLanguageResolver.isSqlSyntaxValidationEnabled()) {
             String text = sqlFile.getText();
             if (text == null || text.isBlank()) {
                 return;
