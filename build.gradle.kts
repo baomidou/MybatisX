@@ -47,6 +47,7 @@ dependencies {
     implementation("org.freemarker:freemarker:2.3.35")
     implementation("com.itranswarp:compiler:1.0")
     implementation("com.alibaba:druid:1.2.28")
+    implementation("com.github.mwiede:jsch:2.27.3")
 
     testImplementation("junit:junit:4.13.1")
     testImplementation("commons-io:commons-io:2.22.0")
@@ -114,6 +115,7 @@ fun excludedPrefixesForNestedJar(entryName: String): List<String> {
         fileName.startsWith("freemarker-") -> freemarkerExcludedPrefixes
         fileName.startsWith("mybatis-generator-core-") -> mbgExcludedPrefixes
         fileName.startsWith("druid-") -> druidExcludedPrefixes
+        fileName.startsWith("jsch-") -> listOf("META-INF/maven/")
         else -> emptyList()
     }
 }

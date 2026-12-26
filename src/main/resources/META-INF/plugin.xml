@@ -228,6 +228,19 @@
         <!-- 应用服务, 必须放在主文件,否则 XmlAndMapperIconProvider 会加载不到-->
         <applicationService id="baomidou.MybatisSetting"
                             serviceImplementation="com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings"/>
+        <!-- MyBatisX 独立数据源配置、密钥存储（PasswordSafe）、SSH 通道与动态 JDBC 驱动管理 -->
+        <applicationService id="baomidou.MybatisXDataSourceState"
+                            serviceImplementation="com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState"/>
+        <applicationService id="baomidou.DataSourceSecretStore"
+                            serviceImplementation="com.baomidou.plugin.idea.mybatisx.datasource.storage.DataSourceSecretStore"/>
+        <applicationService id="baomidou.SshTunnelManager"
+                            serviceImplementation="com.baomidou.plugin.idea.mybatisx.datasource.network.SshTunnelManager"/>
+        <applicationService id="baomidou.JdbcDriverManager"
+                            serviceImplementation="com.baomidou.plugin.idea.mybatisx.datasource.driver.JdbcDriverManager"/>
+        <!-- 统一 SQL 执行桥接（旗舰版自动融合 DataGrip 数据源与 MyBatisX 独立数据源，社区版无缝启用 MyBatisX 独立数据源） -->
+        <projectService id="baomidou.SqlExecutionBridge"
+                        serviceInterface="com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge"
+                        serviceImplementation="com.baomidou.plugin.idea.mybatisx.sqlconvert.db.CompositeSqlExecutionBridge"/>
         <!-- 使用 Alt+Delete 删除方法时, 也删掉对应的标签 -->
         <refactoring.safeDeleteProcessor id="MapperMethodSafeDeleteProcessor"
                                          implementation="com.baomidou.plugin.idea.mybatisx.system.refactoring.MapperMethodSafeDeleteProcessor"/>
