@@ -250,7 +250,7 @@ public final class ProjectMapperDataSourceService
             autoSyncedIdeaScopeKeys.clear();
             SqlExecutionBridge bridge = SqlExecutionBridge.getInstance(project);
             if (bridge != null) {
-                bridge.syncSqlResolutionScope(null, normDs, normSchema.isEmpty() ? null : normSchema);
+                bridge.syncSqlResolutionScope(null, null, normDs, normSchema.isEmpty() ? null : normSchema);
             }
         }
         if (changed) {
@@ -435,14 +435,18 @@ public final class ProjectMapperDataSourceService
         if (bridge == null) {
             return IdeaScopeSyncStatus.UNAVAILABLE;
         }
-        VirtualFile targetFile = (scope == DataSourceBindingScope.PROJECT || binding.sourceScope() == DataSourceBindingScope.PROJECT)
+        VirtualFile scopeTargetFile = (scope == DataSourceBindingScope.PROJECT || binding.sourceScope() == DataSourceBindingScope.PROJECT)
             ? null
             : file;
         SqlResolutionSyncState state = bridge.getSqlResolutionScopeState(
-            targetFile,
+            scopeTargetFile,
+            file,
             binding.dataSourceId(),
             binding.normalizedSchemaKey()
         );
+        if (state == SqlResolutionSyncState.SYNCED) {
+            autoSyncedIdeaScopeKeys.remove(buildIdeaScopeSyncDedupKey(scopeTargetFile, file, binding));
+        }
         return switch (state) {
             case SYNCED -> IdeaScopeSyncStatus.SYNCED;
             case OUT_OF_SYNC -> IdeaScopeSyncStatus.OUT_OF_SYNC;
@@ -469,28 +473,33 @@ public final class ProjectMapperDataSourceService
         if (bridge == null) {
             return false;
         }
-        VirtualFile targetFile = (scope == DataSourceBindingScope.PROJECT || binding.sourceScope() == DataSourceBindingScope.PROJECT)
+        VirtualFile scopeTargetFile = (scope == DataSourceBindingScope.PROJECT || binding.sourceScope() == DataSourceBindingScope.PROJECT)
             ? null
             : file;
-        String targetKey = targetFile == null ? "<PROJECT>" : Objects.toString(normalizeFileKey(targetFile.getPath()), "");
-        String dedupKey = targetKey + "|" + binding.dataSourceId() + "|" + binding.schemaKey();
+        String dedupKey = buildIdeaScopeSyncDedupKey(scopeTargetFile, file, binding);
         if (autoSyncedIdeaScopeKeys.contains(dedupKey)) {
             return false;
         }
         SqlResolutionSyncState state = bridge.getSqlResolutionScopeState(
-            targetFile,
+            scopeTargetFile,
+            file,
             binding.dataSourceId(),
             binding.normalizedSchemaKey()
         );
         if (state == SqlResolutionSyncState.SYNCED) {
-            autoSyncedIdeaScopeKeys.add(dedupKey);
+            autoSyncedIdeaScopeKeys.remove(dedupKey);
             return false;
         }
         if (state != SqlResolutionSyncState.OUT_OF_SYNC) {
             return false;
         }
         autoSyncedIdeaScopeKeys.add(dedupKey);
-        boolean ok = bridge.syncSqlResolutionScope(targetFile, binding.dataSourceId(), binding.normalizedSchemaKey());
+        boolean ok = bridge.syncSqlResolutionScope(
+            scopeTargetFile,
+            file,
+            binding.dataSourceId(),
+            binding.normalizedSchemaKey()
+        );
         if (!ok) {
             autoSyncedIdeaScopeKeys.remove(dedupKey);
             return false;
@@ -514,15 +523,30 @@ public final class ProjectMapperDataSourceService
         if (binding == null) {
             return false;
         }
-        VirtualFile targetFile = (scope == DataSourceBindingScope.PROJECT || binding.sourceScope() == DataSourceBindingScope.PROJECT)
+        VirtualFile scopeTargetFile = (scope == DataSourceBindingScope.PROJECT || binding.sourceScope() == DataSourceBindingScope.PROJECT)
             ? null
             : file;
-        boolean ok = bridge.syncSqlResolutionScope(targetFile, binding.dataSourceId(), binding.normalizedSchemaKey());
+        boolean ok = bridge.syncSqlResolutionScope(
+            scopeTargetFile,
+            file,
+            binding.dataSourceId(),
+            binding.normalizedSchemaKey()
+        );
         if (ok) {
             autoSyncedIdeaScopeKeys.clear();
             notifyProjectEditorsAndDaemon();
         }
         return ok;
+    }
+
+    public static @NotNull String buildIdeaScopeSyncDedupKey(@Nullable VirtualFile scopeTargetFile,
+                                                             @Nullable VirtualFile contextFile,
+                                                             @NotNull ResolvedBinding binding) {
+        String scopePrefix = scopeTargetFile == null ? "P:" : "F:";
+        String fileKey = contextFile == null
+            ? "<PROJECT>"
+            : Objects.toString(normalizeFileKey(contextFile.getPath()), "");
+        return scopePrefix + fileKey + "|" + binding.dataSourceId() + "|" + binding.schemaKey();
     }
 
     public void clearSelection(@NotNull DataSourceProviderMode mode) {
@@ -607,6 +631,7 @@ public final class ProjectMapperDataSourceService
         String dsId = binding != null ? binding.dataSourceId() : null;
         String schemaKey = binding != null ? binding.normalizedSchemaKey() : null;
         autoSyncedKeys.clear();
+        autoSyncedIdeaScopeKeys.clear();
         if (dsId != null && CompositeSqlExecutionBridge.isStandaloneId(dsId)) {
             triggerStandaloneMetadataSync(dsId, schemaKey, true);
             notifyProjectEditorsOnly();

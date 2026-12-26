@@ -6,7 +6,15 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.TableKeyInfo;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.DataSourceRanker;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.JdbcUrlParser;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.SqlTableReferenceExtractor;
+import com.baomidou.plugin.idea.mybatisx.util.DomUtils;
 import com.intellij.database.Dbms;
+import com.intellij.database.console.JdbcConsole;
+import com.intellij.database.console.JdbcConsoleProvider;
+import com.intellij.database.console.client.DatabaseSessionClientWithFile;
+import com.intellij.database.console.client.VisibleDatabaseSessionClient;
+import com.intellij.database.console.session.DatabaseSession;
+import com.intellij.database.console.session.DatabaseSessionManager;
+import com.intellij.database.console.session.DatabaseSessionStateListener;
 import com.intellij.database.dataSource.DatabaseConnection;
 import com.intellij.database.dataSource.DatabaseConnectionManager;
 import com.intellij.database.dataSource.LocalDataSource;
@@ -30,25 +38,31 @@ import com.intellij.database.remote.jdbc.RemoteDatabaseMetaData;
 import com.intellij.database.remote.jdbc.RemoteResultSet;
 import com.intellij.database.remote.jdbc.RemoteResultSetMetaData;
 import com.intellij.database.remote.jdbc.RemoteStatement;
+import com.intellij.database.run.actions.ChooseSchemaAction;
 import com.intellij.database.util.DasUtil;
 import com.intellij.database.util.DbImplUtil;
 import com.intellij.database.util.DbImplUtilCore;
 import com.intellij.database.util.DbUIUtil;
 import com.intellij.database.util.GuardedRef;
 import com.intellij.database.util.ObjectPath;
+import com.intellij.database.util.ObjectPaths;
 import com.intellij.database.util.SearchPath;
 import com.intellij.database.util.TreePattern;
 import com.intellij.database.util.TreePatternNode;
 import com.intellij.database.util.TreePatternUtils;
 import com.intellij.database.view.DatabaseView;
+import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.psi.PsiFile;
+import com.intellij.psi.PsiManager;
 import com.intellij.sql.dialects.SqlImportUtil;
 import com.intellij.sql.dialects.SqlResolveMappings;
+import com.intellij.ui.EditorNotifications;
 import com.intellij.util.containers.JBIterable;
 import icons.DatabaseIcons;
 import org.jetbrains.annotations.NotNull;
@@ -66,13 +80,14 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
  * IntelliJ IDEA Ultimate Database Tools implementation of {@link SqlExecutionBridge}.
  * Registered exclusively in {@code META-INF/database.xml}.
  */
-public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExecutionBridge {
+public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExecutionBridge, Disposable {
 
     private static final Logger LOG = Logger.getInstance(DatabasePluginSqlExecutionBridge.class);
     private static final int MAX_HEX_PREVIEW_BYTES = 32;
@@ -81,9 +96,79 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
     private static final int MAX_FALLBACK_NAMESPACES = 5;
 
     private final Project project;
+    private final AtomicBoolean syncingAttachedConsole = new AtomicBoolean(false);
 
     public DatabasePluginSqlExecutionBridge(@NotNull Project project) {
         this.project = project;
+        subscribeConsoleAttachEvents(project);
+    }
+
+    private void subscribeConsoleAttachEvents(@NotNull Project project) {
+        try {
+            project.getMessageBus().connect(this).subscribe(
+                DatabaseSession.getTopic(),
+                new DatabaseSessionStateListener() {
+                    @Override
+                    public void clientAttached(@NotNull VisibleDatabaseSessionClient client) {
+                        notifyMapperXmlConsoleChanged(client);
+                    }
+
+                    @Override
+                    public void clientReattached(@NotNull VisibleDatabaseSessionClient client,
+                                                 @NotNull DatabaseSession oldSession,
+                                                 @NotNull DatabaseSession newSession) {
+                        notifyMapperXmlConsoleChanged(client);
+                    }
+
+                    @Override
+                    public void clientDetached(@NotNull VisibleDatabaseSessionClient client) {
+                        notifyMapperXmlConsoleChanged(client);
+                    }
+
+                    @Override
+                    public void renamed(@NotNull DatabaseSession session) {
+                    }
+
+                    @Override
+                    public void connected(@NotNull DatabaseSession session) {
+                    }
+
+                    @Override
+                    public void disconnected(@NotNull DatabaseSession session) {
+                    }
+
+                    @Override
+                    public void stateChanged(@NotNull ChangeEvent event) {
+                    }
+                }
+            );
+        } catch (Throwable ex) {
+            LOG.debug("Unable to subscribe to DatabaseSessionStateListener for console schema sync", ex);
+        }
+    }
+
+    private void notifyMapperXmlConsoleChanged(@Nullable VisibleDatabaseSessionClient client) {
+        if (project.isDisposed() || syncingAttachedConsole.get() || !(client instanceof DatabaseSessionClientWithFile fileClient)) {
+            return;
+        }
+        VirtualFile vf = fileClient.getVirtualFile();
+        if (vf == null || !vf.isValid() || !"xml".equalsIgnoreCase(vf.getExtension())) {
+            return;
+        }
+        Runnable task = () -> {
+            if (!project.isDisposed() && vf.isValid()) {
+                EditorNotifications.getInstance(project).updateNotifications(vf);
+            }
+        };
+        if (ApplicationManager.getApplication() == null || ApplicationManager.getApplication().isDispatchThread()) {
+            task.run();
+        } else {
+            ApplicationManager.getApplication().invokeLater(task, ModalityState.nonModal());
+        }
+    }
+
+    @Override
+    public void dispose() {
     }
 
     @Override
@@ -1676,8 +1761,16 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
         return sb.toString();
     }
 
+    private record ResolvedSqlScopeTarget(
+        @NotNull LocalDataSource localDataSource,
+        @NotNull TreePattern pattern,
+        @Nullable SearchPath searchPath
+    ) {
+    }
+
     @Override
-    public @NotNull SqlResolutionSyncState getSqlResolutionScopeState(@Nullable VirtualFile file,
+    public @NotNull SqlResolutionSyncState getSqlResolutionScopeState(@Nullable VirtualFile scopeTargetFile,
+                                                                      @Nullable VirtualFile contextFile,
                                                                       @Nullable String dataSourceId,
                                                                       @Nullable String schemaKey) {
         if (project.isDisposed() || dataSourceId == null || dataSourceId.isBlank()) {
@@ -1692,14 +1785,28 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
                 if (mappings == null) {
                     return SqlResolutionSyncState.UNAVAILABLE;
                 }
-                TreePattern target = buildSqlResolvePattern(dataSourceId, schemaKey);
+                ResolvedSqlScopeTarget target = resolveSqlScopeTarget(dataSourceId, schemaKey);
                 if (target == null) {
                     return SqlResolutionSyncState.UNAVAILABLE;
                 }
-                TreePattern current = (file == null)
-                    ? mappings.getMappings().get(null)
-                    : mappings.getMapping(file);
-                return Objects.equals(current, target)
+                VirtualFile inspectedFile = contextFile != null ? contextFile : scopeTargetFile;
+                // IntelliJ's SqlImportBuilder ignores SqlResolveMappings whenever a file has an attached
+                // JdbcConsole, resolving exclusively via the console's DataSource and SearchPath (<schema>).
+                if (inspectedFile != null && !isAttachedConsoleSynced(inspectedFile, dataSourceId, target.searchPath())) {
+                    return SqlResolutionSyncState.OUT_OF_SYNC;
+                }
+                if (scopeTargetFile == null) {
+                    TreePattern rootCurrent = mappings.getMappings().get(null);
+                    if (!Objects.equals(rootCurrent, target.pattern())) {
+                        return SqlResolutionSyncState.OUT_OF_SYNC;
+                    }
+                    if (inspectedFile != null && !Objects.equals(mappings.getMapping(inspectedFile), target.pattern())) {
+                        return SqlResolutionSyncState.OUT_OF_SYNC;
+                    }
+                    return SqlResolutionSyncState.SYNCED;
+                }
+                TreePattern current = mappings.getMapping(scopeTargetFile);
+                return Objects.equals(current, target.pattern())
                     ? SqlResolutionSyncState.SYNCED
                     : SqlResolutionSyncState.OUT_OF_SYNC;
             });
@@ -1710,15 +1817,16 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
     }
 
     @Override
-    public boolean syncSqlResolutionScope(@Nullable VirtualFile file,
+    public boolean syncSqlResolutionScope(@Nullable VirtualFile scopeTargetFile,
+                                          @Nullable VirtualFile contextFile,
                                           @Nullable String dataSourceId,
                                           @Nullable String schemaKey) {
         if (project.isDisposed() || dataSourceId == null || dataSourceId.isBlank()) {
             return false;
         }
         try {
-            TreePattern target = ReadAction.compute(() ->
-                project.isDisposed() ? null : buildSqlResolvePattern(dataSourceId, schemaKey)
+            ResolvedSqlScopeTarget target = ReadAction.compute(() ->
+                project.isDisposed() ? null : resolveSqlScopeTarget(dataSourceId, schemaKey)
             );
             if (target == null) {
                 return false;
@@ -1729,15 +1837,10 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
                 }
                 try {
                     SqlResolveMappings mappings = SqlResolveMappings.getInstance(project);
-                    if (mappings == null) {
-                        return;
+                    if (mappings != null) {
+                        applySqlResolveMapping(mappings, scopeTargetFile, contextFile, target.pattern());
                     }
-                    TreePattern current = (file == null)
-                        ? mappings.getMappings().get(null)
-                        : mappings.getMappings().get(file);
-                    if (!Objects.equals(current, target)) {
-                        mappings.setMapping(file, target);
-                    }
+                    syncAttachedConsoles(scopeTargetFile, contextFile, dataSourceId, target);
                 } catch (Throwable ex) {
                     LOG.warn("Failed to sync IDEA SQL Resolution Scope for " + dataSourceId + "/" + schemaKey, ex);
                 }
@@ -1752,6 +1855,205 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
             LOG.warn("Failed to build IDEA SQL Resolution Scope pattern for " + dataSourceId + "/" + schemaKey, ex);
             return false;
         }
+    }
+
+    private static void applySqlResolveMapping(@NotNull SqlResolveMappings mappings,
+                                               @Nullable VirtualFile scopeTargetFile,
+                                               @Nullable VirtualFile contextFile,
+                                               @NotNull TreePattern target) {
+        if (scopeTargetFile == null) {
+            if (!Objects.equals(mappings.getMappings().get(null), target)) {
+                mappings.setMapping(null, target);
+            }
+            if (contextFile != null && contextFile.isValid()) {
+                if (mappings.getMappings().containsKey(contextFile)) {
+                    mappings.setMapping(contextFile, null);
+                }
+                if (!Objects.equals(mappings.getMapping(contextFile), target)) {
+                    mappings.setMapping(contextFile, target);
+                }
+            }
+            return;
+        }
+        if (!Objects.equals(mappings.getMapping(scopeTargetFile), target)) {
+            mappings.setMapping(scopeTargetFile, target);
+        }
+    }
+
+    private void syncAttachedConsoles(@Nullable VirtualFile scopeTargetFile,
+                                      @Nullable VirtualFile contextFile,
+                                      @NotNull String dataSourceId,
+                                      @NotNull ResolvedSqlScopeTarget target) {
+        if (contextFile != null) {
+            syncAttachedConsoleForFile(contextFile, dataSourceId, target);
+        }
+        if (scopeTargetFile != null && !Objects.equals(scopeTargetFile, contextFile)) {
+            syncAttachedConsoleForFile(scopeTargetFile, dataSourceId, target);
+        }
+        if (scopeTargetFile == null && contextFile == null) {
+            List<JdbcConsole> activeConsoles;
+            try {
+                activeConsoles = JdbcConsole.getActiveConsoles(project);
+            } catch (Throwable ex) {
+                LOG.debug("Failed to enumerate active JdbcConsoles for project-level sync", ex);
+                return;
+            }
+            if (activeConsoles == null || activeConsoles.isEmpty()) {
+                return;
+            }
+            for (JdbcConsole console : new ArrayList<>(activeConsoles)) {
+                if (console == null) {
+                    continue;
+                }
+                VirtualFile vf = console.getVirtualFile();
+                if (vf == null || !vf.isValid() || !"xml".equalsIgnoreCase(vf.getExtension())) {
+                    continue;
+                }
+                boolean isMapperXml = ReadAction.compute(() -> {
+                    if (project.isDisposed() || !vf.isValid()) {
+                        return false;
+                    }
+                    PsiFile psiFile = PsiManager.getInstance(project).findFile(vf);
+                    return DomUtils.isMybatisFile(psiFile);
+                });
+                if (isMapperXml) {
+                    syncAttachedConsole(console, vf, dataSourceId, target);
+                }
+            }
+        }
+    }
+
+    private void syncAttachedConsoleForFile(@NotNull VirtualFile file,
+                                            @NotNull String dataSourceId,
+                                            @NotNull ResolvedSqlScopeTarget target) {
+        if (!file.isValid()) {
+            return;
+        }
+        JdbcConsole console = JdbcConsoleProvider.getValidConsole(project, file);
+        if (console != null) {
+            syncAttachedConsole(console, file, dataSourceId, target);
+        }
+    }
+
+    private void syncAttachedConsole(@NotNull JdbcConsole console,
+                                     @NotNull VirtualFile file,
+                                     @NotNull String dataSourceId,
+                                     @NotNull ResolvedSqlScopeTarget target) {
+        try {
+            LocalDataSource consoleLocal = console.getDataSource();
+            boolean sameDataSource = consoleLocal != null && Objects.equals(dataSourceId, consoleLocal.getUniqueId());
+            SearchPath targetSearchPath = target.searchPath();
+            if (!sameDataSource) {
+                if (targetSearchPath != null) {
+                    ChooseSchemaAction.setSelectedSearchPath(project, file, targetSearchPath);
+                }
+                DatabaseSession session = DatabaseSessionManager.getSession(project, target.localDataSource());
+                if (session != null) {
+                    syncingAttachedConsole.set(true);
+                    try {
+                        JdbcConsole reattached = JdbcConsoleProvider.reattachConsole(project, session, file);
+                        if (reattached != null && targetSearchPath != null) {
+                            reattached.setSearchPath(targetSearchPath);
+                        }
+                    } finally {
+                        syncingAttachedConsole.set(false);
+                    }
+                }
+                return;
+            }
+            if (targetSearchPath != null && !isSameSearchPath(console.getSearchPath(), targetSearchPath)) {
+                DatabaseSession session = console.getSession();
+                if (session != null && session.isConnected()) {
+                    console.switchSchema(targetSearchPath, false);
+                } else {
+                    console.setSearchPath(targetSearchPath);
+                }
+            }
+        } catch (Throwable ex) {
+            LOG.warn("Failed to sync attached DataGrip console schema for " + file.getPath(), ex);
+        }
+    }
+
+    private boolean isAttachedConsoleSynced(@NotNull VirtualFile file,
+                                            @NotNull String dataSourceId,
+                                            @Nullable SearchPath targetSearchPath) {
+        if (!file.isValid()) {
+            return true;
+        }
+        JdbcConsole console = JdbcConsoleProvider.getValidConsole(project, file);
+        if (console == null) {
+            return true;
+        }
+        LocalDataSource consoleLocal = console.getDataSource();
+        if (consoleLocal == null || !Objects.equals(dataSourceId, consoleLocal.getUniqueId())) {
+            return false;
+        }
+        if (targetSearchPath == null) {
+            return true;
+        }
+        return isSameSearchPath(console.getSearchPath(), targetSearchPath);
+    }
+
+    static boolean isSameSearchPath(@Nullable SearchPath current, @NotNull SearchPath target) {
+        if (current == null) {
+            return false;
+        }
+        if (Objects.equals(current, target)) {
+            return true;
+        }
+        List<ObjectPath> currentElements = SearchPath.getElements(current);
+        List<ObjectPath> targetElements = SearchPath.getElements(target);
+        if (currentElements.size() != targetElements.size() || currentElements.isEmpty()) {
+            return false;
+        }
+        for (int i = 0; i < currentElements.size(); i++) {
+            if (!isSameObjectPath(currentElements.get(i), targetElements.get(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static boolean isSameObjectPath(@Nullable ObjectPath a, @Nullable ObjectPath b) {
+        ObjectPath curA = a;
+        ObjectPath curB = b;
+        while (curA != null && curB != null) {
+            if (!Objects.equals(curA.kind, curB.kind)) {
+                return false;
+            }
+            String nameA = curA.getName();
+            String nameB = curB.getName();
+            if (nameA == null ? nameB != null : !nameA.equalsIgnoreCase(nameB)) {
+                return false;
+            }
+            curA = curA.parent;
+            curB = curB.parent;
+        }
+        return curA == null && curB == null;
+    }
+
+    private @Nullable ResolvedSqlScopeTarget resolveSqlScopeTarget(@NotNull String dataSourceId,
+                                                                   @Nullable String schemaKey) {
+        DbDataSource dbDs = findDbDataSource(dataSourceId);
+        if (dbDs == null) {
+            return null;
+        }
+        LocalDataSource local = DbImplUtilCore.getLocalDataSource(dbDs);
+        if (local == null) {
+            return null;
+        }
+        TreePattern pattern = buildSqlResolvePattern(dbDs, schemaKey);
+        if (pattern == null) {
+            return null;
+        }
+        SearchPath searchPath = null;
+        if (schemaKey != null && !schemaKey.isBlank()) {
+            DasNamespace ns = findNamespace(dbDs, schemaKey);
+            if (ns != null) {
+                searchPath = ObjectPaths.searchPathOf(ns);
+            }
+        }
+        return new ResolvedSqlScopeTarget(local, pattern, searchPath);
     }
 
     @Override
@@ -1785,11 +2087,7 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
         }
     }
 
-    private @Nullable TreePattern buildSqlResolvePattern(@NotNull String dataSourceId, @Nullable String schemaKey) {
-        DbDataSource dbDs = findDbDataSource(dataSourceId);
-        if (dbDs == null) {
-            return null;
-        }
+    private @Nullable TreePattern buildSqlResolvePattern(@NotNull DbDataSource dbDs, @Nullable String schemaKey) {
         ObjectName[] dsNames = SqlImportUtil.getRealDsNames(dbDs);
         if (dsNames == null || dsNames.length == 0) {
             return null;

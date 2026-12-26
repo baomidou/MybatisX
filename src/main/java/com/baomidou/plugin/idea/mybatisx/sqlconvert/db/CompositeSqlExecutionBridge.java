@@ -254,7 +254,8 @@ public final class CompositeSqlExecutionBridge implements SqlExecutionBridge, Di
     }
 
     @Override
-    public @NotNull SqlResolutionSyncState getSqlResolutionScopeState(@Nullable VirtualFile file,
+    public @NotNull SqlResolutionSyncState getSqlResolutionScopeState(@Nullable VirtualFile scopeTargetFile,
+                                                                      @Nullable VirtualFile contextFile,
                                                                       @Nullable String dataSourceId,
                                                                       @Nullable String schemaKey) {
         if (dataSourceId == null || dataSourceId.isBlank() || isStandaloneId(dataSourceId)) {
@@ -265,12 +266,13 @@ public final class CompositeSqlExecutionBridge implements SqlExecutionBridge, Di
         }
         IdeDatabaseSqlExecutionBridge ide = ideBridge();
         return ide != null
-            ? ide.getSqlResolutionScopeState(file, dataSourceId, schemaKey)
+            ? ide.getSqlResolutionScopeState(scopeTargetFile, contextFile, dataSourceId, schemaKey)
             : SqlResolutionSyncState.UNAVAILABLE;
     }
 
     @Override
-    public boolean syncSqlResolutionScope(@Nullable VirtualFile file,
+    public boolean syncSqlResolutionScope(@Nullable VirtualFile scopeTargetFile,
+                                          @Nullable VirtualFile contextFile,
                                           @Nullable String dataSourceId,
                                           @Nullable String schemaKey) {
         if (dataSourceId == null || dataSourceId.isBlank() || isStandaloneId(dataSourceId)) {
@@ -280,7 +282,7 @@ public final class CompositeSqlExecutionBridge implements SqlExecutionBridge, Di
             return false;
         }
         IdeDatabaseSqlExecutionBridge ide = ideBridge();
-        return ide != null && ide.syncSqlResolutionScope(file, dataSourceId, schemaKey);
+        return ide != null && ide.syncSqlResolutionScope(scopeTargetFile, contextFile, dataSourceId, schemaKey);
     }
 
     @Override

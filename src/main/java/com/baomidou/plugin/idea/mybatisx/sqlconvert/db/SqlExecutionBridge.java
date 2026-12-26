@@ -512,22 +512,51 @@ public interface SqlExecutionBridge {
     }
 
     /**
-     * Checks whether IntelliJ's native SQL Resolution Scope for {@code file} (or project root when
-     * {@code file} is {@code null}) matches {@code (dataSourceId, schemaKey)}.
+     * Checks whether IntelliJ's native SQL Resolution Scope (and any attached DataGrip query console
+     * on {@code file}) matches {@code (dataSourceId, schemaKey)}.
      */
     default @NotNull SqlResolutionSyncState getSqlResolutionScopeState(@Nullable VirtualFile file,
+                                                                       @Nullable String dataSourceId,
+                                                                       @Nullable String schemaKey) {
+        return getSqlResolutionScopeState(file, file, dataSourceId, schemaKey);
+    }
+
+    /**
+     * Checks whether IntelliJ's native SQL Resolution Scope for {@code scopeTargetFile} (or project
+     * root when {@code null}) AND the effective resolution context of {@code contextFile} (including
+     * any attached DataGrip query console and inherited {@code SqlResolveMappings}) match
+     * {@code (dataSourceId, schemaKey)}.
+     */
+    default @NotNull SqlResolutionSyncState getSqlResolutionScopeState(@Nullable VirtualFile scopeTargetFile,
+                                                                       @Nullable VirtualFile contextFile,
                                                                        @Nullable String dataSourceId,
                                                                        @Nullable String schemaKey) {
         return SqlResolutionSyncState.NOT_APPLICABLE;
     }
 
     /**
-     * Updates IntelliJ's native SQL Resolution Scope for {@code file} (or project root when
-     * {@code file} is {@code null}) to target {@code (dataSourceId, schemaKey)}.
+     * Updates IntelliJ's native SQL Resolution Scope (and any attached DataGrip query console)
+     * for {@code file} (or project root when {@code file} is {@code null}) to target
+     * {@code (dataSourceId, schemaKey)}.
      *
      * @return {@code true} if the mapping was synced (or already matched)
      */
     default boolean syncSqlResolutionScope(@Nullable VirtualFile file,
+                                           @Nullable String dataSourceId,
+                                           @Nullable String schemaKey) {
+        return syncSqlResolutionScope(file, file, dataSourceId, schemaKey);
+    }
+
+    /**
+     * Updates IntelliJ's native SQL Resolution Scope for {@code scopeTargetFile} (or project root
+     * when {@code null}) AND synchronizes any attached DataGrip query console on {@code contextFile}
+     * (or all active Mapper XML consoles when both {@code scopeTargetFile} and {@code contextFile}
+     * are {@code null}) to target {@code (dataSourceId, schemaKey)}.
+     *
+     * @return {@code true} if the mapping/console was synced (or already matched)
+     */
+    default boolean syncSqlResolutionScope(@Nullable VirtualFile scopeTargetFile,
+                                           @Nullable VirtualFile contextFile,
                                            @Nullable String dataSourceId,
                                            @Nullable String schemaKey) {
         return false;
