@@ -63,6 +63,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private String sqlValidationMode;
     /**
+     * Mapper XML 中未转义比较/特殊符号（<, >, &）的默认快速修复策略（ENTITY / CDATA，默认 ENTITY）
+     */
+    private String xmlComparisonFixStrategy;
+    /**
      * SQL 着色与语法校验使用的方言（为空表示跟随 SQL 格式化配置的方言）
      */
     private String sqlAnalysisDialect;
@@ -135,6 +139,9 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
                 ? com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode.ALWAYS.name()
                 : com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode.AUTO.name();
         }
+        if (service.xmlComparisonFixStrategy == null) {
+            service.xmlComparisonFixStrategy = com.baomidou.plugin.idea.mybatisx.format.config.XmlComparisonFixStrategy.ENTITY.name();
+        }
         if (service.sqlFormatter == null) {
             service.sqlFormatter = new SqlFormatterSettingsState();
         }
@@ -171,6 +178,16 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
             ? com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode.AUTO
             : mode).name();
         this.enableSqlSyntaxValidation = null;
+    }
+
+    public com.baomidou.plugin.idea.mybatisx.format.config.XmlComparisonFixStrategy getXmlComparisonFixStrategyOption() {
+        return com.baomidou.plugin.idea.mybatisx.format.config.XmlComparisonFixStrategy.fromString(xmlComparisonFixStrategy);
+    }
+
+    public void setXmlComparisonFixStrategyOption(com.baomidou.plugin.idea.mybatisx.format.config.XmlComparisonFixStrategy strategy) {
+        this.xmlComparisonFixStrategy = (strategy == null
+            ? com.baomidou.plugin.idea.mybatisx.format.config.XmlComparisonFixStrategy.ENTITY
+            : strategy).name();
     }
 
     public boolean isSqlHighlightStandaloneSqlFiles() {

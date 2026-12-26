@@ -2,6 +2,7 @@ package com.baomidou.plugin.idea.mybatisx.setting;
 
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode;
+import com.baomidou.plugin.idea.mybatisx.format.config.XmlComparisonFixStrategy;
 import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.intellij.openapi.options.ConfigurationException;
@@ -66,6 +67,7 @@ public class SqlHighlightingConfigurable implements SearchableConfigurable {
         return panel.getSqlHighlightingMode() != settings.getSqlHighlightingModeOption()
             || panel.isHighlightStandaloneSqlFiles() != settings.isSqlHighlightStandaloneSqlFiles()
             || panel.getSqlValidationMode() != settings.getSqlValidationModeOption()
+            || panel.getXmlComparisonFixStrategy() != settings.getXmlComparisonFixStrategyOption()
             || !Objects.equals(panel.getSelectedAnalysisDialect(), normalizeDialect(settings.getSqlAnalysisDialect()));
     }
 
@@ -77,21 +79,24 @@ public class SqlHighlightingConfigurable implements SearchableConfigurable {
         SqlHighlightingMode prevHighlight = settings.getSqlHighlightingModeOption();
         boolean prevStandalone = settings.isSqlHighlightStandaloneSqlFiles();
         SqlValidationMode prevValidation = settings.getSqlValidationModeOption();
+        XmlComparisonFixStrategy prevFixStrategy = settings.getXmlComparisonFixStrategyOption();
         String prevDialect = normalizeDialect(settings.getSqlAnalysisDialect());
 
         SqlHighlightingMode nextHighlight = panel.getSqlHighlightingMode();
         boolean nextStandalone = panel.isHighlightStandaloneSqlFiles();
         SqlValidationMode nextValidation = panel.getSqlValidationMode();
+        XmlComparisonFixStrategy nextFixStrategy = panel.getXmlComparisonFixStrategy();
         String nextDialect = panel.getSelectedAnalysisDialect();
 
         settings.setSqlHighlightingModeOption(nextHighlight);
         settings.setSqlHighlightStandaloneSqlFiles(nextStandalone);
         settings.setSqlValidationModeOption(nextValidation);
+        settings.setXmlComparisonFixStrategyOption(nextFixStrategy);
         settings.setSqlAnalysisDialect(nextDialect.isEmpty() ? null : nextDialect);
 
         boolean highlightChanged = prevHighlight != nextHighlight || prevStandalone != nextStandalone;
         boolean dialectChanged = !Objects.equals(prevDialect, nextDialect);
-        boolean validationChanged = prevValidation != nextValidation;
+        boolean validationChanged = prevValidation != nextValidation || prevFixStrategy != nextFixStrategy;
         if (highlightChanged || dialectChanged || validationChanged) {
             SqlLanguageResolver.invalidateAndRefreshEditors(highlightChanged || dialectChanged);
         }

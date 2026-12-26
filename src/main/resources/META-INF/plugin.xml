@@ -140,6 +140,15 @@
                          groupName="Mybatis"
                          hasStaticDescription="true"
                          implementationClass="com.baomidou.plugin.idea.mybatisx.inspection.MapperXmlInspection"/>
+        <localInspection language="XML" shortName="MybatisXMapperXmlUnescapedSymbolInspection"
+                         enabledByDefault="true"
+                         level="ERROR"
+                         id="baomidou.MybatisMapperXmlUnescapedSymbolInspection"
+                         bundle="messages.MybatisXBundle"
+                         key="mapperXml.inspection.unescapedSymbol.displayName"
+                         groupName="Mybatis"
+                         hasStaticDescription="true"
+                         implementationClass="com.baomidou.plugin.idea.mybatisx.inspection.MapperXmlUnescapedSymbolInspection"/>
 
         <!--提示动作 start-->
         <!-- 生成参数注解 @Param -->

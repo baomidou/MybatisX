@@ -3,6 +3,7 @@ package com.baomidou.plugin.idea.mybatisx.setting;
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode;
+import com.baomidou.plugin.idea.mybatisx.format.config.XmlComparisonFixStrategy;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
 import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlColorSettingsPage;
@@ -164,6 +165,8 @@ public class SqlHighlightingSettingsPanel {
     private final TitledSeparator validationSeparator = new TitledSeparator();
     private final JBLabel validationModeLabel = new JBLabel();
     private final ComboBox<SqlValidationMode> validationModeCombo = new ComboBox<>(SqlValidationMode.values());
+    private final JBLabel xmlComparisonFixStrategyLabel = new JBLabel();
+    private final ComboBox<XmlComparisonFixStrategy> xmlComparisonFixStrategyCombo = new ComboBox<>(XmlComparisonFixStrategy.values());
 
     private final TitledSeparator dialectSeparator = new TitledSeparator();
     private final JBLabel dialectLabel = new JBLabel();
@@ -175,12 +178,15 @@ public class SqlHighlightingSettingsPanel {
         new HelpTutorialButton("tutorial.sqlHighlighting.standaloneSql.title", "tutorial.sqlHighlighting.standaloneSql.body");
     private final HelpTutorialButton validationModeHelpButton =
         new HelpTutorialButton("tutorial.sqlHighlighting.validationMode.title", "tutorial.sqlHighlighting.validationMode.body");
+    private final HelpTutorialButton xmlComparisonFixStrategyHelpButton =
+        new HelpTutorialButton("tutorial.sqlHighlighting.xmlFixStrategy.title", "tutorial.sqlHighlighting.xmlFixStrategy.body");
     private final HelpTutorialButton dialectHelpButton =
         new HelpTutorialButton("tutorial.sqlHighlighting.dialect.title", "tutorial.sqlHighlighting.dialect.body");
     private final List<HelpTutorialButton> helpButtons = List.of(
         highlightingModeHelpButton,
         standaloneSqlHelpButton,
         validationModeHelpButton,
+        xmlComparisonFixStrategyHelpButton,
         dialectHelpButton
     );
 
@@ -214,6 +220,7 @@ public class SqlHighlightingSettingsPanel {
 
         highlightingModeLabel.setLabelFor(highlightingModeCombo);
         validationModeLabel.setLabelFor(validationModeCombo);
+        xmlComparisonFixStrategyLabel.setLabelFor(xmlComparisonFixStrategyCombo);
         dialectLabel.setLabelFor(dialectCombo);
 
         JPanel formPanel = FormBuilder.createFormBuilder()
@@ -224,6 +231,7 @@ public class SqlHighlightingSettingsPanel {
             .addLabeledComponent(colorSchemeLabel, customizeColorsLink)
             .addComponent(validationSeparator)
             .addLabeledComponent(HelpTutorialButton.wrap(validationModeLabel, validationModeHelpButton), validationModeCombo)
+            .addLabeledComponent(HelpTutorialButton.wrap(xmlComparisonFixStrategyLabel, xmlComparisonFixStrategyHelpButton), xmlComparisonFixStrategyCombo)
             .addComponent(dialectSeparator)
             .addLabeledComponent(HelpTutorialButton.wrap(dialectLabel, dialectHelpButton), dialectCombo)
             .getPanel();
@@ -284,6 +292,11 @@ public class SqlHighlightingSettingsPanel {
             mode == null ? "" : MybatisXBundle.message("sqlHighlighting.validationMode." + mode.name())
         ));
         validationModeCombo.setSelectedItem(SqlValidationMode.AUTO);
+
+        xmlComparisonFixStrategyCombo.setRenderer(SimpleListCellRenderer.create("", strategy ->
+            strategy == null ? "" : MybatisXBundle.message("sqlHighlighting.xmlFixStrategy." + strategy.name())
+        ));
+        xmlComparisonFixStrategyCombo.setSelectedItem(XmlComparisonFixStrategy.ENTITY);
 
         dialectCombo.setRenderer(SimpleListCellRenderer.create("", item -> {
             if (item == null || item.isEmpty()) {
@@ -359,6 +372,7 @@ public class SqlHighlightingSettingsPanel {
 
         validationSeparator.setText(MybatisXBundle.message("sqlHighlighting.section.validation"));
         validationModeLabel.setText(MybatisXBundle.message("sqlHighlighting.label.validationMode"));
+        xmlComparisonFixStrategyLabel.setText(MybatisXBundle.message("sqlHighlighting.label.xmlFixStrategy"));
 
         dialectSeparator.setText(MybatisXBundle.message("sqlHighlighting.section.dialect"));
         dialectLabel.setText(MybatisXBundle.message("sqlHighlighting.label.dialect"));
@@ -372,6 +386,7 @@ public class SqlHighlightingSettingsPanel {
 
         highlightingModeCombo.repaint();
         validationModeCombo.repaint();
+        xmlComparisonFixStrategyCombo.repaint();
         dialectCombo.repaint();
         previewSampleCombo.repaint();
         schedulePreviewValidation();
@@ -400,6 +415,7 @@ public class SqlHighlightingSettingsPanel {
             highlightingModeCombo.setSelectedItem(settings.getSqlHighlightingModeOption());
             highlightStandaloneSqlCheckBox.setSelected(settings.isSqlHighlightStandaloneSqlFiles());
             validationModeCombo.setSelectedItem(settings.getSqlValidationModeOption());
+            xmlComparisonFixStrategyCombo.setSelectedItem(settings.getXmlComparisonFixStrategyOption());
             String explicitDialect = settings.getSqlAnalysisDialect();
             refreshDialectCombo(explicitDialect == null ? FOLLOW_FORMATTER_DIALECT : explicitDialect.trim());
         } finally {
@@ -441,6 +457,15 @@ public class SqlHighlightingSettingsPanel {
     public void setSqlValidationMode(@Nullable SqlValidationMode mode) {
         validationModeCombo.setSelectedItem(mode == null ? SqlValidationMode.AUTO : mode);
         schedulePreviewValidation();
+    }
+
+    public @NotNull XmlComparisonFixStrategy getXmlComparisonFixStrategy() {
+        Object selected = xmlComparisonFixStrategyCombo.getSelectedItem();
+        return selected instanceof XmlComparisonFixStrategy strategy ? strategy : XmlComparisonFixStrategy.ENTITY;
+    }
+
+    public void setXmlComparisonFixStrategy(@Nullable XmlComparisonFixStrategy strategy) {
+        xmlComparisonFixStrategyCombo.setSelectedItem(strategy == null ? XmlComparisonFixStrategy.ENTITY : strategy);
     }
 
     public @NotNull String getSelectedAnalysisDialect() {
