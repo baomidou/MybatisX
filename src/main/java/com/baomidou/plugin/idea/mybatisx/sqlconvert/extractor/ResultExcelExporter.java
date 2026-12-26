@@ -63,6 +63,9 @@ public final class ResultExcelExporter {
     private static final String DEFAULT_SQL_HEADER_TEXT = "Original SQL";
     private static final double MIN_SQL_COLUMN_WIDTH = 40.0d;
     private static final double MAX_SQL_COLUMN_WIDTH = 160.0d;
+    private static final double MAX_EXCEL_ROW_HEIGHT = 409.0d;
+    private static final double SQL_LINE_HEIGHT_PT = 15.0d;
+    private static final int MAX_ESTIMATED_VISUAL_LINES = 27;
 
     private static final long MAX_SAFE_EXCEL_LONG = 999_999_999_999_999L;
     private static final long MIN_SAFE_EXCEL_LONG = -999_999_999_999_999L;
@@ -444,19 +447,15 @@ public final class ResultExcelExporter {
                                                @NotNull String headerText,
                                                @NotNull String sqlText,
                                                @Nullable Runnable cancelCheck) throws IOException {
-        List<String> sqlLines = splitSqlLinesForCells(sqlText);
-        int maxLines = Math.min(sqlLines.size(), MAX_DATA_ROWS_PER_SHEET);
-        int totalSheetRows = maxLines + 1;
+        List<String> sqlChunks = splitSqlChunksForCells(sqlText);
+        int maxChunks = Math.min(sqlChunks.size(), MAX_DATA_ROWS_PER_SHEET);
+        int totalSheetRows = maxChunks + 1;
         String sheetRange = "A1:A" + totalSheetRows;
 
-        double colWidth = estimateDisplayWidth(headerText) + 4.0d;
-        int sampleLimit = Math.min(maxLines, WIDTH_SAMPLE_LIMIT);
-        for (int i = 0; i < sampleLimit; i++) {
-            double lineWidth = estimateDisplayWidth(sqlLines.get(i)) + 4.0d;
-            if (lineWidth > colWidth) {
-                colWidth = lineWidth;
-            }
-        }
+        double colWidth = Math.max(
+            estimateDisplayWidth(headerText) + 4.0d,
+            estimateMaxSqlLineWidth(sqlChunks, WIDTH_SAMPLE_LIMIT) + 4.0d
+        );
         colWidth = Math.max(MIN_SQL_COLUMN_WIDTH, Math.min(MAX_SQL_COLUMN_WIDTH, colWidth));
 
         zos.putNextEntry(new ZipEntry(entryPath));
@@ -478,16 +477,20 @@ public final class ResultExcelExporter {
         writeInlineStringCell(w, "A", 1, STYLE_HEADER, headerText);
         w.write("</row>");
 
-        // Row 2+: SQL lines (one line per row for full visibility and clean copy-paste without Excel quote wrapping)
-        for (int i = 0; i < maxLines; i++) {
+        // Row 2: Entire SQL in a single wrapped cell (only split across rows if exceeding Excel's 32,767-char cell limit)
+        for (int i = 0; i < maxChunks; i++) {
             if ((i & 0xFF) == 0) {
                 checkCanceled(cancelCheck);
             }
+            String chunk = sqlChunks.get(i);
             int excelRowNum = i + 2;
+            double rowHeight = estimateSqlChunkRowHeight(chunk, colWidth);
             w.write("<row r=\"");
             w.write(Integer.toString(excelRowNum));
-            w.write("\">");
-            writeInlineStringCell(w, "A", excelRowNum, STYLE_SQL_LINE, sqlLines.get(i));
+            w.write("\" ht=\"");
+            w.write(String.format(Locale.ROOT, "%.2f", rowHeight));
+            w.write("\" customHeight=\"1\">");
+            writeInlineStringCell(w, "A", excelRowNum, STYLE_SQL_LINE, chunk);
             w.write("</row>");
         }
 
@@ -497,44 +500,102 @@ public final class ResultExcelExporter {
         zos.closeEntry();
     }
 
-    private static @NotNull List<String> splitSqlLinesForCells(@NotNull String rawSql) {
-        List<String> lines = new ArrayList<>();
-        int len = rawSql.length();
-        int lineStart = 0;
-        for (int i = 0; i < len; i++) {
-            char ch = rawSql.charAt(i);
-            if (ch == '\r' || ch == '\n') {
-                appendChunkedLine(lines, rawSql.substring(lineStart, i));
-                if (ch == '\r' && i + 1 < len && rawSql.charAt(i + 1) == '\n') {
-                    i++;
-                }
-                lineStart = i + 1;
-            }
+    private static @NotNull List<String> splitSqlChunksForCells(@NotNull String rawSql) {
+        String sanitized = normalizeAndFilterXmlText(rawSql);
+        if (sanitized.length() <= MAX_CELL_CHARS) {
+            return List.of(sanitized);
         }
-        if (lineStart <= len) {
-            appendChunkedLine(lines, rawSql.substring(lineStart));
-        }
-        return lines;
-    }
-
-    private static void appendChunkedLine(@NotNull List<String> out, @NotNull String line) {
-        if (line.length() <= MAX_CELL_CHARS) {
-            out.add(line);
-            return;
-        }
+        List<String> chunks = new ArrayList<>();
+        int len = sanitized.length();
         int pos = 0;
-        int len = line.length();
         while (pos < len) {
             int end = Math.min(len, pos + MAX_CELL_CHARS);
-            if (end < len && Character.isHighSurrogate(line.charAt(end - 1))) {
-                end--;
+            if (end < len) {
+                int lastNewline = sanitized.lastIndexOf('\n', end - 1);
+                if (lastNewline > pos + (MAX_CELL_CHARS / 2)) {
+                    end = lastNewline + 1;
+                } else if (Character.isHighSurrogate(sanitized.charAt(end - 1))) {
+                    end--;
+                }
+                if (end <= pos) {
+                    end = Math.min(len, pos + 1);
+                }
             }
-            if (end <= pos) {
-                end = Math.min(len, pos + 1);
-            }
-            out.add(line.substring(pos, end));
+            chunks.add(sanitized.substring(pos, end));
             pos = end;
         }
+        return chunks;
+    }
+
+    private static @NotNull String normalizeAndFilterXmlText(@NotNull String raw) {
+        int len = raw.length();
+        StringBuilder sb = new StringBuilder(len);
+        for (int i = 0; i < len; i++) {
+            char ch = raw.charAt(i);
+            if (ch == '\r') {
+                if (i + 1 < len && raw.charAt(i + 1) == '\n') {
+                    i++;
+                }
+                ch = '\n';
+            }
+            if (Character.isHighSurrogate(ch)) {
+                if (i + 1 < len && Character.isLowSurrogate(raw.charAt(i + 1))) {
+                    sb.append(ch);
+                    sb.append(raw.charAt(++i));
+                }
+                continue;
+            }
+            if (Character.isLowSurrogate(ch) || !isValidXml10Char(ch)) {
+                continue;
+            }
+            sb.append(ch);
+        }
+        return sb.toString();
+    }
+
+    private static double estimateMaxSqlLineWidth(@NotNull List<String> sqlChunks, int maxLines) {
+        double maxLine = 0.0d;
+        double current = 0.0d;
+        int linesSeen = 0;
+        for (String chunk : sqlChunks) {
+            int len = chunk.length();
+            for (int i = 0; i < len; i++) {
+                char ch = chunk.charAt(i);
+                if (ch == '\n') {
+                    if (current > maxLine) {
+                        maxLine = current;
+                    }
+                    current = 0.0d;
+                    if (++linesSeen >= maxLines) {
+                        return maxLine;
+                    }
+                } else {
+                    current += isWideChar(ch) ? 2.0d : 1.15d;
+                }
+            }
+        }
+        return Math.max(maxLine, current);
+    }
+
+    private static double estimateSqlChunkRowHeight(@NotNull String chunk, double colWidth) {
+        double usableWidth = Math.max(1.0d, colWidth - 2.0d);
+        int visualLines = 0;
+        double currentWidth = 0.0d;
+        int len = chunk.length();
+        for (int i = 0; i < len; i++) {
+            char ch = chunk.charAt(i);
+            if (ch == '\n') {
+                visualLines += Math.max(1, (int) Math.ceil(currentWidth / usableWidth));
+                currentWidth = 0.0d;
+                if (visualLines >= MAX_ESTIMATED_VISUAL_LINES) {
+                    return MAX_EXCEL_ROW_HEIGHT;
+                }
+            } else {
+                currentWidth += isWideChar(ch) ? 2.0d : 1.15d;
+            }
+        }
+        visualLines += Math.max(1, (int) Math.ceil(currentWidth / usableWidth));
+        return Math.min(MAX_EXCEL_ROW_HEIGHT, Math.max(22.0d, visualLines * SQL_LINE_HEIGHT_PT + 8.0d));
     }
 
     private static void writeTypedCell(@NotNull BufferedWriter w,

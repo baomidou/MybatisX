@@ -320,20 +320,23 @@ public class ResultExcelExporterTest {
             Assert.assertEquals("原始查询语句", readCellText(s2Cells.get("A1")));
             Assert.assertEquals("1", s2Cells.get("A1").getAttribute("s"));
 
-            Assert.assertEquals("-- 调拨出库分页查询", readCellText(s2Cells.get("A2")));
+            // Entire multi-line SQL must stay in a single cell (A2) with normalized LF newlines
+            String expectedNormalizedSql = originalSql.replace("\r\n", "\n");
+            Assert.assertEquals(expectedNormalizedSql, readCellText(s2Cells.get("A2")));
             Assert.assertEquals("inlineStr", s2Cells.get("A2").getAttribute("t"));
             Assert.assertEquals("7", s2Cells.get("A2").getAttribute("s"));
+            Element a2Text = (Element) s2Cells.get("A2").getElementsByTagName("t").item(0);
+            Assert.assertEquals("preserve", a2Text.getAttribute("xml:space"));
+            Assert.assertNull(s2Cells.get("A3"));
 
-            Assert.assertEquals("SELECT", readCellText(s2Cells.get("A3")));
-            Assert.assertEquals("    t.id,", readCellText(s2Cells.get("A4")));
-            Element a4Text = (Element) s2Cells.get("A4").getElementsByTagName("t").item(0);
-            Assert.assertEquals("preserve", a4Text.getAttribute("xml:space"));
-            Assert.assertEquals("    t.order_no", readCellText(s2Cells.get("A5")));
-            Assert.assertEquals("FROM t_transfer_out t", readCellText(s2Cells.get("A6")));
-            Assert.assertEquals("", readCellText(s2Cells.get("A7")));
-            Assert.assertEquals("WHERE t.qty > 0 AND t.status <> 'CANCELLED'", readCellText(s2Cells.get("A8")));
-            Assert.assertEquals("  AND t.remark = '=SUM(A1:A2)'", readCellText(s2Cells.get("A9")));
-            Assert.assertNull(s2Cells.get("A10"));
+            // Dimension ref covers only header + single SQL cell
+            Element dimension = (Element) sheet2.getElementsByTagName("dimension").item(0);
+            Assert.assertEquals("A1:A2", dimension.getAttribute("ref"));
+
+            // Row 2 has explicit customHeight tall enough for 8 lines
+            Element row2 = (Element) sheet2.getElementsByTagName("row").item(1);
+            Assert.assertEquals("1", row2.getAttribute("customHeight"));
+            Assert.assertTrue(Double.parseDouble(row2.getAttribute("ht")) >= 100.0d);
         }
     }
 
