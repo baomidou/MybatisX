@@ -1,10 +1,5 @@
 package com.baomidou.plugin.idea.mybatisx.highlight.validation.rules;
 
-import com.alibaba.druid.sql.ast.SQLObject;
-import com.alibaba.druid.sql.ast.expr.SQLBinaryOpExpr;
-import com.alibaba.druid.sql.ast.expr.SQLBinaryOperator;
-import com.alibaba.druid.sql.ast.expr.SQLUnaryExpr;
-import com.alibaba.druid.sql.ast.expr.SQLUnaryOperator;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.MiniJsonParser;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -141,59 +136,6 @@ public final class SqlValidationRuleSet {
         return false;
     }
 
-    public boolean shouldSkipAstClass(@NotNull SQLObject node) {
-        if (astRules.isEmpty()) {
-            return false;
-        }
-        String simpleNameLower = node.getClass().getSimpleName().toLowerCase(Locale.ROOT);
-        for (AstRule rule : astRules) {
-            if ("astclass".equals(rule.node())
-                && "skipnode".equals(rule.action())
-                && matchesPatternOrExact(rule.name(), simpleNameLower)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    public boolean matchesBinaryAction(@NotNull SQLBinaryOpExpr expr, @NotNull String actionLower) {
-        if (astRules.isEmpty()) {
-            return false;
-        }
-        SQLBinaryOperator op = expr.getOperator();
-        String opEnumLower = op == null ? "" : op.name().toLowerCase(Locale.ROOT);
-        String opTextLower = (op == null || op.name == null) ? "" : op.name.toLowerCase(Locale.ROOT);
-        for (AstRule rule : astRules) {
-            if (!"binaryop".equals(rule.node()) || !actionLower.equals(rule.action())) {
-                continue;
-            }
-            String target = rule.operator();
-            if (target.isEmpty() || "*".equals(target) || target.equals(opEnumLower) || target.equals(opTextLower)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
-    public boolean shouldSkipUnaryNode(@NotNull SQLUnaryExpr expr) {
-        if (astRules.isEmpty()) {
-            return false;
-        }
-        SQLUnaryOperator op = expr.getOperator();
-        String opEnumLower = op == null ? "" : op.name().toLowerCase(Locale.ROOT);
-        String opTextLower = (op == null || op.name == null) ? "" : op.name.toLowerCase(Locale.ROOT);
-        for (AstRule rule : astRules) {
-            if (!"unaryop".equals(rule.node()) || !"skipnode".equals(rule.action())) {
-                continue;
-            }
-            String target = rule.operator();
-            if (target.isEmpty() || "*".equals(target) || target.equals(opEnumLower) || target.equals(opTextLower)) {
-                return true;
-            }
-        }
-        return false;
-    }
-
     public boolean matchesMethodAction(@NotNull String methodLower, @NotNull String actionLower) {
         if (astRules.isEmpty()) {
             return false;
@@ -208,7 +150,7 @@ public final class SqlValidationRuleSet {
         return false;
     }
 
-    private static boolean matchesPatternOrExact(@NotNull String expectedLower, @NotNull String actualLower) {
+    public static boolean matchesPatternOrExact(@NotNull String expectedLower, @NotNull String actualLower) {
         if (expectedLower.isEmpty() || "*".equals(expectedLower)) {
             return true;
         }

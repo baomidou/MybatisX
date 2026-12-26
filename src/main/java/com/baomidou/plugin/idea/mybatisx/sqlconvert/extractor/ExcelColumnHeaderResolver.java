@@ -5,6 +5,7 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.TableC
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.SqlColumnOriginResolver.ColumnOrigin;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.SqlColumnOriginResolver.JdbcColumnSignal;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.SqlColumnOriginResolver.TableRef;
+import com.intellij.openapi.project.Project;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -109,6 +110,16 @@ public final class ExcelColumnHeaderResolver {
                                                           @Nullable String dialectId,
                                                           @Nullable String defaultSchema,
                                                           @NotNull CommentLookupProvider lookupProvider) {
+        return resolve(fullResultColumns, targetColumns, executedSql, dialectId, defaultSchema, lookupProvider, null);
+    }
+
+    public static @NotNull HeaderResolutionResult resolve(@NotNull List<ResultColumnMeta> fullResultColumns,
+                                                          @NotNull List<ResultColumnMeta> targetColumns,
+                                                          @Nullable String executedSql,
+                                                          @Nullable String dialectId,
+                                                          @Nullable String defaultSchema,
+                                                          @NotNull CommentLookupProvider lookupProvider,
+                                                          @Nullable Project project) {
         // 1. Resolve lineage across the FULL result set so SQL SELECT-list positions align 1-to-1
         List<JdbcColumnSignal> signals = new ArrayList<>(fullResultColumns.size());
         for (ResultColumnMeta col : fullResultColumns) {
@@ -122,7 +133,7 @@ public final class ExcelColumnHeaderResolver {
                 col.originColumnName()
             ));
         }
-        List<ColumnOrigin> fullOrigins = SqlColumnOriginResolver.resolve(executedSql, dialectId, signals);
+        List<ColumnOrigin> fullOrigins = SqlColumnOriginResolver.resolve(executedSql, dialectId, signals, project);
 
         // 2. Collect all tables needed by non-computed columns in targetColumns
         Map<String, TableColumnLookup> uniqueTables = new LinkedHashMap<>();

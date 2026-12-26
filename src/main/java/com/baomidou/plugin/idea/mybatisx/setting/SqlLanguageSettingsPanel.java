@@ -2,9 +2,11 @@ package com.baomidou.plugin.idea.mybatisx.setting;
 
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.druid.DruidRuntimeConfig;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRuleRegistry;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.intellij.icons.AllIcons;
+import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.ui.JBColor;
@@ -89,6 +91,8 @@ public final class SqlLanguageSettingsPanel {
     private final ForeachTemplateTableModel foreachTemplateTableModel = new ForeachTemplateTableModel();
     private final JBTable foreachTemplateTable = new JBTable(foreachTemplateTableModel);
     private final JButton foreachRestoreDefaultsButton = new JButton();
+
+    private final DruidRuntimeSettingsSection druidRuntimeSection = new DruidRuntimeSettingsSection();
 
     private final TitledSeparator childrenSeparator = new TitledSeparator();
     private final JBLabel formatterSummaryLabel = new JBLabel();
@@ -226,6 +230,8 @@ public final class SqlLanguageSettingsPanel {
             .addComponent(foreachSeparator)
             .addComponent(foreachSection)
             .addVerticalGap(10)
+            .addComponent(druidRuntimeSection.getComponent())
+            .addVerticalGap(10)
             .addComponent(childrenSeparator)
             .addComponent(childrenCard)
             .getPanel();
@@ -339,6 +345,33 @@ public final class SqlLanguageSettingsPanel {
         return copy;
     }
 
+    public void loadDruidRuntimeState(@Nullable Project project,
+                                      @Nullable DruidRuntimeConfig globalConfig,
+                                      boolean projectOverride,
+                                      @Nullable DruidRuntimeConfig projectConfig) {
+        druidRuntimeSection.loadState(project, globalConfig, projectOverride, projectConfig);
+    }
+
+    public @NotNull DruidRuntimeConfig getDruidGlobalConfigCopy() {
+        return druidRuntimeSection.getGlobalConfigCopy();
+    }
+
+    public boolean isDruidProjectOverrideEnabled() {
+        return druidRuntimeSection.isProjectOverrideEnabled();
+    }
+
+    public @NotNull DruidRuntimeConfig getDruidProjectConfigCopy() {
+        return druidRuntimeSection.getProjectConfigCopy();
+    }
+
+    public @Nullable Project getDruidActiveProject() {
+        return druidRuntimeSection.getActiveProject();
+    }
+
+    public void dispose() {
+        druidRuntimeSection.dispose();
+    }
+
     public void applyTexts() {
         introBannerArea.setText(MybatisXBundle.message("settings.sqlLanguage.intro"));
         dialectSeparator.setText(MybatisXBundle.message("settings.sqlLanguage.section.defaultDialect"));
@@ -362,6 +395,8 @@ public final class SqlLanguageSettingsPanel {
         foreachRestoreDefaultsButton.setText(MybatisXBundle.message("foreachCompletion.button.restoreDefaults"));
         foreachTemplateTableModel.fireTableStructureChanged();
         configureForeachTableColumnWidths();
+
+        druidRuntimeSection.applyTexts();
 
         childrenSeparator.setText(MybatisXBundle.message("settings.sqlLanguage.section.subpages"));
         formatterSummaryLabel.setText(MybatisXBundle.message("settings.sqlLanguage.subpage.formatter"));

@@ -121,7 +121,8 @@ public class MybatisXmlSqlSyntaxAnnotator implements Annotator, DumbAware {
             xmlBody,
             dialect,
             includeResolver,
-            schemaMetadata
+            schemaMetadata,
+            project
         );
 
         for (SqlSyntaxError error : result.syntaxErrors()) {

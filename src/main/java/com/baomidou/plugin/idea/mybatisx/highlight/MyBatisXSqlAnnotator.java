@@ -63,7 +63,8 @@ public class MyBatisXSqlAnnotator implements Annotator, DumbAware {
             }
             List<SqlSyntaxError> errors = SqlSyntaxValidator.validateStatement(
                 text,
-                SqlLanguageResolver.resolveGlobalDialect()
+                SqlLanguageResolver.resolveGlobalDialect(),
+                element.getProject()
             );
             int fileLen = text.length();
             for (SqlSyntaxError error : errors) {

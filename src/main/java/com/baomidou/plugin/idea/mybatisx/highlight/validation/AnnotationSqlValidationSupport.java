@@ -74,9 +74,10 @@ public final class AnnotationSqlValidationSupport {
         }
 
         String sqlSlice = text.substring(sliceStart, sliceEnd);
+        com.intellij.openapi.project.Project project = fragments.get(0).host().getProject();
         List<SqlSyntaxError> errors = isScript
-            ? SqlSyntaxValidator.validateMybatisXmlStatement(sqlSlice, SqlLanguageResolver.resolveGlobalDialect())
-            : SqlSyntaxValidator.validateStatement(sqlSlice, SqlLanguageResolver.resolveGlobalDialect());
+            ? SqlSyntaxValidator.validateMybatisXmlStatement(sqlSlice, SqlLanguageResolver.resolveGlobalDialect(), project)
+            : SqlSyntaxValidator.validateStatement(sqlSlice, SqlLanguageResolver.resolveGlobalDialect(), project);
 
         if (errors.isEmpty()) {
             return;

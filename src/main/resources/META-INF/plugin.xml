@@ -283,6 +283,10 @@
                             serviceImplementation="com.baomidou.plugin.idea.mybatisx.datasource.network.SshTunnelManager"/>
         <applicationService id="baomidou.JdbcDriverManager"
                             serviceImplementation="com.baomidou.plugin.idea.mybatisx.datasource.driver.JdbcDriverManager"/>
+        <applicationService id="baomidou.DruidEngineManager"
+                            serviceImplementation="com.baomidou.plugin.idea.mybatisx.highlight.validation.druid.DruidEngineManager"/>
+        <projectService id="baomidou.ProjectDruidSettingsService"
+                        serviceImplementation="com.baomidou.plugin.idea.mybatisx.highlight.validation.druid.ProjectDruidSettingsService"/>
         <!-- 统一 SQL 执行桥接（旗舰版自动融合 DataGrip 数据源与 MyBatisX 独立数据源，社区版无缝启用 MyBatisX 独立数据源） -->
         <projectService id="baomidou.SqlExecutionBridge"
                         serviceInterface="com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge"

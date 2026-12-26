@@ -89,6 +89,10 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private ForeachCompletionSettingsState foreachCompletion;
     /**
+     * Alibaba Druid SQL 解析器运行时配置（默认使用内置版本，可按需覆盖为本地 JAR 或下载版本）
+     */
+    private com.baomidou.plugin.idea.mybatisx.highlight.validation.druid.DruidRuntimeConfig druidRuntime;
+    /**
      * @deprecated Unified into {@code sqlFormatter.annotationSqlStyle}; kept for XML migration compatibility.
      */
     private Boolean useJdk17TextBlock;
@@ -296,6 +300,19 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
         this.foreachCompletion = foreachCompletion == null
             ? new ForeachCompletionSettingsState()
             : foreachCompletion.copy();
+    }
+
+    public @NotNull com.baomidou.plugin.idea.mybatisx.highlight.validation.druid.DruidRuntimeConfig getDruidRuntime() {
+        if (druidRuntime == null) {
+            druidRuntime = new com.baomidou.plugin.idea.mybatisx.highlight.validation.druid.DruidRuntimeConfig();
+        }
+        return druidRuntime;
+    }
+
+    public void setDruidRuntime(@Nullable com.baomidou.plugin.idea.mybatisx.highlight.validation.druid.DruidRuntimeConfig druidRuntime) {
+        this.druidRuntime = druidRuntime == null
+            ? new com.baomidou.plugin.idea.mybatisx.highlight.validation.druid.DruidRuntimeConfig()
+            : druidRuntime.copy();
     }
 
     public void updateExcelExportDefaultScope(@NotNull ExcelExportDefaultScope scope) {

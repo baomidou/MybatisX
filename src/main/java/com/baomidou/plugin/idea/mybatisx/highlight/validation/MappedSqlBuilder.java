@@ -7,7 +7,7 @@ import java.util.Locale;
  * Builds normalized SQL while keeping a per-character offset map back to the original source text
  * so parser diagnostics can be underlined accurately in XML, Java, or Kotlin editors.
  */
-final class MappedSqlBuilder {
+public final class MappedSqlBuilder {
 
     private final StringBuilder sql = new StringBuilder();
     private int[] origStarts = new int[64];
@@ -16,19 +16,19 @@ final class MappedSqlBuilder {
     private int fixedAnchorStart = -1;
     private int fixedAnchorEnd = -1;
 
-    MappedSqlBuilder(int sourceLength) {
+    public MappedSqlBuilder(int sourceLength) {
         this.sourceLength = Math.max(0, sourceLength);
     }
 
-    int getFixedAnchorStart() {
+    public int getFixedAnchorStart() {
         return fixedAnchorStart;
     }
 
-    int getFixedAnchorEnd() {
+    public int getFixedAnchorEnd() {
         return fixedAnchorEnd;
     }
 
-    void setFixedAnchor(int start, int end) {
+    public void setFixedAnchor(int start, int end) {
         if (start < 0) {
             this.fixedAnchorStart = -1;
             this.fixedAnchorEnd = -1;
@@ -38,19 +38,19 @@ final class MappedSqlBuilder {
         }
     }
 
-    int length() {
+    public int length() {
         return sql.length();
     }
 
-    char charAt(int index) {
+    public char charAt(int index) {
         return sql.charAt(index);
     }
 
-    String build() {
+    public String build() {
         return sql.toString();
     }
 
-    boolean isBlankFrom(int start) {
+    public boolean isBlankFrom(int start) {
         for (int i = Math.max(0, start); i < sql.length(); i++) {
             if (!Character.isWhitespace(sql.charAt(i))) {
                 return false;
@@ -59,7 +59,7 @@ final class MappedSqlBuilder {
         return true;
     }
 
-    void appendChar(char ch, int origStart, int origEnd) {
+    public void appendChar(char ch, int origStart, int origEnd) {
         int idx = sql.length();
         ensureCapacity(idx + 1);
         sql.append(ch);
@@ -72,7 +72,7 @@ final class MappedSqlBuilder {
         }
     }
 
-    void appendSlice(String src, int start, int end, int baseOffset) {
+    public void appendSlice(String src, int start, int end, int baseOffset) {
         int s = Math.max(0, start);
         int e = Math.min(src.length(), end);
         if (s >= e) {
@@ -92,7 +92,7 @@ final class MappedSqlBuilder {
         }
     }
 
-    void appendSynthetic(String text, int anchorStart, int anchorEnd) {
+    public void appendSynthetic(String text, int anchorStart, int anchorEnd) {
         if (text == null || text.isEmpty()) {
             return;
         }
@@ -107,7 +107,7 @@ final class MappedSqlBuilder {
         }
     }
 
-    void ensureWhitespaceSeparator(int origPos) {
+    public void ensureWhitespaceSeparator(int origPos) {
         int len = sql.length();
         if (len > 0 && !Character.isWhitespace(sql.charAt(len - 1))) {
             appendChar(' ', origPos, origPos);
@@ -117,7 +117,7 @@ final class MappedSqlBuilder {
     /**
      * Strips leading {@code AND} / {@code OR} (or custom pipe-separated prefixOverrides) starting at {@code fromIndex}.
      */
-    void stripLeadingOverrides(int fromIndex, String[] overrides) {
+    public void stripLeadingOverrides(int fromIndex, String[] overrides) {
         int pos = Math.max(0, fromIndex);
         while (pos < sql.length() && Character.isWhitespace(sql.charAt(pos))) {
             pos++;
@@ -148,7 +148,7 @@ final class MappedSqlBuilder {
     /**
      * Strips trailing comma (or custom pipe-separated suffixOverrides) ending before current buffer length.
      */
-    void stripTrailingOverrides(int minIndex, String[] overrides) {
+    public void stripTrailingOverrides(int minIndex, String[] overrides) {
         int end = sql.length();
         while (end > minIndex && Character.isWhitespace(sql.charAt(end - 1))) {
             end--;
@@ -176,7 +176,7 @@ final class MappedSqlBuilder {
         }
     }
 
-    String lastWordUpper() {
+    public String lastWordUpper() {
         int end = sql.length();
         while (end > 0 && Character.isWhitespace(sql.charAt(end - 1))) {
             end--;
@@ -194,7 +194,7 @@ final class MappedSqlBuilder {
     /**
      * Converts a 1-based (line, column) from Druid into a 0-based offset inside the normalized SQL string.
      */
-    int lineColToOffset(int line, int column) {
+    public int lineColToOffset(int line, int column) {
         int targetLine = Math.max(1, line);
         int targetCol = Math.max(1, column);
         int curLine = 1;
@@ -224,7 +224,7 @@ final class MappedSqlBuilder {
     /**
      * Maps a normalized offset range {@code [normStart, normEnd)} back to the original source range.
      */
-    int[] toOriginalRange(int normStart, int normEnd) {
+    public int[] toOriginalRange(int normStart, int normEnd) {
         int len = sql.length();
         if (len == 0 || sourceLength == 0) {
             return new int[]{0, 0};
@@ -260,7 +260,7 @@ final class MappedSqlBuilder {
     /**
      * Expands a single normalized position into a sensible token span for highlighting.
      */
-    int[] expandTokenSpan(int normPos) {
+    public int[] expandTokenSpan(int normPos) {
         int len = sql.length();
         if (len == 0) {
             return new int[]{0, 0};
@@ -306,7 +306,7 @@ final class MappedSqlBuilder {
      * Replaces {@code [start, end)} inside the normalized buffer with {@code replacement}, mapping
      * every replacement character back to the original source span covered by the replaced slice.
      */
-    void replaceRange(int start, int end, String replacement) {
+    public void replaceRange(int start, int end, String replacement) {
         int s = Math.max(0, Math.min(start, sql.length()));
         int e = Math.max(s, Math.min(end, sql.length()));
         int minOrig = Integer.MAX_VALUE;
