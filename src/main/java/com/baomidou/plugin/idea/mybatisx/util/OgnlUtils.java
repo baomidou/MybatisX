@@ -187,9 +187,9 @@ public class OgnlUtils {
         }
     }
 
-    private static @Nullable XmlTag resolveIncludedSqlTag(@NotNull XmlTag contextTag,
-                                                          @NotNull String refid,
-                                                          @NotNull Set<String> visitedSqlKeys) {
+    public static @Nullable XmlTag resolveIncludedSqlTag(@NotNull XmlTag contextTag,
+                                                         @NotNull String refid,
+                                                         @NotNull Set<String> visitedSqlKeys) {
         Mapper currentMapper = DomUtil.findDomElement(contextTag, Mapper.class);
         if (currentMapper != null && !refid.contains(".")) {
             for (Sql sql : currentMapper.getSqls()) {

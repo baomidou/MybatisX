@@ -169,6 +169,25 @@ public class JavaService implements Serializable {
     }
 
     /**
+     * O(1) 查找方法对应的 Mapper XML 虚拟文件列表（零 XML 解析，供 {@code UseScopeEnlarger} 等轻量路径使用）。
+     */
+    @NotNull
+    public List<VirtualFile> findStatementFiles(@NotNull PsiMethod psiMethod) {
+        if (DumbService.isDumb(project) || !psiMethod.isValid()) {
+            return Collections.emptyList();
+        }
+        PsiClass psiClass = psiMethod.getContainingClass();
+        if (psiClass == null || !psiClass.isValid()) {
+            return Collections.emptyList();
+        }
+        Set<String> namespaces = collectCandidateNamespaces(psiClass);
+        if (namespaces.isEmpty()) {
+            return Collections.emptyList();
+        }
+        return MybatisMapperXmlIndex.findStatementFiles(project, namespaces, psiMethod.getName());
+    }
+
+    /**
      * 按需解析方法对应的 {@code <select|insert|update|delete>} XML 标签列表（供延迟跳转与 Ctrl+Alt+B 使用）。
      */
     @NotNull

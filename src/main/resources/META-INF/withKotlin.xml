@@ -26,6 +26,10 @@
         <!-- Ctrl+Alt+B 跳转到 Mapper.xml -->
         <definitionsScopedSearch id="baomidou.KotlinMapperClassSearch"
                                  implementation="com.baomidou.plugin.idea.mybatisx.kotlin.definitionsearch.KotlinMapperClassSearch"/>
+        <!-- Kotlin Mapper 参数与私有属性双向跳转至 Mapper XML -->
+        <useScopeEnlarger implementation="com.baomidou.plugin.idea.mybatisx.kotlin.reference.KotlinMapperElementUseScopeEnlarger"/>
+        <referencesSearch implementation="com.baomidou.plugin.idea.mybatisx.kotlin.reference.KotlinMapperParameterReferenceSearch"/>
+        <gotoDeclarationHandler implementation="com.baomidou.plugin.idea.mybatisx.kotlin.reference.KotlinMapperParamGotoDeclarationHandler"/>
 
         <!-- 生成参数注解 @Param -->
         <intentionAction id="baomidou.KotlinGenerateParamAnnotationIntention">

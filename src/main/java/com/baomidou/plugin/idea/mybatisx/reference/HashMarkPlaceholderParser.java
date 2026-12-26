@@ -64,6 +64,34 @@ public final class HashMarkPlaceholderParser {
     ) {
     }
 
+    public static boolean hasPlaceholder(@Nullable String text) {
+        return text != null && (text.contains(PREFIX) || text.contains(DOLLAR_PREFIX));
+    }
+
+    /**
+     * Parses a single {@code #{...}} or {@code ${...}} placeholder spanning {@code [openIndex, closeIndex]}.
+     */
+    public static @Nullable ParsedPlaceholder parseSinglePlaceholder(@NotNull String text, int openIndex, int closeIndex) {
+        if (openIndex < 0 || closeIndex >= text.length()) {
+            return null;
+        }
+        if (text.startsWith(PREFIX, openIndex)) {
+            ParsedHashMark parsed = parseSingle(text, openIndex, closeIndex);
+            if (parsed == null) {
+                return null;
+            }
+            return new ParsedPlaceholder(new TextRange(openIndex, closeIndex + 1), parsed.variableRange(), false, parsed.options());
+        }
+        if (text.startsWith(DOLLAR_PREFIX, openIndex) && closeIndex > openIndex + DOLLAR_PREFIX.length() && text.charAt(closeIndex) == '}') {
+            TextRange varRange = trimmedRange(text, openIndex + DOLLAR_PREFIX.length(), closeIndex);
+            if (varRange == null) {
+                return null;
+            }
+            return new ParsedPlaceholder(new TextRange(openIndex, closeIndex + 1), varRange, true, Collections.emptyList());
+        }
+        return null;
+    }
+
     /**
      * Parses both {@code #{...}} and {@code ${...}} placeholders in source order.
      */

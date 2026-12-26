@@ -263,7 +263,7 @@
                       implementation="com.baomidou.plugin.idea.mybatisx.provider.XmlAndMapperIconProvider"/>
 
 
-        <!-- mapper.xml及SQL(MyBatisXSql / SQL) #{} 区域的引用跳转 -->
+        <!-- mapper.xml及SQL(MyBatisXSql / SQL) #{}/${} 区域的引用跳转 -->
         <psi.referenceContributor id="hashMarkerReferenceContributor"
                                   implementation="com.baomidou.plugin.idea.mybatisx.reference.ContextHashMarkReferenceContributor"
                                   language="XML"/>
@@ -273,12 +273,16 @@
         <psi.referenceContributor id="sqlHashMarkerReferenceContributor"
                                   implementation="com.baomidou.plugin.idea.mybatisx.reference.ContextHashMarkReferenceContributor"
                                   language="SQL"/>
-        <!-- SQL(注解及XML内嵌SQL) #{} 区域的 Ctrl+Click 跳转 -->
+        <!-- SQL(注解及XML内嵌SQL) #{}/${} 区域的 Ctrl+Click 跳转 -->
         <gotoDeclarationHandler implementation="com.baomidou.plugin.idea.mybatisx.reference.HashMarkGotoDeclarationHandler"/>
+        <!-- Java Mapper @Param("...") 字面量直接跳转到 XML/注解中的 #{}/${}/<if test> 等引用位置 -->
+        <gotoDeclarationHandler implementation="com.baomidou.plugin.idea.mybatisx.reference.MapperParamGotoDeclarationHandler"/>
         <!-- Mapper XML 表名/列名在 DataGrip 模式下直接跳转到 Database 工具窗口节点（其他模式不启用跳转） -->
         <gotoDeclarationHandler implementation="com.baomidou.plugin.idea.mybatisx.reference.MapperXmlTableColumnGotoDeclarationHandler"
                                 order="first"/>
-        <!-- Java Mapper 参数反向查找注解中的 #{}/ ${} 引用 -->
+        <!-- 扩展 Mapper 参数与 POJO 私有字段的查找作用域至 Mapper XML，支持双向跳转与 Find Usages -->
+        <useScopeEnlarger implementation="com.baomidou.plugin.idea.mybatisx.reference.MapperElementUseScopeEnlarger"/>
+        <!-- Java Mapper 参数反向查找 Mapper XML 与注解中的 #{}/${}/<if test> 等引用 -->
         <referencesSearch implementation="com.baomidou.plugin.idea.mybatisx.reference.MapperParameterReferenceSearch"/>
         <!-- mapper.xml文件 <if test> <when test> 区域的引用跳转 -->
         <psi.referenceContributor id="testParamReferenceContributor"

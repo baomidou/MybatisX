@@ -35,7 +35,8 @@ public class MyBatisXSqlParserDefinition implements ParserDefinition {
             PsiBuilder.Marker rootMarker = builder.mark();
             while (!builder.eof()) {
                 IElementType tokenType = builder.getTokenType();
-                if (tokenType == MyBatisXSqlTokenTypes.MYBATIS_PLACEHOLDER) {
+                if (tokenType == MyBatisXSqlTokenTypes.MYBATIS_PLACEHOLDER
+                    || tokenType == MyBatisXSqlTokenTypes.MYBATIS_DOLLAR_PLACEHOLDER) {
                     PsiBuilder.Marker placeholderMarker = builder.mark();
                     builder.advanceLexer();
                     placeholderMarker.done(MyBatisXSqlTokenTypes.PLACEHOLDER_EXPR);

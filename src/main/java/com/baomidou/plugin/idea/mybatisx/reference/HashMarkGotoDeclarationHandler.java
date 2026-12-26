@@ -31,7 +31,7 @@ public class HashMarkGotoDeclarationHandler implements GotoDeclarationHandler {
         }
         String text = hashMarkElement.getText();
         int braceIndex = text.indexOf('}');
-        HashMarkPlaceholderParser.ParsedHashMark parsed = HashMarkPlaceholderParser.parseSingle(text, 0, braceIndex);
+        HashMarkPlaceholderParser.ParsedPlaceholder parsed = HashMarkPlaceholderParser.parseSinglePlaceholder(text, 0, braceIndex);
         if (parsed == null) {
             return null;
         }
@@ -56,13 +56,13 @@ public class HashMarkGotoDeclarationHandler implements GotoDeclarationHandler {
 
     private boolean shouldDeferToPsiReferences(@NotNull PsiElement sourceElement,
                                                @NotNull PsiElement hashMarkElement,
-                                               @NotNull HashMarkPlaceholderParser.ParsedHashMark parsed) {
+                                               @NotNull HashMarkPlaceholderParser.ParsedPlaceholder parsed) {
         if (sourceElement instanceof MyBatisXSqlPlaceholderElement
             || sourceElement.getParent() instanceof MyBatisXSqlPlaceholderElement
             || hashMarkElement instanceof MyBatisXSqlPlaceholderElement) {
             return hasContributedHashMarkReferences(sourceElement, hashMarkElement);
         }
-        return parsed.hasOptions() && hasContributedHashMarkReferences(sourceElement, hashMarkElement);
+        return !parsed.options().isEmpty() && hasContributedHashMarkReferences(sourceElement, hashMarkElement);
     }
 
     private boolean hasContributedHashMarkReferences(@NotNull PsiElement sourceElement,
@@ -106,27 +106,29 @@ public class HashMarkGotoDeclarationHandler implements GotoDeclarationHandler {
     }
 
     private @Nullable PsiElement resolveTargetAtOffset(@NotNull PsiElement hashMarkElement,
-                                                       @NotNull HashMarkPlaceholderParser.ParsedHashMark parsed,
+                                                       @NotNull HashMarkPlaceholderParser.ParsedPlaceholder parsed,
                                                        int relOffset) {
         TextRange variableRange = parsed.variableRange();
         if (variableRange != null && variableRange.containsOffset(relOffset)) {
             return new CompositeHashMarkTip(hashMarkElement.getProject()).findReference(hashMarkElement, variableRange);
         }
 
-        for (HashMarkPlaceholderParser.OptionSegment option : parsed.options()) {
-            if (option.valueRange() != null
-                && option.valueRange().containsOffset(relOffset)
-                && HashMarkPlaceholderParser.isNavigableOptionValue(option.key())) {
-                return HashMarkPlaceholderParser.resolveOptionValue(hashMarkElement, option);
-            }
-            if (option.keyRange().containsOffset(relOffset)
-                && HashMarkPlaceholderParser.isNavigableOptionKey(option.key())) {
-                return HashMarkPlaceholderParser.resolveOptionKey(hashMarkElement, option);
+        if (!parsed.dollar()) {
+            for (HashMarkPlaceholderParser.OptionSegment option : parsed.options()) {
+                if (option.valueRange() != null
+                    && option.valueRange().containsOffset(relOffset)
+                    && HashMarkPlaceholderParser.isNavigableOptionValue(option.key())) {
+                    return HashMarkPlaceholderParser.resolveOptionValue(hashMarkElement, option);
+                }
+                if (option.keyRange().containsOffset(relOffset)
+                    && HashMarkPlaceholderParser.isNavigableOptionKey(option.key())) {
+                    return HashMarkPlaceholderParser.resolveOptionKey(hashMarkElement, option);
+                }
             }
         }
 
-        // Preserve compatibility for simple #{param} without options when invoked at the opening #{ offset.
-        if (!parsed.hasOptions() && variableRange != null && relOffset >= 0 && relOffset < variableRange.getStartOffset()) {
+        // Preserve compatibility for simple #{param} / ${param} without options when invoked at the opening prefix offset.
+        if (parsed.options().isEmpty() && variableRange != null && relOffset >= 0 && relOffset < variableRange.getStartOffset()) {
             return new CompositeHashMarkTip(hashMarkElement.getProject()).findReference(hashMarkElement, variableRange);
         }
 
@@ -137,7 +139,11 @@ public class HashMarkGotoDeclarationHandler implements GotoDeclarationHandler {
         PsiElement current = sourceElement;
         for (int i = 0; i < 3 && current != null; i++) {
             String text = current.getText();
-            if (text != null && text.startsWith("#{") && text.contains("}") && text.indexOf('#', 2) == -1) {
+            if (text != null
+                && (text.startsWith(HashMarkPlaceholderParser.PREFIX) || text.startsWith(HashMarkPlaceholderParser.DOLLAR_PREFIX))
+                && text.contains("}")
+                && text.indexOf(HashMarkPlaceholderParser.PREFIX, 2) == -1
+                && text.indexOf(HashMarkPlaceholderParser.DOLLAR_PREFIX, 2) == -1) {
                 return current;
             }
             current = current.getParent();

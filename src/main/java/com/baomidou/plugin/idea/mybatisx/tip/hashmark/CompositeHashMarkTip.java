@@ -359,6 +359,9 @@ public class CompositeHashMarkTip {
         List<PsiMethod> candidateMethods = OgnlUtils.findCandidatePsiMethods(myElement);
         for (PsiMethod psiMethod : candidateMethods) {
             PsiElement ref = findReferenceInMethod(psiMethod, fieldName);
+            if (ref == null && !StringUtils.isEmpty(fieldName)) {
+                ref = OgnlUtils.resolveTarget(psiMethod, fieldName, project);
+            }
             if (ref != null) {
                 return ref;
             }

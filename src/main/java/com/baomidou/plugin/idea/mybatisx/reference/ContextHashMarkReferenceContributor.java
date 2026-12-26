@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.reference;
 
+import com.baomidou.plugin.idea.mybatisx.injection.MapperXmlSqlInjector;
 import com.baomidou.plugin.idea.mybatisx.tip.hashmark.CompositeHashMarkTip;
 import com.baomidou.plugin.idea.mybatisx.util.DomUtils;
 import com.baomidou.plugin.idea.mybatisx.util.OgnlUtils;
@@ -17,6 +18,7 @@ import com.intellij.psi.PsiReferenceContributor;
 import com.intellij.psi.PsiReferenceProvider;
 import com.intellij.psi.PsiReferenceRegistrar;
 import com.intellij.psi.impl.source.tree.LeafPsiElement;
+import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.psi.xml.XmlText;
 import com.intellij.psi.xml.XmlToken;
 import com.intellij.util.ProcessingContext;
@@ -34,8 +36,12 @@ import java.util.List;
 public class ContextHashMarkReferenceContributor extends PsiReferenceContributor {
 
     private static final String SIMPLE_PREFIX_STR = HashMarkPlaceholderParser.PREFIX;
+    private static final String DOLLAR_PREFIX_STR = HashMarkPlaceholderParser.DOLLAR_PREFIX;
     public static final PsiElementPattern.Capture<PsiElement> EL_VAR_COMMENT = PlatformPatterns.psiElement(PsiElement.class)
-        .withText(StandardPatterns.string().contains(SIMPLE_PREFIX_STR).contains("}"));
+        .withText(StandardPatterns.or(
+            StandardPatterns.string().contains(SIMPLE_PREFIX_STR).contains("}"),
+            StandardPatterns.string().contains(DOLLAR_PREFIX_STR).contains("}")
+        ));
 
     interface HashMarkPsiReference extends PsiReference {
     }
@@ -52,54 +58,86 @@ public class ContextHashMarkReferenceContributor extends PsiReferenceContributor
                 if (value == null) {
                     return PsiReference.EMPTY_ARRAY;
                 }
-                if (element instanceof XmlToken || element instanceof XmlText) {
+                if (element instanceof XmlToken) {
+                    // XmlText already owns references for its child tokens (including CDATA); avoid duplicate references.
+                    if (PsiTreeUtil.getParentOfType(element, XmlText.class) != null) {
+                        return PsiReference.EMPTY_ARRAY;
+                    }
                     if (!DomUtils.isMybatisFile(element.getContainingFile())) {
                         return PsiReference.EMPTY_ARRAY;
                     }
                     List<PsiReference> references = new ArrayList<>();
-                    for (HashMarkPlaceholderParser.ParsedHashMark parsed : HashMarkPlaceholderParser.parseAll(value)) {
-                        addPlaceholderReferences(element, parsed, references);
+                    for (HashMarkPlaceholderParser.ParsedPlaceholder parsed : HashMarkPlaceholderParser.parseAllPlaceholders(value)) {
+                        addPlaceholderReferences(element, parsed, 0, references);
                     }
                     return references.toArray(PsiReference.EMPTY_ARRAY);
                 }
-                if (!isSqlHashMarkElement(element) || !value.startsWith(SIMPLE_PREFIX_STR)) {
+                if (element instanceof XmlText xmlText) {
+                    if (!DomUtils.isMybatisFile(xmlText.getContainingFile())) {
+                        return PsiReference.EMPTY_ARRAY;
+                    }
+                    List<PsiReference> references = new ArrayList<>();
+                    List<TextRange> sqlRanges = MapperXmlSqlInjector.collectSqlRanges(xmlText);
+                    int hostLen = value.length();
+                    for (TextRange segRange : sqlRanges) {
+                        int segStart = Math.max(0, segRange.getStartOffset());
+                        int segEnd = Math.min(hostLen, segRange.getEndOffset());
+                        if (segStart >= segEnd) {
+                            continue;
+                        }
+                        String segment = value.substring(segStart, segEnd);
+                        if (!HashMarkPlaceholderParser.hasPlaceholder(segment)) {
+                            continue;
+                        }
+                        for (HashMarkPlaceholderParser.ParsedPlaceholder parsed : HashMarkPlaceholderParser.parseAllPlaceholders(segment)) {
+                            addPlaceholderReferences(xmlText, parsed, segStart, references);
+                        }
+                    }
+                    return references.toArray(PsiReference.EMPTY_ARRAY);
+                }
+                if (!isSqlHashMarkElement(element) || (!value.startsWith(SIMPLE_PREFIX_STR) && !value.startsWith(DOLLAR_PREFIX_STR))) {
                     return PsiReference.EMPTY_ARRAY;
                 }
                 int braceIndex = value.indexOf('}');
                 if (braceIndex <= SIMPLE_PREFIX_STR.length()) {
                     return PsiReference.EMPTY_ARRAY;
                 }
-                HashMarkPlaceholderParser.ParsedHashMark parsed = HashMarkPlaceholderParser.parseSingle(value, 0, braceIndex);
+                HashMarkPlaceholderParser.ParsedPlaceholder parsed = HashMarkPlaceholderParser.parseSinglePlaceholder(value, 0, braceIndex);
                 if (parsed == null) {
                     return PsiReference.EMPTY_ARRAY;
                 }
                 List<PsiReference> references = new ArrayList<>();
-                addPlaceholderReferences(element, parsed, references);
+                addPlaceholderReferences(element, parsed, 0, references);
                 return references.toArray(PsiReference.EMPTY_ARRAY);
             }
         });
     }
 
     private void addPlaceholderReferences(@NotNull PsiElement element,
-                                          @NotNull HashMarkPlaceholderParser.ParsedHashMark parsed,
+                                          @NotNull HashMarkPlaceholderParser.ParsedPlaceholder parsed,
+                                          int baseOffset,
                                           @NotNull List<PsiReference> references) {
         TextRange variableRange = parsed.variableRange();
         if (variableRange != null) {
-            references.add(new HashMarkReference(element, variableRange));
+            references.add(new HashMarkReference(element, variableRange.shiftRight(baseOffset)));
+        }
+        if (parsed.dollar()) {
+            return;
         }
         for (HashMarkPlaceholderParser.OptionSegment option : parsed.options()) {
             if (HashMarkPlaceholderParser.isNavigableOptionKey(option.key())) {
-                references.add(new HashMarkOptionReference(element, option.keyRange(), option, true));
+                references.add(new HashMarkOptionReference(element, option.keyRange().shiftRight(baseOffset), option, true));
             }
             if (option.valueRange() != null && HashMarkPlaceholderParser.isNavigableOptionValue(option.key())) {
-                references.add(new HashMarkOptionReference(element, option.valueRange(), option, false));
+                references.add(new HashMarkOptionReference(element, option.valueRange().shiftRight(baseOffset), option, false));
             }
         }
     }
 
     private boolean isSqlHashMarkElement(@NotNull PsiElement element) {
         String text = element.getText();
-        if (text.indexOf('#', SIMPLE_PREFIX_STR.length()) != -1) {
+        if (text.indexOf(SIMPLE_PREFIX_STR, SIMPLE_PREFIX_STR.length()) != -1
+            || text.indexOf(DOLLAR_PREFIX_STR, DOLLAR_PREFIX_STR.length()) != -1) {
             return false;
         }
         PsiElement parent = element.getParent();

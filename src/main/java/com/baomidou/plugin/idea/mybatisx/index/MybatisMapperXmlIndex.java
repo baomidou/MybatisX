@@ -68,6 +68,9 @@ public final class MybatisMapperXmlIndex extends FileBasedIndexExtension<String,
     private static final Key<CachedValue<Set<String>>> MAPPER_PACKAGE_NAMES_KEY =
         Key.create("mybatisx.mapperPackageNames");
 
+    private static final Key<CachedValue<GlobalSearchScope>> ALL_MAPPER_FILES_SCOPE_KEY =
+        Key.create("mybatisx.allMapperFilesScope");
+
     @Override
     @NotNull
     public ID<String, MybatisMapperXmlIndexData> getName() {
@@ -364,6 +367,56 @@ public final class MybatisMapperXmlIndex extends FileBasedIndexExtension<String,
             }
         }
         return result;
+    }
+
+    /**
+     * 项目级缓存：所有已索引 Mapper XML 文件组成的 {@link GlobalSearchScope}。
+     * 仅在 Mapper XML 索引或项目根变化时失效，供 {@code UseScopeEnlarger} 为 POJO 私有字段高效扩展 XML 查找作用域。
+     */
+    @NotNull
+    public static GlobalSearchScope getAllMapperFilesScope(@NotNull Project project) {
+        if (DumbService.isDumb(project)) {
+            return GlobalSearchScope.EMPTY_SCOPE;
+        }
+        return CachedValuesManager.getManager(project).getCachedValue(project, ALL_MAPPER_FILES_SCOPE_KEY, () -> {
+            Set<VirtualFile> files = new LinkedHashSet<>();
+            GlobalSearchScope allScope = GlobalSearchScope.allScope(project);
+            FileBasedIndex index = FileBasedIndex.getInstance();
+            try {
+                List<String> keys = new ArrayList<>();
+                index.processAllKeys(NAME, key -> {
+                    ProgressManager.checkCanceled();
+                    keys.add(key);
+                    return true;
+                }, allScope, null);
+                for (String key : keys) {
+                    ProgressManager.checkCanceled();
+                    index.processValues(NAME, key, null, (file, value) -> {
+                        ProgressManager.checkCanceled();
+                        if (file.isValid()) {
+                            files.add(file);
+                        }
+                        return true;
+                    }, allScope);
+                }
+            } catch (IndexNotReadyException e) {
+                return CachedValueProvider.Result.create(
+                    GlobalSearchScope.EMPTY_SCOPE,
+                    getModificationTracker(project),
+                    ProjectRootManager.getInstance(project)
+                );
+            } catch (RuntimeException e) {
+                LOG.warn("MybatisMapperXmlIndex.getAllMapperFilesScope failed", e);
+            }
+            GlobalSearchScope scope = files.isEmpty()
+                ? GlobalSearchScope.EMPTY_SCOPE
+                : GlobalSearchScope.filesScope(project, files);
+            return CachedValueProvider.Result.create(
+                scope,
+                getModificationTracker(project),
+                ProjectRootManager.getInstance(project)
+            );
+        }, false);
     }
 
     /**
