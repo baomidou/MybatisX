@@ -1,8 +1,8 @@
 <idea-plugin>
 
     <extensions defaultExtensionNs="com.intellij">
-        <projectService id="baomidou.SqlExecutionBridge"
-                        serviceInterface="com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge"
+        <projectService id="baomidou.IdeDatabaseSqlExecutionBridge"
+                        serviceInterface="com.baomidou.plugin.idea.mybatisx.sqlconvert.db.IdeDatabaseSqlExecutionBridge"
                         serviceImplementation="com.baomidou.plugin.idea.mybatisx.sqlconvert.db.DatabasePluginSqlExecutionBridge"/>
     </extensions>
 

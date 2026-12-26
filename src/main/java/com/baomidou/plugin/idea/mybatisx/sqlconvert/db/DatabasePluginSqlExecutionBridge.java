@@ -1,13 +1,20 @@
 package com.baomidou.plugin.idea.mybatisx.sqlconvert.db;
 
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.DataSourceRanker;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.JdbcUrlParser;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.SqlTableReferenceExtractor;
 import com.intellij.database.Dbms;
 import com.intellij.database.dataSource.DatabaseConnection;
 import com.intellij.database.dataSource.DatabaseConnectionManager;
 import com.intellij.database.dataSource.LocalDataSource;
+import com.intellij.database.model.DasColumn;
 import com.intellij.database.model.DasNamespace;
 import com.intellij.database.model.DasObject;
 import com.intellij.database.model.DasTable;
+import com.intellij.database.model.DasTableKey;
+import com.intellij.database.model.DasTypedObject;
+import com.intellij.database.model.DataType;
+import com.intellij.database.model.MultiRef;
 import com.intellij.database.model.ObjectKind;
 import com.intellij.database.psi.DbDataSource;
 import com.intellij.database.psi.DbPsiFacade;
@@ -23,6 +30,7 @@ import com.intellij.database.util.GuardedRef;
 import com.intellij.database.util.ObjectPath;
 import com.intellij.database.util.SearchPath;
 import com.intellij.database.util.TreePattern;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import com.intellij.util.containers.JBIterable;
@@ -48,15 +56,28 @@ import java.util.function.Consumer;
  * IntelliJ IDEA Ultimate Database Tools implementation of {@link SqlExecutionBridge}.
  * Registered exclusively in {@code META-INF/database.xml}.
  */
-public final class DatabasePluginSqlExecutionBridge implements SqlExecutionBridge {
+public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExecutionBridge {
 
     private static final Logger LOG = Logger.getInstance(DatabasePluginSqlExecutionBridge.class);
     private static final int MAX_HEX_PREVIEW_BYTES = 32;
+    private static final int MAX_COMPLETION_TABLES = 2000;
+    private static final int MAX_COMPLETION_ROUTINES = 500;
+    private static final int MAX_FALLBACK_NAMESPACES = 5;
 
     private final Project project;
 
     public DatabasePluginSqlExecutionBridge(@NotNull Project project) {
         this.project = project;
+    }
+
+    @Override
+    public boolean isDatabasePluginAvailable() {
+        return true;
+    }
+
+    @Override
+    public boolean supportsOpenInConsole(@NotNull String dataSourceId) {
+        return true;
     }
 
     @Override
@@ -102,6 +123,320 @@ public final class DatabasePluginSqlExecutionBridge implements SqlExecutionBridg
         }
         LocalDataSource local = DbImplUtilCore.getLocalDataSource(dbDs);
         return collectSchemas(dbDs, local);
+    }
+
+    @Override
+    public @NotNull List<TableDescriptor> listTables(@NotNull String dataSourceId, @Nullable String schemaKey) {
+        return ReadAction.compute(() -> {
+            DbDataSource dbDs = findDbDataSource(dataSourceId);
+            if (dbDs == null) {
+                return List.of();
+            }
+            List<DasNamespace> targetNamespaces = resolveTargetNamespaces(dbDs, schemaKey);
+            if (targetNamespaces.isEmpty()) {
+                return List.of();
+            }
+            List<TableDescriptor> out = new ArrayList<>();
+            Set<String> seen = new LinkedHashSet<>();
+            for (DasNamespace ns : targetNamespaces) {
+                String schemaDisplay = buildSchemaDisplayName(ns);
+                collectTableChildren(ns, ObjectKind.TABLE, "TABLE", schemaDisplay, seen, out);
+                if (out.size() >= MAX_COMPLETION_TABLES) {
+                    break;
+                }
+                collectTableChildren(ns, ObjectKind.VIEW, "VIEW", schemaDisplay, seen, out);
+                if (out.size() >= MAX_COMPLETION_TABLES) {
+                    break;
+                }
+            }
+            out.sort(Comparator.comparing(TableDescriptor::name, String.CASE_INSENSITIVE_ORDER));
+            return out;
+        });
+    }
+
+    @Override
+    public @NotNull List<ColumnDescriptor> listColumns(@NotNull String dataSourceId,
+                                                       @Nullable String schemaKey,
+                                                       @NotNull String tableName) {
+        if (tableName == null || tableName.isBlank()) {
+            return List.of();
+        }
+        String cleanTable = tableName.trim();
+        return ReadAction.compute(() -> {
+            DbDataSource dbDs = findDbDataSource(dataSourceId);
+            if (dbDs == null) {
+                return List.of();
+            }
+            DasTable table = resolveTableObject(dbDs, schemaKey, cleanTable);
+            if (table == null) {
+                return List.of();
+            }
+            Set<String> pkCols = collectPrimaryKeyColumns(table);
+            JBIterable<? extends DasColumn> cols = DasUtil.getColumns(table);
+            if (cols == null) {
+                return List.of();
+            }
+            String resolvedTableName = table.getName() != null ? table.getName() : cleanTable;
+            List<ColumnDescriptor> out = new ArrayList<>();
+            for (DasColumn col : cols) {
+                if (col == null || col.getName() == null || col.getName().isBlank()) {
+                    continue;
+                }
+                String colName = col.getName();
+                String dataType = formatDasColumnType(col);
+                boolean nullable = !col.isNotNull();
+                boolean primaryKey = pkCols.contains(colName.toLowerCase(Locale.ROOT));
+                boolean autoGenerated = false;
+                try {
+                    autoGenerated = DasUtil.isAutoGenerated(col);
+                } catch (RuntimeException ignored) {
+                }
+                String comment = trimToNull(col.getComment());
+                out.add(new ColumnDescriptor(colName, resolvedTableName, dataType, nullable, primaryKey, autoGenerated, comment));
+            }
+            return out;
+        });
+    }
+
+    @Override
+    public @NotNull List<RoutineDescriptor> listRoutines(@NotNull String dataSourceId, @Nullable String schemaKey) {
+        return ReadAction.compute(() -> {
+            DbDataSource dbDs = findDbDataSource(dataSourceId);
+            if (dbDs == null) {
+                return List.of();
+            }
+            List<DasNamespace> targetNamespaces = resolveTargetNamespaces(dbDs, schemaKey);
+            if (targetNamespaces.isEmpty()) {
+                return List.of();
+            }
+            List<RoutineDescriptor> out = new ArrayList<>();
+            Set<String> seen = new LinkedHashSet<>();
+            for (DasNamespace ns : targetNamespaces) {
+                String schemaDisplay = buildSchemaDisplayName(ns);
+                try {
+                    JBIterable<? extends DasObject> routines = ns.getDasChildren(ObjectKind.ROUTINE);
+                    if (routines == null) {
+                        continue;
+                    }
+                    for (DasObject obj : routines) {
+                        if (obj == null || obj.getName() == null || obj.getName().isBlank()) {
+                            continue;
+                        }
+                        String name = obj.getName();
+                        String dedupKey = schemaDisplay.toLowerCase(Locale.ROOT) + "." + name.toLowerCase(Locale.ROOT);
+                        if (seen.add(dedupKey)) {
+                            out.add(new RoutineDescriptor(name, trimToNull(schemaDisplay), "ROUTINE", trimToNull(invokeStringGetter(obj, "getComment"))));
+                            if (out.size() >= MAX_COMPLETION_ROUTINES) {
+                                return out;
+                            }
+                        }
+                    }
+                } catch (RuntimeException ex) {
+                    LOG.debug("Failed to enumerate routines in schema " + schemaDisplay, ex);
+                }
+            }
+            out.sort(Comparator.comparing(RoutineDescriptor::name, String.CASE_INSENSITIVE_ORDER));
+            return out;
+        });
+    }
+
+    private @NotNull List<DasNamespace> resolveTargetNamespaces(@NotNull DbDataSource dbDs, @Nullable String schemaKey) {
+        if (schemaKey != null && !schemaKey.isBlank()) {
+            DasNamespace explicit = findNamespace(dbDs, schemaKey);
+            return explicit != null ? List.of(explicit) : List.of();
+        }
+        LocalDataSource local = DbImplUtilCore.getLocalDataSource(dbDs);
+        if (local != null && local.getUrl() != null) {
+            JdbcUrlParser.ParsedJdbcUrl parsed = JdbcUrlParser.parse(local.getUrl());
+            if (parsed != null) {
+                String urlDb = parsed.schema() != null && !parsed.schema().isBlank()
+                    ? parsed.schema()
+                    : parsed.database();
+                if (urlDb != null && !urlDb.isBlank()) {
+                    DasNamespace fromUrl = findNamespace(dbDs, urlDb);
+                    if (fromUrl != null) {
+                        return List.of(fromUrl);
+                    }
+                }
+            }
+        }
+        List<DasNamespace> all = collectNamespaceObjects(dbDs, local);
+        List<DasNamespace> nonSystem = new ArrayList<>();
+        for (DasNamespace ns : all) {
+            String display = buildSchemaDisplayName(ns);
+            if (!display.isBlank() && !DataSourceRanker.isSystemSchema(display)) {
+                nonSystem.add(ns);
+                if (nonSystem.size() >= MAX_FALLBACK_NAMESPACES) {
+                    break;
+                }
+            }
+        }
+        if (!nonSystem.isEmpty()) {
+            return nonSystem;
+        }
+        return all.size() <= MAX_FALLBACK_NAMESPACES ? all : all.subList(0, MAX_FALLBACK_NAMESPACES);
+    }
+
+    private static void collectTableChildren(@NotNull DasNamespace ns,
+                                             @NotNull ObjectKind kind,
+                                             @NotNull String kindLabel,
+                                             @NotNull String schemaDisplay,
+                                             @NotNull Set<String> seen,
+                                             @NotNull List<TableDescriptor> out) {
+        try {
+            JBIterable<? extends DasObject> children = ns.getDasChildren(kind);
+            if (children == null) {
+                return;
+            }
+            for (DasObject obj : children) {
+                if (!(obj instanceof DasTable table)) {
+                    continue;
+                }
+                String name = table.getName();
+                if (name == null || name.isBlank()) {
+                    continue;
+                }
+                String dedupKey = schemaDisplay.toLowerCase(Locale.ROOT) + "." + name.toLowerCase(Locale.ROOT);
+                if (seen.add(dedupKey)) {
+                    out.add(new TableDescriptor(name, trimToNull(schemaDisplay), kindLabel, trimToNull(table.getComment())));
+                    if (out.size() >= MAX_COMPLETION_TABLES) {
+                        return;
+                    }
+                }
+            }
+        } catch (RuntimeException ex) {
+            LOG.debug("Failed to enumerate " + kindLabel + " objects in schema " + schemaDisplay, ex);
+        }
+    }
+
+    private @Nullable DasTable resolveTableObject(@NotNull DbDataSource dbDs,
+                                                  @Nullable String schemaKey,
+                                                  @NotNull String tableName) {
+        List<DasNamespace> namespaces = resolveTargetNamespaces(dbDs, schemaKey);
+        for (DasNamespace ns : namespaces) {
+            DasTable found = findTableInNamespace(ns, tableName);
+            if (found != null) {
+                return found;
+            }
+        }
+        if (schemaKey == null || schemaKey.isBlank()) {
+            LocalDataSource local = DbImplUtilCore.getLocalDataSource(dbDs);
+            for (DasNamespace ns : collectNamespaceObjects(dbDs, local)) {
+                DasTable found = findTableInNamespace(ns, tableName);
+                if (found != null) {
+                    return found;
+                }
+            }
+        }
+        return null;
+    }
+
+    private static @Nullable DasTable findTableInNamespace(@NotNull DasNamespace ns, @NotNull String tableName) {
+        DasTable table = findChildCaseInsensitive(ns, ObjectKind.TABLE, tableName);
+        if (table != null) {
+            return table;
+        }
+        return findChildCaseInsensitive(ns, ObjectKind.VIEW, tableName);
+    }
+
+    private static @Nullable DasTable findChildCaseInsensitive(@NotNull DasNamespace ns,
+                                                               @NotNull ObjectKind kind,
+                                                               @NotNull String tableName) {
+        try {
+            DasTable exact = DasUtil.findChild(ns, DasTable.class, kind, tableName);
+            if (exact != null) {
+                return exact;
+            }
+            String lower = tableName.toLowerCase(Locale.ROOT);
+            if (!lower.equals(tableName)) {
+                DasTable byLower = DasUtil.findChild(ns, DasTable.class, kind, lower);
+                if (byLower != null) {
+                    return byLower;
+                }
+            }
+            String upper = tableName.toUpperCase(Locale.ROOT);
+            if (!upper.equals(tableName)) {
+                DasTable byUpper = DasUtil.findChild(ns, DasTable.class, kind, upper);
+                if (byUpper != null) {
+                    return byUpper;
+                }
+            }
+            JBIterable<? extends DasObject> children = ns.getDasChildren(kind);
+            if (children != null) {
+                for (DasObject obj : children) {
+                    if (obj instanceof DasTable t && t.getName() != null && tableName.equalsIgnoreCase(t.getName())) {
+                        return t;
+                    }
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return null;
+    }
+
+    private static @NotNull Set<String> collectPrimaryKeyColumns(@NotNull DasTable table) {
+        Set<String> pkCols = new LinkedHashSet<>();
+        try {
+            DasTableKey pk = DasUtil.getPrimaryKey(table);
+            if (pk == null) {
+                return pkCols;
+            }
+            MultiRef<? extends DasTypedObject> ref = pk.getColumnsRef();
+            if (ref == null) {
+                return pkCols;
+            }
+            MultiRef.It<? extends DasTypedObject> it = ref.iterate();
+            while (it != null && it.hasNext()) {
+                String colName = it.next();
+                if (colName != null && !colName.isBlank()) {
+                    pkCols.add(colName.toLowerCase(Locale.ROOT));
+                }
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return pkCols;
+    }
+
+    private static @NotNull String formatDasColumnType(@NotNull DasColumn col) {
+        try {
+            if (col.getDasType() == null) {
+                return "";
+            }
+            DataType dt = col.getDasType().toDataType();
+            if (dt == null || dt.typeName == null || dt.typeName.isBlank()) {
+                return "";
+            }
+            StringBuilder sb = new StringBuilder(dt.typeName);
+            int len = dt.getLength();
+            int scale = dt.getScale();
+            if (len > 0) {
+                sb.append('(').append(len);
+                if (scale > 0) {
+                    sb.append(',').append(scale);
+                }
+                sb.append(')');
+            }
+            return sb.toString();
+        } catch (RuntimeException ignored) {
+            return "";
+        }
+    }
+
+    private static @Nullable String invokeStringGetter(@NotNull Object target, @NotNull String methodName) {
+        try {
+            Object res = target.getClass().getMethod(methodName).invoke(target);
+            return res instanceof String s ? s : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static @Nullable String trimToNull(@Nullable String s) {
+        if (s == null) {
+            return null;
+        }
+        String trimmed = s.trim();
+        return trimmed.isEmpty() ? null : trimmed;
     }
 
     @Override
@@ -276,6 +611,10 @@ public final class DatabasePluginSqlExecutionBridge implements SqlExecutionBridg
         if (local == null) {
             return null;
         }
+        return detectDialectKey(local);
+    }
+
+    private static @Nullable String detectDialectKey(@NotNull LocalDataSource local) {
         Dbms dbms = local.getDbms();
         if (dbms != null) {
             if (dbms.isMysql()) {
@@ -346,26 +685,67 @@ public final class DatabasePluginSqlExecutionBridge implements SqlExecutionBridg
             if (lower.contains(":h2:")) {
                 return "h2";
             }
+            if (lower.contains(":clickhouse")) {
+                return "clickhouse";
+            }
         }
         return null;
+    }
+
+    private record ExecutionTarget(@Nullable LocalDataSource local,
+                                   @Nullable SearchPath searchPath,
+                                   @Nullable ObjectPath destination,
+                                   @Nullable String dialectKey,
+                                   @Nullable String namespaceName,
+                                   @Nullable String parentNamespaceName,
+                                   @Nullable String errorMessage) {
+    }
+
+    private @NotNull ExecutionTarget resolveExecutionTarget(@NotNull String dataSourceId,
+                                                            @Nullable String schemaKey) {
+        DbDataSource dbDs = findDbDataSource(dataSourceId);
+        if (dbDs == null) {
+            return new ExecutionTarget(null, null, null, null, null, null, "Data source not found: " + dataSourceId);
+        }
+        LocalDataSource local = DbImplUtilCore.getLocalDataSource(dbDs);
+        if (local == null) {
+            return new ExecutionTarget(null, null, null, null, null, null, "Selected data source is not a JDBC local data source.");
+        }
+        DasNamespace selectedNs = findNamespace(dbDs, schemaKey);
+        SearchPath searchPath = selectedNs != null ? DbImplUtilCore.getSearchPath(dbDs, selectedNs) : null;
+        ObjectPath destination = searchPath != null ? searchPath.getCurrent() : null;
+        String namespaceName = selectedNs != null ? selectedNs.getName() : null;
+        String parentNamespaceName = null;
+        if (selectedNs != null) {
+            DasObject parent = selectedNs.getDasParent();
+            if (parent instanceof DasNamespace parentNs) {
+                parentNamespaceName = parentNs.getName();
+            }
+        }
+        return new ExecutionTarget(
+            local,
+            searchPath,
+            destination,
+            detectDialectKey(local),
+            namespaceName,
+            parentNamespaceName,
+            null
+        );
     }
 
     @Override
     public @NotNull SqlExecutionOutcome executeSql(@NotNull SqlExecutionRequest request,
                                                    @Nullable Consumer<Runnable> cancelHookRegistrar) {
         long startNs = System.nanoTime();
-        DbDataSource dbDs = findDbDataSource(request.dataSourceId());
-        if (dbDs == null) {
-            return SqlExecutionOutcome.failure("Data source not found: " + request.dataSourceId(), elapsedMs(startNs));
-        }
-        LocalDataSource local = DbImplUtilCore.getLocalDataSource(dbDs);
-        if (local == null) {
-            return SqlExecutionOutcome.failure("Selected data source is not a JDBC local data source.", elapsedMs(startNs));
+        ExecutionTarget target = ReadAction.compute(() -> resolveExecutionTarget(request.dataSourceId(), request.schemaKey()));
+        if (target.errorMessage() != null || target.local() == null) {
+            String err = target.errorMessage() != null ? target.errorMessage() : "Data source unavailable.";
+            return SqlExecutionOutcome.failure(err, elapsedMs(startNs));
         }
 
-        DasNamespace selectedNs = findNamespace(dbDs, request.schemaKey());
-        SearchPath searchPath = selectedNs != null ? DbImplUtilCore.getSearchPath(dbDs, selectedNs) : null;
-        ObjectPath destination = searchPath != null ? searchPath.getCurrent() : null;
+        LocalDataSource local = target.local();
+        SearchPath searchPath = target.searchPath();
+        ObjectPath destination = target.destination();
 
         DatabaseConnectionManager.Builder builder = DatabaseConnectionManager.getInstance()
             .build(project, local)
@@ -383,13 +763,14 @@ public final class DatabasePluginSqlExecutionBridge implements SqlExecutionBridg
                 try {
                     DbImplUtil.switchSchemaThroughJdbc(searchPath, dbConn, local);
                 } catch (SQLException | RuntimeException ex) {
-                    LOG.debug("Schema switch skipped/failed for " + request.schemaKey(), ex);
+                    LOG.debug("IDE JDBC schema switch skipped/failed for " + request.schemaKey(), ex);
                 }
             }
             RemoteConnection remoteConn = dbConn.getRemoteConnection();
             if (remoteConn == null) {
                 return SqlExecutionOutcome.failure("Remote JDBC connection is unavailable.", elapsedMs(startNs));
             }
+            applyExplicitSchemaSwitch(remoteConn, target, request.schemaKey());
             RemoteStatement stmt = remoteConn.createStatement();
             if (cancelHookRegistrar != null) {
                 cancelHookRegistrar.accept(() -> {
@@ -415,7 +796,8 @@ public final class DatabasePluginSqlExecutionBridge implements SqlExecutionBridg
                         return SqlExecutionOutcome.resultSet(List.of(), List.of(), List.of(), false, elapsedMs(startNs));
                     }
                     try {
-                        return readResultSet(rs, maxRows, startNs);
+                        String dialectId = suggestFormatterDialect(request.dataSourceId());
+                        return readResultSet(rs, maxRows, startNs, request.dataSourceId(), request.schemaKey(), request.sql(), dialectId);
                     } finally {
                         try {
                             rs.close();
@@ -437,6 +819,36 @@ public final class DatabasePluginSqlExecutionBridge implements SqlExecutionBridg
         }
     }
 
+    private static void applyExplicitSchemaSwitch(@NotNull RemoteConnection remoteConn,
+                                                  @NotNull ExecutionTarget target,
+                                                  @Nullable String schemaKey) {
+        List<String> switchStatements = SqlSchemaSwitchPlanner.buildSwitchStatements(
+            target.dialectKey(),
+            schemaKey,
+            target.namespaceName(),
+            target.parentNamespaceName()
+        );
+        if (switchStatements.isEmpty()) {
+            return;
+        }
+        for (String switchSql : switchStatements) {
+            RemoteStatement switchStmt = null;
+            try {
+                switchStmt = remoteConn.createStatement();
+                switchStmt.execute(switchSql);
+            } catch (SQLException | RemoteException | RuntimeException ex) {
+                LOG.warn("Failed to switch active schema/database using [" + switchSql + "]", ex);
+            } finally {
+                if (switchStmt != null) {
+                    try {
+                        switchStmt.close();
+                    } catch (Exception ignored) {
+                    }
+                }
+            }
+        }
+    }
+
     @Override
     public boolean openInConsole(@NotNull String dataSourceId,
                                  @Nullable String schemaKey,
@@ -453,13 +865,22 @@ public final class DatabasePluginSqlExecutionBridge implements SqlExecutionBridg
         return DbUIUtil.openInConsole(project, local, namespace, sql, false) != null;
     }
 
-    private static @NotNull SqlExecutionOutcome readResultSet(@NotNull RemoteResultSet rs,
-                                                              int maxRows,
-                                                              long startNs) throws RemoteException, SQLException {
+    private @NotNull SqlExecutionOutcome readResultSet(@NotNull RemoteResultSet rs,
+                                                       int maxRows,
+                                                       long startNs,
+                                                       @NotNull String dataSourceId,
+                                                       @Nullable String schemaKey,
+                                                       @NotNull String executedSql,
+                                                       @Nullable String dialectId) throws RemoteException, SQLException {
         RemoteResultSetMetaData meta = rs.getMetaData();
         int colCount = meta != null ? meta.getColumnCount() : 0;
         List<String> colNames = new ArrayList<>(colCount);
         List<String> colTypes = new ArrayList<>(colCount);
+        List<Integer> colJdbcTypes = new ArrayList<>(colCount);
+        List<String> colTableNames = new ArrayList<>(colCount);
+        Set<String> distinctTables = new LinkedHashSet<>();
+        String inferredSchema = null;
+
         for (int i = 1; i <= colCount; i++) {
             String label = meta.getColumnLabel(i);
             if (label == null || label.isBlank()) {
@@ -468,32 +889,187 @@ public final class DatabasePluginSqlExecutionBridge implements SqlExecutionBridg
             colNames.add(label != null ? label : ("col_" + i));
             String typeName = meta.getColumnTypeName(i);
             colTypes.add(typeName != null ? typeName : "");
+            colJdbcTypes.add(invokeMetaInt(meta, "getColumnType", i, java.sql.Types.OTHER));
+            String tableName = invokeMetaString(meta, "getTableName", i);
+            String normalizedTable = tableName != null ? tableName.trim() : "";
+            colTableNames.add(normalizedTable);
+            if (!normalizedTable.isEmpty()) {
+                distinctTables.add(normalizedTable);
+            }
+            if (inferredSchema == null) {
+                String colSchema = invokeMetaString(meta, "getSchemaName", i);
+                if (colSchema != null && !colSchema.isBlank()) {
+                    inferredSchema = colSchema.trim();
+                }
+            }
         }
 
-        List<List<String>> rows = new ArrayList<>();
+        String inferredTable = null;
+        if (distinctTables.size() == 1) {
+            inferredTable = distinctTables.iterator().next();
+        } else if (distinctTables.isEmpty()) {
+            List<SqlTableReferenceExtractor.SqlTableRef> refs = SqlTableReferenceExtractor.extractFromRawText(executedSql);
+            if (refs.size() == 1) {
+                inferredTable = refs.get(0).tableName();
+                if (inferredSchema == null && refs.get(0).schemaQualifier() != null && !refs.get(0).schemaQualifier().isBlank()) {
+                    inferredSchema = refs.get(0).schemaQualifier();
+                }
+            }
+        }
+        if (inferredSchema == null && schemaKey != null && !schemaKey.isBlank()) {
+            inferredSchema = schemaKey.trim();
+        }
+
+        List<Boolean> colComputed = new ArrayList<>(colCount);
+        List<Boolean> colGenerated = new ArrayList<>(colCount);
+        populateComputedAndGeneratedFlags(dataSourceId, inferredSchema, colNames, colTableNames, colComputed, colGenerated);
+
+        List<List<String>> displayRows = new ArrayList<>();
+        List<List<Object>> rawRows = new ArrayList<>();
         boolean truncated = false;
         while (rs.next()) {
-            if (maxRows > 0 && rows.size() >= maxRows) {
+            if (maxRows > 0 && displayRows.size() >= maxRows) {
                 truncated = true;
                 break;
             }
-            List<String> row = new ArrayList<>(colCount);
+            List<String> displayRow = new ArrayList<>(colCount);
+            List<Object> rawRow = new ArrayList<>(colCount);
             for (int i = 1; i <= colCount; i++) {
-                row.add(formatCellValue(rs, i));
+                Object safeRaw = readSafeRawValue(rs, i);
+                rawRow.add(safeRaw);
+                displayRow.add(formatRawCellValue(safeRaw));
             }
-            rows.add(row);
+            displayRows.add(displayRow);
+            rawRows.add(rawRow);
         }
-        return SqlExecutionOutcome.resultSet(colNames, colTypes, rows, truncated, elapsedMs(startNs));
+        return SqlExecutionOutcome.resultSetRich(
+            colNames, colTypes, displayRows, truncated, elapsedMs(startNs),
+            colJdbcTypes, colTableNames, colComputed, colGenerated, rawRows,
+            inferredTable, inferredSchema, dialectId
+        );
     }
 
-    private static @Nullable String formatCellValue(@NotNull RemoteResultSet rs, int colIndex) {
+    private void populateComputedAndGeneratedFlags(@NotNull String dataSourceId,
+                                                   @Nullable String schemaKey,
+                                                   @NotNull List<String> colNames,
+                                                   @NotNull List<String> colTableNames,
+                                                   @NotNull List<Boolean> colComputed,
+                                                   @NotNull List<Boolean> colGenerated) {
+        int colCount = colNames.size();
+        for (int i = 0; i < colCount; i++) {
+            colComputed.add(false);
+            colGenerated.add(false);
+        }
+        if (colCount == 0 || schemaKey == null || schemaKey.isBlank()) {
+            return;
+        }
+        try {
+            ReadAction.run(() -> {
+                DbDataSource dbDs = findDbDataSource(dataSourceId);
+                if (dbDs == null) {
+                    return;
+                }
+                DasObject nsObj = findNamespace(dbDs, schemaKey);
+                if (!(nsObj instanceof DasNamespace ns)) {
+                    return;
+                }
+                Map<String, Map<String, boolean[]>> cache = new LinkedHashMap<>();
+                for (int i = 0; i < colCount; i++) {
+                    String tbl = colTableNames.get(i);
+                    if (tbl == null || tbl.isBlank()) {
+                        continue;
+                    }
+                    Map<String, boolean[]> flagsByCol = cache.computeIfAbsent(tbl, t -> readTableColumnFlags(ns, t));
+                    boolean[] flags = flagsByCol.get(colNames.get(i).toLowerCase(Locale.ROOT));
+                    if (flags != null) {
+                        colComputed.set(i, flags[0]);
+                        colGenerated.set(i, flags[1]);
+                    }
+                }
+            });
+        } catch (Throwable ignored) {
+            // Optional metadata enrichment; never fail query execution
+        }
+    }
+
+    private static @NotNull Map<String, boolean[]> readTableColumnFlags(@NotNull DasNamespace ns, @NotNull String tableName) {
+        Map<String, boolean[]> out = new LinkedHashMap<>();
+        try {
+            DasTable table = DasUtil.findChild(ns, DasTable.class, ObjectKind.TABLE, tableName);
+            if (table == null) {
+                table = DasUtil.findChild(ns, DasTable.class, ObjectKind.TABLE, tableName.toLowerCase(Locale.ROOT));
+            }
+            if (table == null) {
+                return out;
+            }
+            JBIterable<?> cols = DasUtil.getColumns(table);
+            if (cols == null) {
+                return out;
+            }
+            for (Object colObj : cols) {
+                if (!(colObj instanceof DasObject dasCol)) {
+                    continue;
+                }
+                String name = dasCol.getName();
+                if (name == null || name.isBlank()) {
+                    continue;
+                }
+                boolean computed = invokeBooleanFlag(colObj, "isComputed");
+                boolean generated = invokeBooleanFlag(colObj, "isGenerated")
+                    || invokeBooleanFlag(colObj, "isAutoGenerated");
+                out.put(name.toLowerCase(Locale.ROOT), new boolean[]{computed, generated});
+            }
+        } catch (Throwable ignored) {
+        }
+        return out;
+    }
+
+    private static boolean invokeBooleanFlag(@NotNull Object target, @NotNull String methodName) {
+        try {
+            Object res = target.getClass().getMethod(methodName).invoke(target);
+            return Boolean.TRUE.equals(res);
+        } catch (Throwable ignored) {
+            return false;
+        }
+    }
+
+    private static @Nullable String invokeMetaString(@NotNull RemoteResultSetMetaData meta,
+                                                     @NotNull String methodName,
+                                                     int colIndex) {
+        try {
+            Object res = meta.getClass().getMethod(methodName, int.class).invoke(meta, colIndex);
+            return res instanceof String s ? s : null;
+        } catch (Throwable ignored) {
+            return null;
+        }
+    }
+
+    private static int invokeMetaInt(@NotNull RemoteResultSetMetaData meta,
+                                     @NotNull String methodName,
+                                     int colIndex,
+                                     int fallback) {
+        try {
+            Object res = meta.getClass().getMethod(methodName, int.class).invoke(meta, colIndex);
+            return res instanceof Number n ? n.intValue() : fallback;
+        } catch (Throwable ignored) {
+            return fallback;
+        }
+    }
+
+    private static @Nullable Object readSafeRawValue(@NotNull RemoteResultSet rs, int colIndex) {
         try {
             Object val = rs.getObject(colIndex);
             if (val == null) {
                 return null;
             }
-            if (val instanceof byte[] bytes) {
-                return formatBytesPreview(bytes);
+            if (val instanceof Number
+                || val instanceof Boolean
+                || val instanceof String
+                || val instanceof byte[]
+                || val instanceof java.util.Date
+                || val instanceof java.time.temporal.Temporal
+                || val instanceof java.util.UUID) {
+                return val;
             }
             return String.valueOf(val);
         } catch (Throwable ex) {
@@ -503,6 +1079,19 @@ public final class DatabasePluginSqlExecutionBridge implements SqlExecutionBridg
                 return "<error: " + ex.getMessage() + ">";
             }
         }
+    }
+
+    private static @Nullable String formatRawCellValue(@Nullable Object val) {
+        if (val == null) {
+            return null;
+        }
+        if (val instanceof byte[] bytes) {
+            return formatBytesPreview(bytes);
+        }
+        if (val instanceof java.math.BigDecimal bd) {
+            return bd.toPlainString();
+        }
+        return String.valueOf(val);
     }
 
     private static @NotNull String formatBytesPreview(byte[] bytes) {
@@ -532,37 +1121,42 @@ public final class DatabasePluginSqlExecutionBridge implements SqlExecutionBridg
         return null;
     }
 
-    private static @Nullable DasNamespace findNamespace(@NotNull DbDataSource dbDs, @Nullable String schemaKey) {
+    private @Nullable DasNamespace findNamespace(@NotNull DbDataSource dbDs, @Nullable String schemaKey) {
         if (schemaKey == null || schemaKey.isBlank()) {
             return null;
         }
+        String targetKey = schemaKey.trim();
+        LocalDataSource local = DbImplUtilCore.getLocalDataSource(dbDs);
+        List<DasNamespace> candidates = new ArrayList<>();
+        candidates.addAll(collectNamespaceObjects(dbDs, local));
         try {
-            JBIterable<? extends DasNamespace> iterable = DasUtil.getSchemas(dbDs);
-            if (iterable != null) {
-                for (DasNamespace ns : iterable) {
-                    if (ns != null && schemaKey.equals(buildSchemaDisplayName(ns))) {
-                        return ns;
+            JBIterable<? extends DasNamespace> allSchemas = DasUtil.getSchemas(dbDs);
+            if (allSchemas != null) {
+                for (DasNamespace ns : allSchemas) {
+                    if (ns != null && ns.getName() != null && !ns.getName().isBlank()) {
+                        candidates.add(ns);
                     }
                 }
             }
-        } catch (RuntimeException ignored) {
+        } catch (RuntimeException ex) {
+            LOG.debug("Failed to enumerate all schemas for datasource " + dbDs.getName(), ex);
         }
-        try {
-            LocalDataSource local = DbImplUtilCore.getLocalDataSource(dbDs);
-            TreePattern scope = local != null ? local.getIntrospectionScope() : null;
-            if (scope != null) {
-                JBIterable<? extends DasNamespace> visible = DbImplUtilCore.getNamespaces(dbDs, scope);
-                if (visible != null) {
-                    for (DasNamespace ns : visible) {
-                        if (ns != null && schemaKey.equals(buildSchemaDisplayName(ns))) {
-                            return ns;
-                        }
-                    }
-                }
+
+        DasNamespace caseInsensitiveMatch = null;
+        DasNamespace leafNameMatch = null;
+        for (DasNamespace ns : candidates) {
+            String display = buildSchemaDisplayName(ns);
+            if (targetKey.equals(display)) {
+                return ns;
             }
-        } catch (RuntimeException ignored) {
+            if (caseInsensitiveMatch == null && targetKey.equalsIgnoreCase(display)) {
+                caseInsensitiveMatch = ns;
+            }
+            if (leafNameMatch == null && ns.getName() != null && targetKey.equalsIgnoreCase(ns.getName())) {
+                leafNameMatch = ns;
+            }
         }
-        return null;
+        return caseInsensitiveMatch != null ? caseInsensitiveMatch : leafNameMatch;
     }
 
     private static @NotNull String buildSchemaDisplayName(@NotNull DasNamespace ns) {
