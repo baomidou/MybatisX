@@ -80,6 +80,11 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
      */
     private SqlFormatterSettingsState sqlFormatter;
     /**
+     * 查询结果提取器（自定义 Groovy / CSV 复制规则）配置。
+     * 当存在 DataGrip / Database 插件时默认保持 {@code null}，不自动初始化独立配置。
+     */
+    private DataExtractorSettingsState dataExtractor;
+    /**
      * @deprecated Unified into {@code sqlFormatter.annotationSqlStyle}; kept for XML migration compatibility.
      */
     private Boolean useJdk17TextBlock;
@@ -247,6 +252,17 @@ public class MybatisXSettings implements PersistentStateComponent<MybatisXSettin
             sqlFormatter = new SqlFormatterSettingsState();
         }
         return sqlFormatter;
+    }
+
+    public @Nullable DataExtractorSettingsState getDataExtractor() {
+        return dataExtractor;
+    }
+
+    public @NotNull DataExtractorSettingsState getOrCreateDataExtractor() {
+        if (dataExtractor == null) {
+            dataExtractor = new DataExtractorSettingsState();
+        }
+        return dataExtractor;
     }
 
     @Nullable

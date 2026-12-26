@@ -1,0 +1,55 @@
+package com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor;
+
+import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
+
+import java.nio.file.Path;
+
+/**
+ * Descriptor for a selectable data extractor shown in the query result toolbar dropdown.
+ */
+public record ExtractorDescriptor(
+    @NotNull String id,
+    @NotNull String displayName,
+    @NotNull Kind kind,
+    @NotNull Source source,
+    @Nullable CsvFormatSpec csvFormat,
+    @Nullable Path scriptPath,
+    boolean available,
+    @Nullable String unavailableReason
+) {
+    public static final String ID_BUILTIN_SQL_INSERT = "builtin:sql_insert";
+    public static final String ID_BUILTIN_SQL_UPDATE = "builtin:sql_update";
+    public static final String ID_BUILTIN_WHERE_CLAUSE = "builtin:where_clause";
+
+    public enum Kind {
+        BUILTIN_SQL_INSERT,
+        BUILTIN_SQL_UPDATE,
+        BUILTIN_WHERE_CLAUSE,
+        CSV_FORMAT,
+        GROOVY_SCRIPT,
+        JS_SCRIPT
+    }
+
+    public enum Source {
+        BUILTIN,
+        DATAGRIP,
+        MYBATISX
+    }
+
+    public static @NotNull String csvId(@NotNull String formatId) {
+        return "csv:" + formatId;
+    }
+
+    public static @NotNull String scriptId(@NotNull Source source, @NotNull String fileName) {
+        return "script:" + source.name().toLowerCase(java.util.Locale.ROOT) + ":" + fileName;
+    }
+
+    public boolean isScript() {
+        return kind == Kind.GROOVY_SCRIPT || kind == Kind.JS_SCRIPT;
+    }
+
+    public boolean isCsv() {
+        return kind == Kind.CSV_FORMAT;
+    }
+}
