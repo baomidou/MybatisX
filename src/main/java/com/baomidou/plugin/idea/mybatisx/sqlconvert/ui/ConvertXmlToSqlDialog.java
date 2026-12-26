@@ -17,6 +17,9 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.MybatisXmlSqlConverte
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.SqlExecutionSafetyClassifier;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.SqlVariableExtractor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.SqlVariableSessionStore;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.DataSourceRanker;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.XmlDataSourceContext;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.XmlDataSourceContextResolver;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlConversionResult;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlStatementSource;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableSpec;
@@ -102,6 +105,7 @@ import java.util.ArrayList;
 import java.util.EventObject;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.atomic.AtomicLong;
@@ -169,6 +173,8 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     private @Nullable JButton openConsoleButton;
     private @Nullable JPanel noDataSourceBanner;
     private boolean updatingDataSourceCombos;
+    private @Nullable XmlDataSourceContext dataSourceContext;
+    private @Nullable DataSourceRanker.RankResult lastRankResult;
 
     // Variables table
     private final VariableTableModel variableTableModel;
@@ -399,7 +405,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
 
         dataSourceSelector = new DataSourceTreeSelector((ds, schemaKey) -> {
             if (!updatingDataSourceCombos) {
-                onDataSourceSelected(ds, schemaKey);
+                onDataSourceSelected(ds, schemaKey, true);
             }
         });
         dataSourceSelector.setMinimumAndPreferredWidth(JBUI.scale(220));
@@ -423,7 +429,12 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             if (!updatingDataSourceCombos) {
                 SchemaDescriptor selected = (SchemaDescriptor) schemaCombo.getSelectedItem();
                 String key = selected != null ? selected.key() : "";
-                SqlVariableSessionStore.setLastSchemaKey(project, key);
+                DataSourceDescriptor currentDs = dataSourceSelector != null ? dataSourceSelector.getSelectedDataSource() : null;
+                if (currentDs != null) {
+                    SqlVariableSessionStore.setLastSchemaKey(project, currentScopeKey(), currentDs.id(), key);
+                } else {
+                    SqlVariableSessionStore.setLastSchemaKey(project, key);
+                }
                 if (dataSourceSelector != null) {
                     dataSourceSelector.setSelectedSchemaKey(key);
                 }
@@ -1009,30 +1020,57 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         if (dbBridge == null || dataSourceSelector == null || schemaCombo == null) {
             return;
         }
-        List<DataSourceDescriptor> dataSources = ReadAction.compute(dbBridge::listDataSources);
-        DataSourceDescriptor currentDs = dataSourceSelector.getSelectedDataSource();
-        String preferredId = isInitialLoad
-            ? SqlVariableSessionStore.getLastDataSourceId(project)
-            : (currentDs != null ? currentDs.id() : null);
-        SchemaDescriptor currentSchema = (SchemaDescriptor) schemaCombo.getSelectedItem();
-        String preferredSchemaKey = isInitialLoad
-            ? SqlVariableSessionStore.getLastSchemaKey(project)
-            : (currentSchema != null && !currentSchema.key().isBlank() ? currentSchema.key() : null);
+        XmlDataSourceContext context = ReadAction.compute(
+            () -> XmlDataSourceContextResolver.resolve(project, sourceFile, source)
+        );
+        this.dataSourceContext = context;
+        String scopeKey = context.getScopeKey();
 
-        DataSourceDescriptor selected = null;
-        for (DataSourceDescriptor ds : dataSources) {
-            if (Objects.equals(ds.id(), preferredId)) {
-                selected = ds;
-                break;
+        List<DataSourceDescriptor> rawDataSources = ReadAction.compute(dbBridge::listDataSources);
+        Map<String, Map<String, Integer>> tableHits = context.getReferencedTableNames().isEmpty()
+            ? Map.of()
+            : ReadAction.compute(() -> dbBridge.matchTablesByDataSource(context.getReferencedTableNames()));
+
+        DataSourceDescriptor currentDs = dataSourceSelector.getSelectedDataSource();
+        SchemaDescriptor currentSchema = (SchemaDescriptor) schemaCombo.getSelectedItem();
+
+        String preferredId;
+        Map<String, String> savedSchemasByDs = new LinkedHashMap<>();
+        if (isInitialLoad) {
+            preferredId = SqlVariableSessionStore.getLastDataSourceId(project, scopeKey);
+            for (DataSourceDescriptor ds : rawDataSources) {
+                String savedSchema = SqlVariableSessionStore.getLastSchemaKey(project, scopeKey, ds.id());
+                if (savedSchema != null && !savedSchema.isBlank()) {
+                    savedSchemasByDs.put(ds.id(), savedSchema);
+                }
+            }
+        } else {
+            preferredId = currentDs != null ? currentDs.id() : null;
+            if (preferredId != null && currentSchema != null && !currentSchema.key().isBlank()) {
+                savedSchemasByDs.put(preferredId, currentSchema.key());
             }
         }
-        if (selected == null && !dataSources.isEmpty()) {
-            selected = dataSources.get(0);
-        }
+
+        String tagLower = source.getTagName().toLowerCase(Locale.ROOT);
+        boolean sqlIsMutating = "insert".equals(tagLower) || "update".equals(tagLower) || "delete".equals(tagLower);
+
+        DataSourceRanker.RankResult rankResult = DataSourceRanker.rank(
+            rawDataSources,
+            context,
+            tableHits,
+            preferredId,
+            savedSchemasByDs,
+            sqlIsMutating
+        );
+        this.lastRankResult = rankResult;
+
+        List<DataSourceDescriptor> dataSources = rankResult.rankedDataSources();
+        DataSourceDescriptor selected = rankResult.recommendedDataSource();
+        String recommendedSchemaKey = selected != null ? rankResult.getRecommendedSchema(selected.id()) : null;
 
         updatingDataSourceCombos = true;
         try {
-            dataSourceSelector.setDataSources(dataSources, selected, preferredSchemaKey);
+            dataSourceSelector.setDataSources(dataSources, selected, recommendedSchemaKey);
         } finally {
             updatingDataSourceCombos = false;
         }
@@ -1050,7 +1088,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         schemaCombo.setEnabled(hasDs);
 
         if (hasDs) {
-            onDataSourceSelected(selected, preferredSchemaKey);
+            onDataSourceSelected(selected, recommendedSchemaKey, false);
         } else {
             schemaCombo.setModel(new DefaultComboBoxModel<>(new SchemaDescriptor[]{
                 new SchemaDescriptor("", MybatisXBundle.message("sqlConvert.schema.default"))
@@ -1058,36 +1096,71 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         }
     }
 
-    private void onDataSourceSelected(@NotNull DataSourceDescriptor selected, @Nullable String explicitSchemaKey) {
+    private void onDataSourceSelected(@NotNull DataSourceDescriptor selected,
+                                      @Nullable String explicitSchemaKey,
+                                      boolean persistSelection) {
         if (dbBridge == null || dataSourceSelector == null || schemaCombo == null) {
             return;
         }
-        SqlVariableSessionStore.setLastDataSourceId(project, selected.id());
+        String scopeKey = currentScopeKey();
+        if (persistSelection) {
+            SqlVariableSessionStore.setLastDataSourceId(project, scopeKey, selected.id());
+        }
 
         List<SchemaDescriptor> schemas = !selected.schemas().isEmpty()
             ? selected.schemas()
             : ReadAction.compute(() -> dbBridge.listSchemas(selected.id()));
-        String targetSchemaKey = explicitSchemaKey != null
-            ? explicitSchemaKey
-            : SqlVariableSessionStore.getLastSchemaKey(project);
+
+        String targetSchemaKey;
+        if (explicitSchemaKey != null) {
+            targetSchemaKey = explicitSchemaKey;
+        } else {
+            String savedForDs = SqlVariableSessionStore.getLastSchemaKey(project, scopeKey, selected.id());
+            if (savedForDs != null && !savedForDs.isBlank()) {
+                targetSchemaKey = savedForDs;
+            } else {
+                targetSchemaKey = lastRankResult != null ? lastRankResult.getRecommendedSchema(selected.id()) : null;
+            }
+        }
 
         updatingDataSourceCombos = true;
         try {
             DefaultComboBoxModel<SchemaDescriptor> schemaModel = new DefaultComboBoxModel<>();
             SchemaDescriptor defaultItem = new SchemaDescriptor("", MybatisXBundle.message("sqlConvert.schema.default"));
-            schemaModel.addElement(defaultItem);
-            SchemaDescriptor chosen = defaultItem;
+            SchemaDescriptor chosen = null;
+            SchemaDescriptor firstNonSystem = null;
+
+            // Place ranked schemas FIRST (highest likelihood at the top), and <Default> at the bottom.
             for (SchemaDescriptor s : schemas) {
                 schemaModel.addElement(s);
-                if (Objects.equals(s.key(), targetSchemaKey)) {
+                if (firstNonSystem == null && !DataSourceRanker.isSystemSchema(s.key())) {
+                    firstNonSystem = s;
+                }
+                if (targetSchemaKey != null && !targetSchemaKey.isBlank() && Objects.equals(s.key(), targetSchemaKey)) {
                     chosen = s;
                 }
             }
+            schemaModel.addElement(defaultItem);
+
+            if (chosen == null) {
+                if (explicitSchemaKey != null && explicitSchemaKey.isBlank()) {
+                    chosen = defaultItem;
+                } else if (schemas.size() == 1) {
+                    // Only 1 schema exists -> directly fill it in
+                    chosen = schemas.get(0);
+                } else if (firstNonSystem != null) {
+                    // Multiple schemas -> auto-select the highest-likelihood non-system schema
+                    chosen = firstNonSystem;
+                } else {
+                    chosen = defaultItem;
+                }
+            }
+
             schemaCombo.setModel(schemaModel);
             schemaCombo.setSelectedItem(chosen);
             String effectiveSchemaKey = chosen != null && !chosen.key().isBlank() ? chosen.key() : "";
-            if (explicitSchemaKey != null) {
-                SqlVariableSessionStore.setLastSchemaKey(project, effectiveSchemaKey);
+            if (persistSelection && explicitSchemaKey != null) {
+                SqlVariableSessionStore.setLastSchemaKey(project, scopeKey, selected.id(), effectiveSchemaKey);
             }
             dataSourceSelector.setSelectedSchemaKey(effectiveSchemaKey);
 
@@ -1110,6 +1183,14 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         if (!manuallyEdited) {
             regenerateSql(true);
         }
+    }
+
+    private @NotNull String currentScopeKey() {
+        if (dataSourceContext != null) {
+            return dataSourceContext.getScopeKey();
+        }
+        String basePath = project.getBasePath();
+        return basePath != null ? "project:" + basePath.toLowerCase(Locale.ROOT) : "project:__default__";
     }
 
     private void executeCurrentSql() {
@@ -1177,6 +1258,9 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
 
         SchemaDescriptor schema = schemaCombo != null ? (SchemaDescriptor) schemaCombo.getSelectedItem() : null;
         String schemaKey = schema != null && !schema.key().isBlank() ? schema.key() : null;
+        String scopeKey = currentScopeKey();
+        SqlVariableSessionStore.setLastDataSourceId(project, scopeKey, ds.id());
+        SqlVariableSessionStore.setLastSchemaKey(project, scopeKey, ds.id(), schemaKey != null ? schemaKey : "");
         Integer maxRowsObj = maxRowsCombo != null ? (Integer) maxRowsCombo.getSelectedItem() : 200;
         int maxRows = maxRowsObj != null ? maxRowsObj : 200;
 
@@ -1239,6 +1323,9 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         }
         SchemaDescriptor schema = schemaCombo != null ? (SchemaDescriptor) schemaCombo.getSelectedItem() : null;
         String schemaKey = schema != null && !schema.key().isBlank() ? schema.key() : null;
+        String scopeKey = currentScopeKey();
+        SqlVariableSessionStore.setLastDataSourceId(project, scopeKey, ds.id());
+        SqlVariableSessionStore.setLastSchemaKey(project, scopeKey, ds.id(), schemaKey != null ? schemaKey : "");
         String sql = getCurrentSqlText();
         boolean opened = dbBridge.openInConsole(ds.id(), schemaKey, sql);
         if (opened) {

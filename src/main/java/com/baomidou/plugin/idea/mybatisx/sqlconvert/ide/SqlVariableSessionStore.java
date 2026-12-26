@@ -18,6 +18,8 @@ public final class SqlVariableSessionStore {
     private static final int MAX_CACHED_STATEMENTS = 100;
     private static final String KEY_LAST_DATA_SOURCE = "mybatisx.sqlConvert.lastDataSourceId";
     private static final String KEY_LAST_SCHEMA = "mybatisx.sqlConvert.lastSchemaKey";
+    private static final String KEY_SCOPED_DATA_SOURCE_PREFIX = "mybatisx.sqlConvert.scopeDs.";
+    private static final String KEY_SCOPED_SCHEMA_PREFIX = "mybatisx.sqlConvert.scopeSchema.";
     private static final String KEY_FORMAT_SQL = "mybatisx.sqlConvert.formatSql";
     private static final String KEY_MAX_ROWS = "mybatisx.sqlConvert.maxRows";
 
@@ -69,6 +71,39 @@ public final class SqlVariableSessionStore {
 
     public static void setLastSchemaKey(@NotNull Project project, @Nullable String schemaKey) {
         PropertiesComponent.getInstance(project).setValue(KEY_LAST_SCHEMA, schemaKey);
+    }
+
+    public static @Nullable String getLastDataSourceId(@NotNull Project project, @NotNull String scopeKey) {
+        return PropertiesComponent.getInstance(project).getValue(scopedDsKey(scopeKey));
+    }
+
+    public static void setLastDataSourceId(@NotNull Project project,
+                                           @NotNull String scopeKey,
+                                           @Nullable String dataSourceId) {
+        PropertiesComponent.getInstance(project).setValue(scopedDsKey(scopeKey), dataSourceId);
+        PropertiesComponent.getInstance(project).setValue(KEY_LAST_DATA_SOURCE, dataSourceId);
+    }
+
+    public static @Nullable String getLastSchemaKey(@NotNull Project project,
+                                                    @NotNull String scopeKey,
+                                                    @NotNull String dataSourceId) {
+        return PropertiesComponent.getInstance(project).getValue(scopedSchemaKey(scopeKey, dataSourceId));
+    }
+
+    public static void setLastSchemaKey(@NotNull Project project,
+                                        @NotNull String scopeKey,
+                                        @NotNull String dataSourceId,
+                                        @Nullable String schemaKey) {
+        PropertiesComponent.getInstance(project).setValue(scopedSchemaKey(scopeKey, dataSourceId), schemaKey);
+        PropertiesComponent.getInstance(project).setValue(KEY_LAST_SCHEMA, schemaKey);
+    }
+
+    private static @NotNull String scopedDsKey(@NotNull String scopeKey) {
+        return KEY_SCOPED_DATA_SOURCE_PREFIX + Integer.toHexString(scopeKey.hashCode());
+    }
+
+    private static @NotNull String scopedSchemaKey(@NotNull String scopeKey, @NotNull String dataSourceId) {
+        return KEY_SCOPED_SCHEMA_PREFIX + Integer.toHexString((scopeKey + "::" + dataSourceId).hashCode());
     }
 
     public static boolean isFormatSqlEnabled(@NotNull Project project) {

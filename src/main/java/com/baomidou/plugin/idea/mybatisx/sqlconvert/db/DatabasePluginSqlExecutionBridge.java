@@ -1,11 +1,14 @@
 package com.baomidou.plugin.idea.mybatisx.sqlconvert.db;
 
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.JdbcUrlParser;
 import com.intellij.database.Dbms;
 import com.intellij.database.dataSource.DatabaseConnection;
 import com.intellij.database.dataSource.DatabaseConnectionManager;
 import com.intellij.database.dataSource.LocalDataSource;
 import com.intellij.database.model.DasNamespace;
 import com.intellij.database.model.DasObject;
+import com.intellij.database.model.DasTable;
+import com.intellij.database.model.ObjectKind;
 import com.intellij.database.psi.DbDataSource;
 import com.intellij.database.psi.DbPsiFacade;
 import com.intellij.database.remote.jdbc.RemoteConnection;
@@ -30,12 +33,15 @@ import org.jetbrains.annotations.Nullable;
 import java.rmi.RemoteException;
 import java.sql.SQLException;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Consumer;
 
 /**
@@ -98,32 +104,142 @@ public final class DatabasePluginSqlExecutionBridge implements SqlExecutionBridg
         return collectSchemas(dbDs, local);
     }
 
-    private @NotNull List<SchemaDescriptor> collectSchemas(@NotNull DbDataSource dbDs,
-                                                           @Nullable LocalDataSource local) {
-        Map<String, SchemaDescriptor> schemas = new LinkedHashMap<>();
+    @Override
+    public @NotNull Map<String, Map<String, Integer>> matchTablesByDataSource(@NotNull Collection<String> tableNames) {
+        if (tableNames.isEmpty()) {
+            return Map.of();
+        }
+        DbPsiFacade facade = DbPsiFacade.getInstance(project);
+        if (facade == null) {
+            return Map.of();
+        }
+        List<String> cleanTables = new ArrayList<>();
+        Set<String> dedup = new LinkedHashSet<>();
+        for (String t : tableNames) {
+            if (t == null || t.isBlank()) {
+                continue;
+            }
+            String trimmed = t.trim();
+            if (dedup.add(trimmed.toLowerCase(Locale.ROOT))) {
+                cleanTables.add(trimmed);
+                if (cleanTables.size() >= 20) {
+                    break;
+                }
+            }
+        }
+        if (cleanTables.isEmpty()) {
+            return Map.of();
+        }
+
+        Map<String, Map<String, Integer>> result = new LinkedHashMap<>();
+        for (DbDataSource dbDs : facade.getDataSources()) {
+            LocalDataSource local = DbImplUtilCore.getLocalDataSource(dbDs);
+            if (local == null) {
+                continue;
+            }
+            String dsId = local.getUniqueId();
+            if (dsId == null || dsId.isBlank()) {
+                continue;
+            }
+            List<DasNamespace> namespaces = collectNamespaceObjects(dbDs, local);
+            if (namespaces.isEmpty()) {
+                continue;
+            }
+            Map<String, Integer> hitsBySchema = new LinkedHashMap<>();
+            for (DasNamespace ns : namespaces) {
+                String display = buildSchemaDisplayName(ns);
+                if (display.isBlank() || hitsBySchema.containsKey(display)) {
+                    continue;
+                }
+                int hits = 0;
+                for (String tableName : cleanTables) {
+                    if (hasTableInNamespace(ns, tableName)) {
+                        hits++;
+                    }
+                }
+                if (hits > 0) {
+                    hitsBySchema.put(display, hits);
+                }
+            }
+            if (!hitsBySchema.isEmpty()) {
+                result.put(dsId, hitsBySchema);
+            }
+        }
+        return result;
+    }
+
+    private static boolean hasTableInNamespace(@NotNull DasNamespace ns, @NotNull String tableName) {
+        try {
+            if (DasUtil.findChild(ns, DasTable.class, ObjectKind.TABLE, tableName) != null) {
+                return true;
+            }
+            String lower = tableName.toLowerCase(Locale.ROOT);
+            if (!lower.equals(tableName)
+                && DasUtil.findChild(ns, DasTable.class, ObjectKind.TABLE, lower) != null) {
+                return true;
+            }
+            String upper = tableName.toUpperCase(Locale.ROOT);
+            if (!upper.equals(tableName)
+                && DasUtil.findChild(ns, DasTable.class, ObjectKind.TABLE, upper) != null) {
+                return true;
+            }
+        } catch (RuntimeException ignored) {
+        }
+        return false;
+    }
+
+    private @NotNull List<DasNamespace> collectNamespaceObjects(@NotNull DbDataSource dbDs,
+                                                                @Nullable LocalDataSource local) {
+        List<DasNamespace> namespaces = new ArrayList<>();
         TreePattern scope = local != null ? local.getIntrospectionScope() : null;
         if (scope != null) {
             try {
                 JBIterable<? extends DasNamespace> visible = DbImplUtilCore.getNamespaces(dbDs, scope);
                 if (visible != null) {
                     for (DasNamespace ns : visible) {
-                        addSchemaDescriptor(schemas, ns);
+                        if (ns != null && ns.getName() != null && !ns.getName().isBlank()) {
+                            namespaces.add(ns);
+                        }
                     }
                 }
             } catch (RuntimeException ex) {
                 LOG.debug("Failed to enumerate visible namespaces for datasource " + dbDs.getName(), ex);
             }
         }
-        if (schemas.isEmpty()) {
+        if (namespaces.isEmpty()) {
             try {
                 JBIterable<? extends DasNamespace> iterable = DasUtil.getSchemas(dbDs);
                 if (iterable != null) {
                     for (DasNamespace ns : iterable) {
-                        addSchemaDescriptor(schemas, ns);
+                        if (ns != null && ns.getName() != null && !ns.getName().isBlank()) {
+                            namespaces.add(ns);
+                        }
                     }
                 }
             } catch (RuntimeException ex) {
                 LOG.debug("Failed to enumerate schemas for datasource " + dbDs.getName(), ex);
+            }
+        }
+        return namespaces;
+    }
+
+    private @NotNull List<SchemaDescriptor> collectSchemas(@NotNull DbDataSource dbDs,
+                                                           @Nullable LocalDataSource local) {
+        Map<String, SchemaDescriptor> schemas = new LinkedHashMap<>();
+        for (DasNamespace ns : collectNamespaceObjects(dbDs, local)) {
+            addSchemaDescriptor(schemas, ns);
+        }
+        // Fallback: if the DataSource has not been introspected yet, surface the database/schema
+        // declared directly in its JDBC URL so the Schema box is not blank on first open.
+        if (schemas.isEmpty() && local != null && local.getUrl() != null) {
+            JdbcUrlParser.ParsedJdbcUrl parsed = JdbcUrlParser.parse(local.getUrl());
+            if (parsed != null) {
+                String urlDb = parsed.schema() != null && !parsed.schema().isBlank()
+                    ? parsed.schema()
+                    : parsed.database();
+                if (urlDb != null && !urlDb.isBlank()) {
+                    schemas.putIfAbsent(urlDb, new SchemaDescriptor(urlDb, urlDb, DatabaseIcons.Schema));
+                }
             }
         }
         List<SchemaDescriptor> list = new ArrayList<>(schemas.values());

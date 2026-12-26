@@ -10,6 +10,12 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.ConvertXmlToSqlAction;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.ConvertXmlToSqlIntention;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.PsiXmlStatementExtractor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.SqlVariableSessionStore;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.DataSourceRanker;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.JdbcUrlParser;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.SpringConfigDataSourceScanner;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.SqlTableReferenceExtractor;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.XmlDataSourceContext;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.XmlDataSourceContextResolver;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlConversionResult;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlStatementSource;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableSpec;
@@ -173,6 +179,50 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
         return event.getPresentation();
     }
 
+    public void testXmlDataSourceContextResolverFindsConfigAndTables() {
+        myFixture.addFileToProject("src/main/resources/application.yml", """
+            spring:
+              application:
+                name: dtb-ftw-admin
+              profiles:
+                active: local
+            """);
+        myFixture.addFileToProject("src/main/resources/application-local.yml", """
+            spring:
+              datasource:
+                url: jdbc:mysql://192.168.1.88:3306/test_f1_ftw?useUnicode=true
+            """);
+        PsiFile xmlFile = myFixture.addFileToProject("src/main/resources/mapper/factory/StockMapper.xml", """
+            <?xml version="1.0" encoding="UTF-8" ?>
+            <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+            <mapper namespace="com.dtb.ftw.module.retail.StockMapper">
+                <select id="listStock">
+                    SELECT tp.epc FROM mrc_tag_position tp
+                    LEFT JOIN ftw_factory_location fl ON tp.loc_no = fl.location_no
+                </select>
+            </mapper>
+            """);
+
+        int offset = xmlFile.getText().indexOf("SELECT tp.epc");
+        XmlTag tag = PsiXmlStatementExtractor.findEnclosingStatementTag(xmlFile, offset);
+        assertNotNull(tag);
+        SqlStatementSource source = PsiXmlStatementExtractor.extract(getProject(), tag);
+
+        XmlDataSourceContext ctx = XmlDataSourceContextResolver.resolve(getProject(), xmlFile.getVirtualFile(), source);
+        assertTrue(ctx.getReferencedTableNames().contains("mrc_tag_position"));
+        assertTrue(ctx.getReferencedTableNames().contains("ftw_factory_location"));
+        assertTrue(ctx.getNameTokens().contains("ftw"));
+        assertTrue(ctx.getNameTokens().contains("retail"));
+        assertTrue(
+            "Expected Spring Boot JDBC endpoint from application-local.yml",
+            ctx.getJdbcEndpoints().stream().anyMatch(e ->
+                "192.168.1.88".equals(e.parsedUrl().normalizedHost())
+                    && "test_f1_ftw".equals(e.parsedUrl().database())
+                    && e.activeProfileMatch()
+            )
+        );
+    }
+
     public void testCoreClassesHaveZeroDatabasePluginBytecodeReferences() throws IOException {
         Class<?>[] coreClasses = {
             SqlExecutionBridge.class,
@@ -185,7 +235,13 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
             SqlVariableSessionStore.class,
             MybatisXmlSqlConverter.class,
             SqlVariableExtractor.class,
-            OgnlExpressionEvaluator.class
+            OgnlExpressionEvaluator.class,
+            JdbcUrlParser.class,
+            SqlTableReferenceExtractor.class,
+            SpringConfigDataSourceScanner.class,
+            XmlDataSourceContext.class,
+            XmlDataSourceContextResolver.class,
+            DataSourceRanker.class
         };
         for (Class<?> clazz : coreClasses) {
             String resource = "/" + clazz.getName().replace('.', '/') + ".class";

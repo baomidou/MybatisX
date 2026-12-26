@@ -5,7 +5,9 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.Icon;
+import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 
 /**
@@ -101,6 +103,15 @@ public interface SqlExecutionBridge {
      * Lists known schemas / databases for the specified DataSource.
      */
     @NotNull List<SchemaDescriptor> listSchemas(@NotNull String dataSourceId);
+
+    /**
+     * Counts how many of {@code tableNames} exist in each schema of each configured DataSource
+     * using the in-memory introspected model (no network I/O).
+     * Returns a map of {@code dataSourceId -> (schemaKey -> matchedTableCount)}.
+     */
+    default @NotNull Map<String, Map<String, Integer>> matchTablesByDataSource(@NotNull Collection<String> tableNames) {
+        return Map.of();
+    }
 
     /**
      * Suggests a MyBatisX SQL formatter dialect name (e.g. {@code mysql}, {@code postgresql}, {@code oracle})
