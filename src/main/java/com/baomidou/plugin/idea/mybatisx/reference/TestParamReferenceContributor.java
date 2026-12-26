@@ -99,6 +99,7 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
 
                 StringBuilder sb = new StringBuilder();
                 int startCoords = -1;
+                boolean skippingChainedMember = false;
 
                 // Simple state machine for tokenizer
                 // Needs to handle:
@@ -116,17 +117,29 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
                             sb = new StringBuilder();
                             startCoords = -1;
                         }
+                        skippingChainedMember = false;
                         i = skipEnd;
                         continue;
                     }
 
                     char c = text.charAt(i);
 
+                    if (skippingChainedMember) {
+                        if (Character.isJavaIdentifierPart(c) || c == '.') {
+                            continue;
+                        }
+                        skippingChainedMember = false;
+                    }
+
                     if (Character.isJavaIdentifierPart(c) || (startCoords != -1 && c == '.') || c == '@') {
                         if (startCoords == -1) {
                             startCoords = i;
                         }
                         sb.append(c);
+                    } else if (c == '.') {
+                        // Dot outside an identifier chain (e.g. 'a'.toString(), "a".equals(x), foo().trim())
+                        // starts a chained member/method access rather than a root Mapper parameter.
+                        skippingChainedMember = true;
                     } else if (c == '(') {
                         // Method start. If we have a pending token, register it.
                         if (startCoords != -1) {
