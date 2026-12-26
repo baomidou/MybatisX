@@ -31,6 +31,7 @@ public final class MyBatisXSqlTokenTypes {
     public static final IElementType BLOCK_COMMENT = new MyBatisXSqlTokenType("BLOCK_COMMENT");
     public static final IElementType MYBATIS_PLACEHOLDER = new MyBatisXSqlTokenType("MYBATIS_PLACEHOLDER");
     public static final IElementType MYBATIS_DOLLAR_PLACEHOLDER = new MyBatisXSqlTokenType("MYBATIS_DOLLAR_PLACEHOLDER");
+    public static final IElementType PLACEHOLDER_EXPR = new MyBatisXSqlTokenType("PLACEHOLDER_EXPR");
 
     public static final TokenSet COMMENTS = TokenSet.create(LINE_COMMENT, BLOCK_COMMENT);
     public static final TokenSet STRINGS = TokenSet.create(STRING_LITERAL);

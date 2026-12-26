@@ -188,10 +188,16 @@
                       implementation="com.baomidou.plugin.idea.mybatisx.provider.XmlAndMapperIconProvider"/>
 
 
-        <!-- mapper.xml文件 #{} 区域的引用跳转 -->
+        <!-- mapper.xml及SQL(MyBatisXSql / SQL) #{} 区域的引用跳转 -->
         <psi.referenceContributor id="hashMarkerReferenceContributor"
                                   implementation="com.baomidou.plugin.idea.mybatisx.reference.ContextHashMarkReferenceContributor"
                                   language="XML"/>
+        <psi.referenceContributor id="myBatisXSqlHashMarkerReferenceContributor"
+                                  implementation="com.baomidou.plugin.idea.mybatisx.reference.ContextHashMarkReferenceContributor"
+                                  language="MyBatisXSql"/>
+        <psi.referenceContributor id="sqlHashMarkerReferenceContributor"
+                                  implementation="com.baomidou.plugin.idea.mybatisx.reference.ContextHashMarkReferenceContributor"
+                                  language="SQL"/>
         <!-- SQL(注解及XML内嵌SQL) #{} 区域的 Ctrl+Click 跳转 -->
         <gotoDeclarationHandler implementation="com.baomidou.plugin.idea.mybatisx.reference.HashMarkGotoDeclarationHandler"/>
         <!-- Java Mapper 参数反向查找注解中的 #{}/ ${} 引用 -->

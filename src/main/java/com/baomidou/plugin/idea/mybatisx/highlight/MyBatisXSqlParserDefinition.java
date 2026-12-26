@@ -10,6 +10,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.psi.FileViewProvider;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
+import com.intellij.psi.tree.IElementType;
 import com.intellij.psi.tree.IFileElementType;
 import com.intellij.psi.tree.TokenSet;
 import org.jetbrains.annotations.NotNull;
@@ -33,7 +34,14 @@ public class MyBatisXSqlParserDefinition implements ParserDefinition {
         return (root, builder) -> {
             PsiBuilder.Marker rootMarker = builder.mark();
             while (!builder.eof()) {
-                builder.advanceLexer();
+                IElementType tokenType = builder.getTokenType();
+                if (tokenType == MyBatisXSqlTokenTypes.MYBATIS_PLACEHOLDER) {
+                    PsiBuilder.Marker placeholderMarker = builder.mark();
+                    builder.advanceLexer();
+                    placeholderMarker.done(MyBatisXSqlTokenTypes.PLACEHOLDER_EXPR);
+                } else {
+                    builder.advanceLexer();
+                }
             }
             rootMarker.done(root);
             return builder.getTreeBuilt();
@@ -57,6 +65,9 @@ public class MyBatisXSqlParserDefinition implements ParserDefinition {
 
     @Override
     public @NotNull PsiElement createElement(ASTNode node) {
+        if (node.getElementType() == MyBatisXSqlTokenTypes.PLACEHOLDER_EXPR) {
+            return new MyBatisXSqlPlaceholderElement(node);
+        }
         return new ASTWrapperPsiElement(node);
     }
 
