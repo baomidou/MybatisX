@@ -40,6 +40,28 @@ public final class SqlSyntaxValidator {
     private static final Pattern DRUID_POS_PATTERN = Pattern.compile("\\bpos\\s+(\\d+)");
     private static final Pattern DRUID_LINE_PATTERN = Pattern.compile("\\bline\\s+(\\d+)");
     private static final Pattern DRUID_COLUMN_PATTERN = Pattern.compile("\\bcolumn\\s+(\\d+)");
+    private static final Pattern DRUID_NOT_SUPPORTED_TOKEN_PATTERN = Pattern.compile(
+        "^not supported\\b.*?\\btoken\\s+([A-Z0-9_]+)(?:\\s+(.*))?$",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern DRUID_EXPECT_ACTUAL_PATTERN = Pattern.compile(
+        "^syntax error,\\s*expect\\s+([^,]+),\\s*actual\\s+([^,\\s]+)(?:\\s+([^,\\s]+))?",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern DRUID_ERROR_NEAR_PATTERN = Pattern.compile(
+        "\\berror in\\s+['\"]([^'\"]+)['\"]",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Pattern DRUID_COORDS_PATTERN = Pattern.compile(
+        ",?\\s*\\b(?:pos|line|column)\\s+\\d+",
+        Pattern.CASE_INSENSITIVE
+    );
+    private static final Set<String> SUGGESTABLE_KEYWORDS = Set.of(
+        "SELECT", "FROM", "WHERE", "JOIN", "INNER", "LEFT", "RIGHT", "OUTER", "FULL", "CROSS",
+        "ON", "AND", "OR", "NOT", "ORDER", "GROUP", "HAVING", "LIMIT", "OFFSET", "FETCH",
+        "INSERT", "INTO", "VALUES", "UPDATE", "SET", "DELETE", "UNION", "CASE", "WHEN",
+        "THEN", "ELSE", "END", "AS", "BY", "IN", "IS", "NULL", "LIKE", "BETWEEN", "EXISTS"
+    );
     private static final Pattern XML_ATTR_PATTERN = Pattern.compile("([a-zA-Z_][\\w:-]*)\\s*=\\s*(\"([^\"]*)\"|'([^']*)')");
 
     private SqlSyntaxValidator() {
@@ -329,16 +351,133 @@ public final class SqlSyntaxValidator {
         int[] normSpan = builder.expandTokenSpan(normOffset);
         int[] origSpan = builder.toOriginalRange(normSpan[0], normSpan[1]);
         int[] lineCol = computeLineColumn(originalSource, origSpan[0]);
-        String cleanMessage = formatErrorMessage(rawMessage);
+        String cleanMessage = formatErrorMessage(rawMessage, normalized, normSpan[0]);
         return new SqlSyntaxError(origSpan[0], origSpan[1], lineCol[0], lineCol[1], cleanMessage);
     }
 
-    private static @NotNull String formatErrorMessage(@NotNull String rawMessage) {
+    private static @NotNull String formatErrorMessage(@NotNull String rawMessage,
+                                                      @NotNull String normalized,
+                                                      int normStart) {
         String compact = rawMessage.replace('\r', ' ').replace('\n', ' ').replaceAll("\\s+", " ").trim();
-        if (compact.length() > 220) {
-            return compact.substring(0, 217) + "...";
+        String friendly = rewriteDruidMessage(compact);
+        String typoHint = buildKeywordTypoHint(normalized, normStart);
+        if (typoHint != null) {
+            friendly = friendly + "; " + typoHint;
         }
-        return compact;
+        if (friendly.length() > 220) {
+            return friendly.substring(0, 217) + "...";
+        }
+        return friendly;
+    }
+
+    private static @NotNull String rewriteDruidMessage(@NotNull String compact) {
+        Matcher notSupported = DRUID_NOT_SUPPORTED_TOKEN_PATTERN.matcher(compact);
+        if (notSupported.matches()) {
+            String tokenType = notSupported.group(1).toUpperCase(Locale.ROOT);
+            String tokenValue = notSupported.group(2) == null ? "" : notSupported.group(2).trim();
+            if ("EOF".equals(tokenType)) {
+                return "Unexpected end of statement";
+            }
+            if ("IDENTIFIER".equals(tokenType) && !tokenValue.isEmpty()) {
+                return "Unexpected identifier '" + tokenValue + "'";
+            }
+            if (!tokenValue.isEmpty()) {
+                return "Unexpected token '" + tokenValue + "'";
+            }
+            return "Unexpected token " + tokenType;
+        }
+
+        Matcher expectActual = DRUID_EXPECT_ACTUAL_PATTERN.matcher(compact);
+        if (expectActual.find()) {
+            String expected = expectActual.group(1).trim();
+            String actualType = expectActual.group(2).trim();
+            String actualValue = expectActual.group(3) == null ? "" : expectActual.group(3).trim();
+            String actualDesc;
+            if ("EOF".equalsIgnoreCase(actualType)) {
+                actualDesc = "end of statement";
+            } else if (!actualValue.isEmpty()) {
+                actualDesc = "'" + actualValue + "'";
+            } else {
+                actualDesc = "'" + actualType + "'";
+            }
+            return "Syntax error: expected '" + expected + "', found " + actualDesc;
+        }
+
+        String stripped = DRUID_COORDS_PATTERN.matcher(compact).replaceAll("").trim();
+        stripped = stripped.replaceAll(",\\s*$", "").trim();
+        Matcher errorNear = DRUID_ERROR_NEAR_PATTERN.matcher(stripped);
+        if (errorNear.find()) {
+            String snippet = errorNear.group(1).trim();
+            if (!snippet.isEmpty()) {
+                if (snippet.length() > 60) {
+                    snippet = snippet.substring(0, 57) + "...";
+                }
+                return "Syntax error near '" + snippet + "'";
+            }
+        }
+        return stripped.isEmpty() ? "SQL syntax error" : stripped;
+    }
+
+    private static @Nullable String buildKeywordTypoHint(@NotNull String normalized, int normStart) {
+        int i = Math.min(normStart, normalized.length()) - 1;
+        while (i >= 0 && Character.isWhitespace(normalized.charAt(i))) {
+            i--;
+        }
+        if (i < 0) {
+            return null;
+        }
+        int wordEnd = i + 1;
+        while (i >= 0 && (Character.isLetterOrDigit(normalized.charAt(i)) || normalized.charAt(i) == '_')) {
+            i--;
+        }
+        int wordStart = i + 1;
+        if (wordEnd - wordStart < 3 || wordEnd - wordStart > 16) {
+            return null;
+        }
+        String prevWord = normalized.substring(wordStart, wordEnd);
+        String upper = prevWord.toUpperCase(Locale.ROOT);
+        if (SUGGESTABLE_KEYWORDS.contains(upper)) {
+            return null;
+        }
+        String bestKeyword = null;
+        int bestDistance = Integer.MAX_VALUE;
+        for (String kw : SUGGESTABLE_KEYWORDS) {
+            if (Math.abs(kw.length() - upper.length()) > 2) {
+                continue;
+            }
+            int dist = levenshteinDistance(upper, kw);
+            int maxAllowed = kw.length() <= 4 ? 1 : 2;
+            if (dist > 0 && dist <= maxAllowed && dist < bestDistance) {
+                bestDistance = dist;
+                bestKeyword = kw;
+            }
+        }
+        if (bestKeyword == null) {
+            return null;
+        }
+        return "did you mean '" + bestKeyword + "' instead of '" + prevWord + "'?";
+    }
+
+    private static int levenshteinDistance(@NotNull String a, @NotNull String b) {
+        int lenA = a.length();
+        int lenB = b.length();
+        int[] prev = new int[lenB + 1];
+        int[] curr = new int[lenB + 1];
+        for (int j = 0; j <= lenB; j++) {
+            prev[j] = j;
+        }
+        for (int i = 1; i <= lenA; i++) {
+            curr[0] = i;
+            char ca = a.charAt(i - 1);
+            for (int j = 1; j <= lenB; j++) {
+                int cost = ca == b.charAt(j - 1) ? 0 : 1;
+                curr[j] = Math.min(Math.min(curr[j - 1] + 1, prev[j] + 1), prev[j - 1] + cost);
+            }
+            int[] tmp = prev;
+            prev = curr;
+            curr = tmp;
+        }
+        return prev[lenB];
     }
 
     private static @Nullable Integer extractInt(@NotNull Pattern pattern, @NotNull String text) {

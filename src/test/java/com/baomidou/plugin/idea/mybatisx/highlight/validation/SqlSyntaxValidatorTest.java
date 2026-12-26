@@ -100,6 +100,24 @@ public class SqlSyntaxValidatorTest {
         String badSelect = "SELECT * FORM user";
         List<SqlSyntaxError> typoFrom = SqlSyntaxValidator.validateStatement(badSelect, BuiltInDialects.find("mysql"));
         assertFalse("Expected typo FROM error", typoFrom.isEmpty());
+
+        String badFromTypo = "SELECT id FROMF t_blog WHERE id = 1";
+        List<SqlSyntaxError> fromfErrors = SqlSyntaxValidator.validateStatement(badFromTypo, BuiltInDialects.find("mysql"));
+        assertFalse("Expected FROMF typo error", fromfErrors.isEmpty());
+        String msg = fromfErrors.get(0).message();
+        assertFalse("Expected internal coordinates to be stripped: " + msg, msg.contains("pos ") || msg.contains("line "));
+        assertTrue("Expected unexpected identifier message: " + msg, msg.contains("Unexpected identifier 't_blog'"));
+        assertTrue("Expected keyword suggestion: " + msg, msg.contains("did you mean 'FROM' instead of 'FROMF'?"));
+    }
+
+    @Test
+    public void formatsFriendlyDruidErrorMessages() {
+        String trailingComma = "SELECT id, FROM user WHERE id = 1";
+        List<SqlSyntaxError> errors = SqlSyntaxValidator.validateStatement(trailingComma, BuiltInDialects.find("mysql"));
+        assertFalse(errors.isEmpty());
+        String msg = errors.get(0).message();
+        assertFalse("Expected internal coordinates to be stripped: " + msg, msg.contains("pos ") || msg.contains("line "));
+        assertFalse("Expected raw 'not supported.' prefix to be cleaned: " + msg, msg.toLowerCase().startsWith("not supported."));
     }
 
     @Test
