@@ -30,6 +30,7 @@ import java.util.Optional;
 public final class HashMarkPlaceholderParser {
 
     static final String PREFIX = "#{";
+    public static final String DOLLAR_PREFIX = "${";
     static final String JDBC_TYPE_FQN = "org.apache.ibatis.type.JdbcType";
     static final String SQL_TYPES_FQN = "java.sql.Types";
     static final String PARAMETER_MODE_FQN = "org.apache.ibatis.mapping.ParameterMode";
@@ -53,6 +54,63 @@ public final class HashMarkPlaceholderParser {
         public boolean hasOptions() {
             return !options.isEmpty();
         }
+    }
+
+    public record ParsedPlaceholder(
+        @NotNull TextRange placeholderRange,
+        @Nullable TextRange variableRange,
+        boolean dollar,
+        @NotNull List<OptionSegment> options
+    ) {
+    }
+
+    /**
+     * Parses both {@code #{...}} and {@code ${...}} placeholders in source order.
+     */
+    public static @NotNull List<ParsedPlaceholder> parseAllPlaceholders(@NotNull String text) {
+        List<ParsedPlaceholder> results = new ArrayList<>();
+        int searchFrom = 0;
+        int length = text.length();
+        while (searchFrom < length) {
+            int hashOpen = text.indexOf(PREFIX, searchFrom);
+            int dollarOpen = text.indexOf(DOLLAR_PREFIX, searchFrom);
+            int openIndex;
+            boolean isDollar;
+            if (hashOpen == -1 && dollarOpen == -1) {
+                break;
+            } else if (hashOpen == -1) {
+                openIndex = dollarOpen;
+                isDollar = true;
+            } else if (dollarOpen == -1) {
+                openIndex = hashOpen;
+                isDollar = false;
+            } else if (dollarOpen < hashOpen) {
+                openIndex = dollarOpen;
+                isDollar = true;
+            } else {
+                openIndex = hashOpen;
+                isDollar = false;
+            }
+
+            int closeIndex = text.indexOf('}', openIndex + 2);
+            if (closeIndex == -1) {
+                break;
+            }
+            TextRange fullRange = new TextRange(openIndex, closeIndex + 1);
+            if (isDollar) {
+                TextRange varRange = trimmedRange(text, openIndex + 2, closeIndex);
+                if (varRange != null) {
+                    results.add(new ParsedPlaceholder(fullRange, varRange, true, Collections.emptyList()));
+                }
+            } else {
+                ParsedHashMark parsed = parseSingle(text, openIndex, closeIndex);
+                if (parsed != null) {
+                    results.add(new ParsedPlaceholder(fullRange, parsed.variableRange(), false, parsed.options()));
+                }
+            }
+            searchFrom = closeIndex + 1;
+        }
+        return results;
     }
 
     public static @NotNull List<ParsedHashMark> parseAll(@NotNull String text) {

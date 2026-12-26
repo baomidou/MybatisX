@@ -344,9 +344,16 @@ public class CompositeHashMarkTip {
         String fieldName = findFieldName(myElement, rangeInElement);
         if (!StringUtils.isEmpty(fieldName)) {
             String rootName = fieldName.contains(".") ? fieldName.substring(0, fieldName.indexOf('.')) : fieldName;
-            PsiElement bindVar = com.baomidou.plugin.idea.mybatisx.util.OgnlUtils.resolveBindVariable(myElement, rootName);
-            if (bindVar != null) {
-                return com.baomidou.plugin.idea.mybatisx.util.OgnlUtils.resolveExpression(myElement, fieldName);
+            int bracketIdx = rootName.indexOf('[');
+            if (bracketIdx >= 0) {
+                rootName = rootName.substring(0, bracketIdx);
+            }
+            PsiElement scopedVar = OgnlUtils.resolveBindVariable(myElement, rootName);
+            if (scopedVar == null) {
+                scopedVar = OgnlUtils.resolveForeachVariable(myElement, rootName);
+            }
+            if (scopedVar != null) {
+                return OgnlUtils.resolveExpression(myElement, fieldName);
             }
         }
         List<PsiMethod> candidateMethods = OgnlUtils.findCandidatePsiMethods(myElement);

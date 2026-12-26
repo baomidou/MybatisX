@@ -32,6 +32,7 @@ import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.psi.util.TypeConversionUtil;
 import com.intellij.psi.xml.XmlAttribute;
 import com.intellij.psi.xml.XmlAttributeValue;
+import com.intellij.psi.xml.XmlElement;
 import com.intellij.psi.xml.XmlTag;
 import com.intellij.util.xml.DomUtil;
 import org.jetbrains.annotations.NotNull;
@@ -103,7 +104,9 @@ public class OgnlUtils {
             return null;
         }
         String[] parts = expression.split("\\.");
-        String rootName = parts[0];
+        if (parts.length == 0) return null;
+        String rootName = stripBrackets(parts[0]);
+        boolean rootIndexed = hasBrackets(parts[0]);
         if (rootName.isEmpty()) return null;
 
         PsiElement scopedVar = resolveBindVariable(contextElement, rootName);
@@ -111,13 +114,7 @@ public class OgnlUtils {
             scopedVar = resolveForeachVariable(contextElement, rootName);
         }
         if (scopedVar != null) {
-            PsiElement current = scopedVar;
-            for (int i = 1; i < parts.length; i++) {
-                if ("length".equals(parts[i]) && getType(current) instanceof PsiArrayType) continue;
-                current = resolveMemberInType(getType(current), parts[i], contextElement.getProject());
-                if (current == null) break;
-            }
-            return current;
+            return resolveRemainingParts(scopedVar, rootIndexed, parts, 1, contextElement.getProject());
         }
 
         List<PsiMethod> psiMethods = findCandidatePsiMethods(contextElement);
@@ -130,14 +127,22 @@ public class OgnlUtils {
         return null;
     }
 
+    @NotNull
+    private static PsiElement resolveXmlScopeContext(@NotNull PsiElement context) {
+        if (context instanceof XmlElement) {
+            return context;
+        }
+        PsiLanguageInjectionHost host = InjectedLanguageManager.getInstance(context.getProject()).getInjectionHost(context);
+        return host instanceof XmlElement ? host : context;
+    }
+
     /**
      * Collects {@code <bind>} tags visible at the given PSI context, ordered from nearest/latest to outermost.
      */
     @NotNull
     public static List<XmlTag> findVisibleBindTags(@NotNull PsiElement context) {
         List<XmlTag> result = new ArrayList<>();
-        PsiLanguageInjectionHost host = InjectedLanguageManager.getInstance(context.getProject()).getInjectionHost(context);
-        PsiElement xmlContext = host != null ? host : context;
+        PsiElement xmlContext = resolveXmlScopeContext(context);
         int contextOffset = xmlContext.getTextOffset();
         PsiElement current = xmlContext;
         while (current != null) {
@@ -226,25 +231,40 @@ public class OgnlUtils {
         return null;
     }
 
-    @Nullable
-    private static PsiElement resolveForeachVariable(@NotNull PsiElement context, @NotNull String name) {
-        PsiElement current = context;
+    /**
+     * Collects enclosing {@code <foreach>} tags visible at the given PSI context, ordered from innermost to outermost.
+     */
+    @NotNull
+    public static List<XmlTag> findVisibleForeachTags(@NotNull PsiElement context) {
+        List<XmlTag> result = new ArrayList<>();
+        PsiElement current = resolveXmlScopeContext(context);
         while (current != null) {
             if (current instanceof XmlTag tag) {
+                if ("mapper".equals(tag.getName())) {
+                    break;
+                }
                 if ("foreach".equals(tag.getName())) {
-                    String item = tag.getAttributeValue("item");
-                    if (name.equals(item)) {
-                        XmlAttribute itemAttr = tag.getAttribute("item");
-                        if (itemAttr != null) return itemAttr.getValueElement();
-                    }
-                    String index = tag.getAttributeValue("index");
-                    if (name.equals(index)) {
-                        XmlAttribute indexAttr = tag.getAttribute("index");
-                        if (indexAttr != null) return indexAttr.getValueElement();
-                    }
+                    result.add(tag);
                 }
             }
             current = current.getParent();
+        }
+        return result;
+    }
+
+    @Nullable
+    public static PsiElement resolveForeachVariable(@NotNull PsiElement context, @NotNull String name) {
+        for (XmlTag tag : findVisibleForeachTags(context)) {
+            String item = tag.getAttributeValue("item");
+            if (name.equals(item)) {
+                XmlAttribute itemAttr = tag.getAttribute("item");
+                if (itemAttr != null) return itemAttr.getValueElement();
+            }
+            String index = tag.getAttributeValue("index");
+            if (name.equals(index)) {
+                XmlAttribute indexAttr = tag.getAttribute("index");
+                if (indexAttr != null) return indexAttr.getValueElement();
+            }
         }
         return null;
     }
@@ -400,6 +420,85 @@ public class OgnlUtils {
     }
 
     /**
+     * Collects all {@code <include refid="..."/>} tags referencing the given {@code <sql>} fragment
+     * (including transitive includes within the same mapper).
+     */
+    @NotNull
+    public static List<XmlTag> findIncludeTagsReferencingSql(@NotNull Sql sql, @NotNull Project project) {
+        String sqlId = MapperUtils.getId(sql);
+        if (sqlId == null || sqlId.isEmpty() || DumbService.isDumb(project)) {
+            return Collections.emptyList();
+        }
+        Mapper mapper = MapperUtils.getMapper(sql);
+        MapperNamespace namespace = mapper != null ? MapperUtils.getNamespace(mapper) : null;
+
+        Set<String> targetIds = new HashSet<>();
+        targetIds.add(sqlId);
+        if (namespace != null && !namespace.isEmpty()) {
+            targetIds.add(namespace.getCanonicalName() + "." + sqlId);
+            targetIds.add(namespace.getJvmName() + "." + sqlId);
+        }
+
+        if (mapper != null) {
+            boolean added;
+            do {
+                added = false;
+                for (Sql otherSql : mapper.getSqls()) {
+                    if (otherSql.equals(sql)) continue;
+                    String otherId = MapperUtils.getId(otherSql);
+                    if (otherId != null && !targetIds.contains(otherId)) {
+                        XmlTag xmlTag = otherSql.getXmlTag();
+                        if (xmlTag != null && includesAny(xmlTag, targetIds)) {
+                            targetIds.add(otherId);
+                            if (namespace != null && !namespace.isEmpty()) {
+                                targetIds.add(namespace.getCanonicalName() + "." + otherId);
+                                targetIds.add(namespace.getJvmName() + "." + otherId);
+                            }
+                            added = true;
+                        }
+                    }
+                }
+            } while (added);
+        }
+
+        List<XmlTag> includeTags = new ArrayList<>();
+        if (mapper != null) {
+            for (IdDomElement daoElement : mapper.getDaoElements()) {
+                XmlTag daoTag = daoElement.getXmlTag();
+                if (daoTag != null) {
+                    collectMatchingIncludeTags(daoTag, targetIds, includeTags);
+                }
+            }
+        }
+        if (includeTags.isEmpty()) {
+            for (Mapper otherMapper : MapperUtils.findMappers(project)) {
+                if (otherMapper.equals(mapper)) continue;
+                for (IdDomElement daoElement : otherMapper.getDaoElements()) {
+                    XmlTag daoTag = daoElement.getXmlTag();
+                    if (daoTag != null) {
+                        collectMatchingIncludeTags(daoTag, targetIds, includeTags);
+                    }
+                }
+            }
+        }
+        return includeTags;
+    }
+
+    private static void collectMatchingIncludeTags(@NotNull XmlTag rootTag,
+                                                   @NotNull Set<String> targetIds,
+                                                   @NotNull List<XmlTag> out) {
+        for (XmlTag child : rootTag.getSubTags()) {
+            if ("include".equals(child.getName())) {
+                String refid = child.getAttributeValue("refid");
+                if (refid != null && targetIds.contains(refid)) {
+                    out.add(child);
+                }
+            }
+            collectMatchingIncludeTags(child, targetIds, out);
+        }
+    }
+
+    /**
      * 判断给定的方法是否定义了指定名称的参数或属性根对象。
      * 当处于公共 <sql> 时，可据此判断当前表达式是否针对该方法，
      * 从而决定是否应当作为硬引用（校验其字段是否存在）。
@@ -460,17 +559,71 @@ public class OgnlUtils {
         return null;
     }
 
+    /**
+     * Checks whether a parameter is a MyBatis special framework parameter
+     * ({@code RowBounds} or {@code ResultHandler}) that is excluded from SQL parameter indexing.
+     */
+    public static boolean isSpecialMybatisParameter(@NotNull PsiParameter parameter) {
+        PsiType type = parameter.getType();
+        Project project = parameter.getProject();
+        return isTypeOrInheritor(type, "org.apache.ibatis.session.RowBounds", project)
+            || isTypeOrInheritor(type, "org.apache.ibatis.session.ResultHandler", project);
+    }
+
+    /**
+     * Returns method parameters excluding MyBatis special parameters ({@code RowBounds}, {@code ResultHandler}).
+     */
+    @NotNull
+    public static List<PsiParameter> getRealParameters(@NotNull PsiMethod psiMethod) {
+        PsiParameter[] all = psiMethod.getParameterList().getParameters();
+        if (all.length == 0) {
+            return Collections.emptyList();
+        }
+        List<PsiParameter> result = new ArrayList<>(all.length);
+        for (PsiParameter param : all) {
+            if (!isSpecialMybatisParameter(param)) {
+                result.add(param);
+            }
+        }
+        return result;
+    }
+
+    public static boolean isTypeOrInheritor(@Nullable PsiType type, @NotNull String targetFqn, @NotNull Project project) {
+        if (!(type instanceof PsiClassType classType)) {
+            return false;
+        }
+        if (DumbService.isDumb(project)) {
+            String canonical = type.getCanonicalText();
+            int genericIdx = canonical.indexOf('<');
+            String raw = genericIdx >= 0 ? canonical.substring(0, genericIdx) : canonical;
+            return targetFqn.equals(raw);
+        }
+        PsiClass psiClass = classType.resolve();
+        if (psiClass == null) {
+            return false;
+        }
+        if (targetFqn.equals(psiClass.getQualifiedName())) {
+            return true;
+        }
+        PsiClass targetClass = JavaPsiFacade.getInstance(project).findClass(targetFqn, GlobalSearchScope.allScope(project));
+        return targetClass != null && (psiClass.isEquivalentTo(targetClass) || psiClass.isInheritor(targetClass, true));
+    }
+
     @Nullable
     public static PsiElement resolveTarget(PsiMethod psiMethod, String targetPath, Project project) {
-        PsiParameterList parameterList = psiMethod.getParameterList();
+        List<PsiParameter> realParams = getRealParameters(psiMethod);
         PsiConstantEvaluationHelper constantEvaluationHelper = JavaPsiFacade.getInstance(project).getConstantEvaluationHelper();
-        int parametersCount = parameterList.getParametersCount();
+        int parametersCount = realParams.size();
 
         String[] parts = targetPath.split("\\.");
-        String rootParamName = parts[0];
+        if (parts.length == 0) return null;
+        String rootSegment = parts[0];
+        String rootParamName = stripBrackets(rootSegment);
+        boolean rootIndexed = hasBrackets(rootSegment);
         if (rootParamName.isEmpty()) return null;
 
-        for (PsiParameter psiParameter : parameterList.getParameters()) {
+        for (int idx = 0; idx < parametersCount; idx++) {
+            PsiParameter psiParameter = realParams.get(idx);
             PsiAnnotation annotation = psiParameter.getAnnotation(Annotation.PARAM.getQualifiedName());
             String definedName = null;
             boolean isAnnotated = false;
@@ -482,43 +635,92 @@ public class OgnlUtils {
             if (definedName == null) definedName = psiParameter.getName();
 
             boolean match = false;
+            String paramAlias = "param" + (idx + 1);
+            String argAlias = "arg" + idx;
             // Check for match
-            if (isAnnotated && Objects.equals(definedName, rootParamName)) {
+            if (isAnnotated && (Objects.equals(definedName, rootParamName) || paramAlias.equals(rootParamName))) {
                 match = true;
             } else if (!isAnnotated) {
-                if (Objects.equals(definedName, rootParamName)) {
+                if (Objects.equals(definedName, rootParamName)
+                    || paramAlias.equals(rootParamName)
+                    || argAlias.equals(rootParamName)) {
                     match = true;
                 } else if (parametersCount == 1) {
-                    // Fallback Single Param
-                    PsiElement field = resolveFieldInType(psiParameter.getType(), rootParamName, project);
-                    // Check method as well
-                    if (field == null) {
-                        field = resolveMethodInType(psiParameter.getType(), rootParamName, project);
-                    }
-
-                    if (field != null) {
-                        PsiElement current = field;
-                        for (int i = 1; i < parts.length; i++) {
-                            if ("length".equals(parts[i]) && getType(current) instanceof PsiArrayType) continue;
-                            current = resolveMemberInType(getType(current), parts[i], project);
-                            if (current == null) break;
+                    PsiType singleType = psiParameter.getType();
+                    if ("_parameter".equals(rootParamName)
+                        || ("list".equals(rootParamName) && isTypeOrInheritor(singleType, "java.util.List", project))
+                        || ("collection".equals(rootParamName)
+                            && (isTypeOrInheritor(singleType, "java.util.Collection", project)
+                                || isTypeOrInheritor(singleType, "java.lang.Iterable", project)))
+                        || ("array".equals(rootParamName) && singleType instanceof PsiArrayType)) {
+                        match = true;
+                    } else {
+                        // Fallback Single Param
+                        PsiElement field = resolveFieldInType(singleType, rootParamName, project);
+                        if (field == null) {
+                            field = resolveMethodInType(singleType, rootParamName, project);
                         }
-                        if (current != null) return current;
+
+                        if (field != null) {
+                            PsiElement resolved = resolveRemainingParts(field, rootIndexed, parts, 1, project);
+                            if (resolved != null) return resolved;
+                        }
                     }
                 }
             }
 
             if (match) {
-                PsiElement current = psiParameter;
-                for (int i = 1; i < parts.length; i++) {
-                    if ("length".equals(parts[i]) && getType(current) instanceof PsiArrayType) continue;
-                    current = resolveMemberInType(getType(current), parts[i], project);
-                    if (current == null) break;
-                }
-                if (current != null) return current;
+                PsiElement resolved = resolveRemainingParts(psiParameter, rootIndexed, parts, 1, project);
+                if (resolved != null) return resolved;
             }
         }
         return null;
+    }
+
+    @Nullable
+    private static PsiElement resolveRemainingParts(@NotNull PsiElement startElement,
+                                                    boolean startIndexed,
+                                                    @NotNull String[] parts,
+                                                    int startIndex,
+                                                    @NotNull Project project) {
+        PsiElement current = startElement;
+        PsiType currentType = getType(current);
+        if (startIndexed) {
+            currentType = extractComponentType(currentType, project);
+        }
+        for (int i = startIndex; i < parts.length; i++) {
+            String rawPart = parts[i];
+            String partName = stripBrackets(rawPart);
+            boolean partIndexed = hasBrackets(rawPart);
+            if (partName.isEmpty()) {
+                return null;
+            }
+            if ("length".equals(partName) && currentType instanceof PsiArrayType) {
+                currentType = PsiTypes.intType();
+                continue;
+            }
+            current = resolveMemberInType(currentType, partName, project);
+            if (current == null) {
+                return null;
+            }
+            currentType = getType(current);
+            if (partIndexed) {
+                currentType = extractComponentType(currentType, project);
+            }
+        }
+        return current;
+    }
+
+    private static boolean hasBrackets(@NotNull String segment) {
+        int open = segment.indexOf('[');
+        int close = segment.lastIndexOf(']');
+        return open >= 0 && close > open;
+    }
+
+    @NotNull
+    private static String stripBrackets(@NotNull String segment) {
+        int open = segment.indexOf('[');
+        return open >= 0 ? segment.substring(0, open) : segment;
     }
 
     @Nullable
@@ -579,6 +781,16 @@ public class OgnlUtils {
                                                   @NotNull XmlTag tag,
                                                   @NotNull String attrName) {
         if ("index".equals(attrName)) {
+            String collectionExpr = tag.getAttributeValue("collection");
+            if (collectionExpr != null) {
+                PsiElement resolvedCollection = resolveExpression(attributeValue, collectionExpr);
+                if (resolvedCollection != null) {
+                    PsiType collectionType = getType(resolvedCollection);
+                    if (isTypeOrInheritor(collectionType, "java.util.Map", attributeValue.getProject())) {
+                        return extractMapKeyType(collectionType, attributeValue.getProject());
+                    }
+                }
+            }
             return PsiTypes.intType().getBoxedType(attributeValue.getManager(), attributeValue.getResolveScope());
         }
 
@@ -596,7 +808,29 @@ public class OgnlUtils {
     }
 
     @Nullable
-    private static PsiType extractComponentType(@Nullable PsiType type, @NotNull Project project) {
+    public static PsiType extractMapKeyType(@Nullable PsiType type, @NotNull Project project) {
+        if (DumbService.isDumb(project)) {
+            return null;
+        }
+        if (type instanceof PsiClassType classType) {
+            PsiClassType.ClassResolveResult result = classType.resolveGenerics();
+            PsiClass psiClass = result.getElement();
+            if (psiClass != null) {
+                PsiClass mapClass = JavaPsiFacade.getInstance(project)
+                    .findClass("java.util.Map", GlobalSearchScope.allScope(project));
+                if (mapClass != null
+                    && mapClass.getTypeParameters().length >= 1
+                    && (psiClass.isEquivalentTo(mapClass) || psiClass.isInheritor(mapClass, true))) {
+                    PsiSubstitutor substitutor = TypeConversionUtil.getSuperClassSubstitutor(mapClass, psiClass, result.getSubstitutor());
+                    return substitutor.substitute(mapClass.getTypeParameters()[0]);
+                }
+            }
+        }
+        return null;
+    }
+
+    @Nullable
+    public static PsiType extractComponentType(@Nullable PsiType type, @NotNull Project project) {
         if (DumbService.isDumb(project)) {
             return null;
         }
@@ -612,7 +846,9 @@ public class OgnlUtils {
 
                 // Handle Collection
                 PsiClass collectionClass = facade.findClass("java.util.Collection", scope);
-                if (collectionClass != null && (psiClass.isEquivalentTo(collectionClass) || psiClass.isInheritor(collectionClass, true))) {
+                if (collectionClass != null
+                    && collectionClass.getTypeParameters().length >= 1
+                    && (psiClass.isEquivalentTo(collectionClass) || psiClass.isInheritor(collectionClass, true))) {
                     PsiSubstitutor substitutor = TypeConversionUtil.getSuperClassSubstitutor(collectionClass, psiClass, result.getSubstitutor());
                     PsiType substituted = substitutor.substitute(collectionClass.getTypeParameters()[0]);
                     if (substituted != null) return substituted;
@@ -620,7 +856,9 @@ public class OgnlUtils {
 
                 // Handle Iterable
                 PsiClass iterableClass = facade.findClass("java.lang.Iterable", scope);
-                if (iterableClass != null && (psiClass.isEquivalentTo(iterableClass) || psiClass.isInheritor(iterableClass, true))) {
+                if (iterableClass != null
+                    && iterableClass.getTypeParameters().length >= 1
+                    && (psiClass.isEquivalentTo(iterableClass) || psiClass.isInheritor(iterableClass, true))) {
                     PsiSubstitutor substitutor = TypeConversionUtil.getSuperClassSubstitutor(iterableClass, psiClass, result.getSubstitutor());
                     PsiType substituted = substitutor.substitute(iterableClass.getTypeParameters()[0]);
                     if (substituted != null) return substituted;
@@ -628,7 +866,9 @@ public class OgnlUtils {
 
                 // Handle Map (item is value)
                 PsiClass mapClass = facade.findClass("java.util.Map", scope);
-                if (mapClass != null && (psiClass.isEquivalentTo(mapClass) || psiClass.isInheritor(mapClass, true))) {
+                if (mapClass != null
+                    && mapClass.getTypeParameters().length >= 2
+                    && (psiClass.isEquivalentTo(mapClass) || psiClass.isInheritor(mapClass, true))) {
                     PsiSubstitutor substitutor = TypeConversionUtil.getSuperClassSubstitutor(mapClass, psiClass, result.getSubstitutor());
                     return substitutor.substitute(mapClass.getTypeParameters()[1]);
                 }
