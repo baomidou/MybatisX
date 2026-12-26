@@ -23,6 +23,7 @@ import com.intellij.database.model.MultiRef;
 import com.intellij.database.model.ObjectKind;
 import com.intellij.database.model.ObjectName;
 import com.intellij.database.psi.DbDataSource;
+import com.intellij.database.psi.DbElement;
 import com.intellij.database.psi.DbPsiFacade;
 import com.intellij.database.remote.jdbc.RemoteConnection;
 import com.intellij.database.remote.jdbc.RemoteDatabaseMetaData;
@@ -39,6 +40,7 @@ import com.intellij.database.util.SearchPath;
 import com.intellij.database.util.TreePattern;
 import com.intellij.database.util.TreePatternNode;
 import com.intellij.database.util.TreePatternUtils;
+import com.intellij.database.view.DatabaseView;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
@@ -1820,6 +1822,92 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
             ? SqlImportUtil.createDataSources(dsNames)
             : SqlImportUtil.createDataSources(dsNames, childGroup);
         return new TreePattern(dsGroup);
+    }
+
+    @Override
+    public boolean canNavigateToDatabaseNode(@NotNull String dataSourceId,
+                                             @Nullable String schemaKey,
+                                             @Nullable String explicitSchema,
+                                             @NotNull String tableName,
+                                             @Nullable String columnName) {
+        if (project.isDisposed() || dataSourceId.isBlank() || tableName.isBlank()) {
+            return false;
+        }
+        return ReadAction.compute(() -> findDbNavigationElement(dataSourceId, schemaKey, explicitSchema, tableName, columnName) != null);
+    }
+
+    @Override
+    public boolean navigateToDatabaseNode(@NotNull String dataSourceId,
+                                          @Nullable String schemaKey,
+                                          @Nullable String explicitSchema,
+                                          @NotNull String tableName,
+                                          @Nullable String columnName) {
+        if (project.isDisposed() || dataSourceId.isBlank() || tableName.isBlank()) {
+            return false;
+        }
+        DbElement target = ReadAction.compute(() ->
+            findDbNavigationElement(dataSourceId, schemaKey, explicitSchema, tableName, columnName)
+        );
+        if (target == null) {
+            return false;
+        }
+        Runnable selectTask = () -> {
+            if (project.isDisposed()) {
+                return;
+            }
+            try {
+                DatabaseView.select(project, List.of(target), true, true);
+            } catch (Throwable ex) {
+                LOG.warn("Failed to select node in Database tool window: " + tableName + (columnName != null ? "." + columnName : ""), ex);
+            }
+        };
+        if (ApplicationManager.getApplication() == null || ApplicationManager.getApplication().isDispatchThread()) {
+            selectTask.run();
+        } else {
+            ApplicationManager.getApplication().invokeLater(selectTask, ModalityState.nonModal());
+        }
+        return true;
+    }
+
+    private @Nullable DbElement findDbNavigationElement(@NotNull String dataSourceId,
+                                                        @Nullable String schemaKey,
+                                                        @Nullable String explicitSchema,
+                                                        @NotNull String tableName,
+                                                        @Nullable String columnName) {
+        if (project.isDisposed()) {
+            return null;
+        }
+        DbDataSource dbDs = findDbDataSource(dataSourceId);
+        if (dbDs == null) {
+            return null;
+        }
+        String effectiveSchema = (explicitSchema != null && !explicitSchema.isBlank()) ? explicitSchema : schemaKey;
+        DasTable table = resolveTableObject(dbDs, effectiveSchema, tableName.trim());
+        if (table == null) {
+            return null;
+        }
+        DasObject targetObj = table;
+        if (columnName != null && !columnName.isBlank()) {
+            DasColumn matchedCol = findColumnCaseInsensitive(table, columnName.trim());
+            if (matchedCol == null) {
+                return null;
+            }
+            targetObj = matchedCol;
+        }
+        return DbImplUtil.findElement(dbDs, targetObj);
+    }
+
+    private static @Nullable DasColumn findColumnCaseInsensitive(@NotNull DasTable table, @NotNull String columnName) {
+        JBIterable<? extends DasColumn> cols = DasUtil.getColumns(table);
+        if (cols == null) {
+            return null;
+        }
+        for (DasColumn col : cols) {
+            if (col != null && col.getName() != null && col.getName().equalsIgnoreCase(columnName)) {
+                return col;
+            }
+        }
+        return null;
     }
 
     private @Nullable DbDataSource findDbDataSource(@NotNull String dataSourceId) {

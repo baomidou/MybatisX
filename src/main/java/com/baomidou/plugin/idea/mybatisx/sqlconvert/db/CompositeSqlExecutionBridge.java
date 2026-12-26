@@ -293,6 +293,32 @@ public final class CompositeSqlExecutionBridge implements SqlExecutionBridge, Di
     }
 
     @Override
+    public boolean canNavigateToDatabaseNode(@NotNull String dataSourceId,
+                                             @Nullable String schemaKey,
+                                             @Nullable String explicitSchema,
+                                             @NotNull String tableName,
+                                             @Nullable String columnName) {
+        if (isStandaloneId(dataSourceId) || getProviderMode() != DataSourceProviderMode.DATAGRIP) {
+            return false;
+        }
+        IdeDatabaseSqlExecutionBridge ide = ideBridge();
+        return ide != null && ide.canNavigateToDatabaseNode(dataSourceId, schemaKey, explicitSchema, tableName, columnName);
+    }
+
+    @Override
+    public boolean navigateToDatabaseNode(@NotNull String dataSourceId,
+                                          @Nullable String schemaKey,
+                                          @Nullable String explicitSchema,
+                                          @NotNull String tableName,
+                                          @Nullable String columnName) {
+        if (isStandaloneId(dataSourceId) || getProviderMode() != DataSourceProviderMode.DATAGRIP) {
+            return false;
+        }
+        IdeDatabaseSqlExecutionBridge ide = ideBridge();
+        return ide != null && ide.navigateToDatabaseNode(dataSourceId, schemaKey, explicitSchema, tableName, columnName);
+    }
+
+    @Override
     public boolean openInConsole(@NotNull String dataSourceId,
                                  @Nullable String schemaKey,
                                  @NotNull String sql) {

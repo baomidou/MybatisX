@@ -543,6 +543,30 @@ public interface SqlExecutionBridge {
     }
 
     /**
+     * Checks whether a DataGrip Database tool window node exists for the given table (or column).
+     * Always returns {@code false} for standalone / non-DataGrip data sources.
+     */
+    default boolean canNavigateToDatabaseNode(@NotNull String dataSourceId,
+                                              @Nullable String schemaKey,
+                                              @Nullable String explicitSchema,
+                                              @NotNull String tableName,
+                                              @Nullable String columnName) {
+        return false;
+    }
+
+    /**
+     * Selects the given table (or column) node in IntelliJ's Database tool window.
+     * Always returns {@code false} for standalone / non-DataGrip data sources.
+     */
+    default boolean navigateToDatabaseNode(@NotNull String dataSourceId,
+                                           @Nullable String schemaKey,
+                                           @Nullable String explicitSchema,
+                                           @NotNull String tableName,
+                                           @Nullable String columnName) {
+        return false;
+    }
+
+    /**
      * Opens the given SQL in IntelliJ's native Database Query Console attached to the selected DataSource.
      * Must be invoked on EDT.
      */

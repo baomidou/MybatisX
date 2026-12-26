@@ -29,6 +29,7 @@ import com.baomidou.plugin.idea.mybatisx.highlight.validation.MybatisXmlSqlSynta
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaIssue;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaMetadata;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaValidator;
+import com.baomidou.plugin.idea.mybatisx.reference.MapperXmlTableColumnGotoDeclarationHandler;
 import com.baomidou.plugin.idea.mybatisx.setting.DataSourceConfigurable;
 import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportConfigurable;
 import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportDefaultScope;
@@ -37,6 +38,9 @@ import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportSettingsPanel;
 import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportSettingsState;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.setting.PluginLanguage;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperXmlPsiSqlSupport;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperXmlSqlContextHelper;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperXmlTableColumnCompletionContributor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlCompletionContext;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlCompletionContextAnalyzer;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlPreviewCompletionContext;
@@ -537,6 +541,32 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
         }
     }
 
+    public void testGotoDeclarationDisabledOutsideDataGripMode() {
+        PsiFile mapperFile = myFixture.configureByText("GotoGuardMapper.xml", """
+            <?xml version="1.0" encoding="UTF-8" ?>
+            <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+            <mapper namespace="com.example.GotoGuardMapper">
+                <select id="find">SELECT id FROM mrc_asset_tag</select>
+            </mapper>
+            """);
+        int offset = mapperFile.getText().indexOf("mrc_asset_tag") + 3;
+        com.intellij.psi.PsiElement elem = mapperFile.findElementAt(offset);
+        assertNotNull(elem);
+
+        MapperXmlTableColumnGotoDeclarationHandler handler = new MapperXmlTableColumnGotoDeclarationHandler();
+        MybatisXDataSourceState dsState = MybatisXDataSourceState.getInstance();
+        String prevMode = dsState.getDataSourceProviderMode();
+        try {
+            dsState.setProviderMode(DataSourceProviderMode.MYBATISX);
+            assertNull(handler.getGotoDeclarationTargets(elem, offset, myFixture.getEditor()));
+
+            dsState.setProviderMode(DataSourceProviderMode.NONE);
+            assertNull(handler.getGotoDeclarationTargets(elem, offset, myFixture.getEditor()));
+        } finally {
+            dsState.setDataSourceProviderMode(prevMode);
+        }
+    }
+
     public void testCoreClassesHaveZeroDatabasePluginBytecodeReferences() throws IOException {
         Class<?>[] coreClasses = {
             SqlExecutionBridge.class,
@@ -572,6 +602,10 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
             SqlFormatStyle.class,
             SqlCompletionContext.class,
             SqlCompletionContextAnalyzer.class,
+            MapperXmlSqlContextHelper.class,
+            MapperXmlPsiSqlSupport.class,
+            MapperXmlTableColumnCompletionContributor.class,
+            MapperXmlTableColumnGotoDeclarationHandler.class,
             SqlPreviewCompletionContext.class,
             SqlPreviewCompletionContributor.class,
             ConvertXmlToSqlDialog.class,

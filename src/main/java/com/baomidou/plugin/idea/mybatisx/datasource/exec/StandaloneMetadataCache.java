@@ -327,7 +327,8 @@ public final class StandaloneMetadataCache {
                             }
                             String typeName = safeGetString(rs, "TYPE_NAME");
                             int colSize = safeGetInt(rs, "COLUMN_SIZE");
-                            String fullType = formatColumnType(typeName, colSize);
+                            int decimalDigits = safeGetInt(rs, "DECIMAL_DIGITS");
+                            String fullType = formatColumnType(typeName, colSize, decimalDigits);
                             boolean nullable = safeGetInt(rs, "NULLABLE") != DatabaseMetaData.columnNoNulls;
                             boolean autoGen = "YES".equalsIgnoreCase(safeGetString(rs, "IS_AUTOINCREMENT"));
                             String remarks = trimToNull(safeGetString(rs, "REMARKS"));
@@ -410,14 +411,34 @@ public final class StandaloneMetadataCache {
         return null;
     }
 
-    private static @NotNull String formatColumnType(@Nullable String typeName, int size) {
+    private static final Set<String> TYPES_WITHOUT_DISPLAY_SIZE = Set.of(
+        "date", "datetime", "timestamp", "timestamptz", "time", "timetz", "year",
+        "text", "tinytext", "mediumtext", "longtext",
+        "blob", "tinyblob", "mediumblob", "longblob",
+        "clob", "nclob", "json", "jsonb", "bytea", "boolean", "bool", "uuid"
+    );
+
+    public static @NotNull String formatColumnType(@Nullable String typeName, int size, int decimalDigits) {
         if (typeName == null || typeName.isBlank()) {
             return "";
         }
-        if (size > 0 && size <= 65535 && !typeName.contains("(")) {
-            return typeName + "(" + size + ")";
+        String clean = typeName.trim();
+        if (clean.contains("(")) {
+            return clean;
         }
-        return typeName;
+        String baseLower = clean.toLowerCase(Locale.ROOT);
+        int spaceIdx = baseLower.indexOf(' ');
+        String headLower = spaceIdx > 0 ? baseLower.substring(0, spaceIdx) : baseLower;
+        if (TYPES_WITHOUT_DISPLAY_SIZE.contains(headLower)) {
+            return clean;
+        }
+        if (size > 0 && size <= 65535) {
+            if (decimalDigits > 0) {
+                return clean + "(" + size + "," + decimalDigits + ")";
+            }
+            return clean + "(" + size + ")";
+        }
+        return clean;
     }
 
     private static @Nullable String safeGetString(@NotNull ResultSet rs, @NotNull String col) {
