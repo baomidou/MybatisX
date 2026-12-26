@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.setting;
 
+import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceBindingScope;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
@@ -27,6 +28,7 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
     private DataSourceQuerySettingsPanel panel;
     private Configurable[] children;
     private Runnable languageChangeListener;
+    private SettingsSessionContext.ValidateTagSqlSyntaxDraftListener validateTagSqlListener;
 
     public DataSourceQueryConfigurable() {
         this(new SettingsSessionContext());
@@ -64,7 +66,8 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
         if (panel == null) {
             panel = new DataSourceQuerySettingsPanel(
                 sessionContext.isDatabasePluginAvailable(),
-                sessionContext::setProviderModeDraft
+                sessionContext::setProviderModeDraft,
+                enabled -> sessionContext.setValidateTagSqlSyntaxDraft(enabled, this)
             );
         }
         if (languageChangeListener == null) {
@@ -75,8 +78,20 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
             };
             settings.addLanguageChangeListener(languageChangeListener);
         }
+        if (validateTagSqlListener == null) {
+            validateTagSqlListener = (enabled, source) -> {
+                if (source != this && panel != null) {
+                    panel.setValidateTagSqlSyntax(enabled);
+                }
+            };
+            sessionContext.addValidateTagSqlSyntaxListener(validateTagSqlListener);
+        }
+        MybatisXDataSourceState state = MybatisXDataSourceState.getInstance();
         panel.applyTexts();
         panel.setSelectedMode(sessionContext.getProviderModeDraft());
+        panel.setBindingScope(state.resolveBindingScope());
+        panel.setSyncIdeaSqlResolutionScope(state.isSyncIdeaSqlResolutionScope());
+        panel.setValidateTagSqlSyntax(sessionContext.isValidateTagSqlSyntaxDraft());
         return panel.getRootPanel();
     }
 
@@ -85,9 +100,12 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
         if (panel == null) {
             return false;
         }
-        DataSourceProviderMode saved = MybatisXDataSourceState.getInstance()
-            .resolveProviderMode(sessionContext.isDatabasePluginAvailable());
-        return panel.getSelectedMode() != saved;
+        MybatisXDataSourceState state = MybatisXDataSourceState.getInstance();
+        DataSourceProviderMode saved = state.resolveProviderMode(sessionContext.isDatabasePluginAvailable());
+        return panel.getSelectedMode() != saved
+            || panel.getSelectedBindingScope() != state.resolveBindingScope()
+            || panel.isSyncIdeaSqlResolutionScope() != state.isSyncIdeaSqlResolutionScope()
+            || panel.isValidateTagSqlSyntax() != state.isValidateTagSqlSyntax();
     }
 
     @Override
@@ -96,18 +114,30 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
             return;
         }
         DataSourceProviderMode selected = panel.getSelectedMode();
+        DataSourceBindingScope bindingScope = panel.getSelectedBindingScope();
+        boolean syncIdeaScope = panel.isSyncIdeaSqlResolutionScope();
+        boolean validateTagSql = panel.isValidateTagSqlSyntax();
         MybatisXDataSourceState state = MybatisXDataSourceState.getInstance();
         state.setProviderMode(selected);
+        state.setBindingScope(bindingScope);
+        state.setSyncIdeaSqlResolutionScope(syncIdeaScope);
+        state.setValidateTagSqlSyntax(validateTagSql);
         sessionContext.setProviderModeDraft(selected);
+        sessionContext.setValidateTagSqlSyntaxDraft(validateTagSql, this);
         state.notifyChanged();
     }
 
     @Override
     public void reset() {
         sessionContext.resetProviderModeFromState();
+        sessionContext.resetValidateTagSqlSyntaxFromState(null);
         if (panel != null) {
+            MybatisXDataSourceState state = MybatisXDataSourceState.getInstance();
             panel.applyTexts();
             panel.setSelectedMode(sessionContext.getProviderModeDraft());
+            panel.setBindingScope(state.resolveBindingScope());
+            panel.setSyncIdeaSqlResolutionScope(state.isSyncIdeaSqlResolutionScope());
+            panel.setValidateTagSqlSyntax(sessionContext.isValidateTagSqlSyntaxDraft());
         }
     }
 
@@ -116,6 +146,10 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
         if (languageChangeListener != null) {
             settings.removeLanguageChangeListener(languageChangeListener);
             languageChangeListener = null;
+        }
+        if (validateTagSqlListener != null) {
+            sessionContext.removeValidateTagSqlSyntaxListener(validateTagSqlListener);
+            validateTagSqlListener = null;
         }
         panel = null;
     }

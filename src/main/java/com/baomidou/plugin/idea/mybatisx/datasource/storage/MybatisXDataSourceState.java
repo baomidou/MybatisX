@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.datasource.storage;
 
+import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceBindingScope;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DbmsType;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.MybatisXDataSourceConfig;
@@ -41,6 +42,8 @@ public final class MybatisXDataSourceState implements PersistentStateComponent<M
     private String customDriverDownloadRepoUrl = "";
     private String customDriversDir = "";
     private String dataSourceProviderMode = "";
+    private String dataSourceBindingScope = "";
+    private boolean syncIdeaSqlResolutionScope = true;
     private boolean validateTagSqlSyntax = true;
     private boolean showInUltimateWhenDatabasePluginPresent = true;
 
@@ -175,6 +178,54 @@ public final class MybatisXDataSourceState implements PersistentStateComponent<M
 
     public void setProviderMode(@Nullable DataSourceProviderMode mode) {
         this.dataSourceProviderMode = mode == null ? "" : mode.name();
+    }
+
+    public @NotNull String getDataSourceBindingScope() {
+        return dataSourceBindingScope == null ? "" : dataSourceBindingScope;
+    }
+
+    public void setDataSourceBindingScope(@Nullable String dataSourceBindingScope) {
+        this.dataSourceBindingScope = dataSourceBindingScope == null ? "" : dataSourceBindingScope.trim();
+    }
+
+    public @NotNull DataSourceBindingScope resolveBindingScope() {
+        return DataSourceBindingScope.fromCode(dataSourceBindingScope);
+    }
+
+    public void setBindingScope(@Nullable DataSourceBindingScope scope) {
+        this.dataSourceBindingScope = scope == null ? "" : scope.name();
+    }
+
+    public static @NotNull DataSourceBindingScope resolveBindingScopeSafe() {
+        if (ApplicationManager.getApplication() == null) {
+            return DataSourceBindingScope.PROJECT;
+        }
+        try {
+            MybatisXDataSourceState state = getInstance();
+            return state == null ? DataSourceBindingScope.PROJECT : state.resolveBindingScope();
+        } catch (RuntimeException ignored) {
+            return DataSourceBindingScope.PROJECT;
+        }
+    }
+
+    public boolean isSyncIdeaSqlResolutionScope() {
+        return syncIdeaSqlResolutionScope;
+    }
+
+    public void setSyncIdeaSqlResolutionScope(boolean syncIdeaSqlResolutionScope) {
+        this.syncIdeaSqlResolutionScope = syncIdeaSqlResolutionScope;
+    }
+
+    public static boolean isSyncIdeaSqlResolutionScopeSafe() {
+        if (ApplicationManager.getApplication() == null) {
+            return true;
+        }
+        try {
+            MybatisXDataSourceState state = getInstance();
+            return state == null || state.isSyncIdeaSqlResolutionScope();
+        } catch (RuntimeException ignored) {
+            return true;
+        }
     }
 
     public boolean isValidateTagSqlSyntax() {

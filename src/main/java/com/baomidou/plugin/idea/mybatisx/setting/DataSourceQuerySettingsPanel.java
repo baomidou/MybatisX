@@ -1,11 +1,13 @@
 package com.baomidou.plugin.idea.mybatisx.setting;
 
+import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceBindingScope;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.intellij.icons.AllIcons;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.TitledSeparator;
 import com.intellij.ui.components.ActionLink;
+import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBRadioButton;
 import com.intellij.util.ui.FormBuilder;
@@ -39,6 +41,7 @@ public final class DataSourceQuerySettingsPanel {
 
     private final boolean databasePluginAvailable;
     private final @Nullable Consumer<DataSourceProviderMode> onModeSelected;
+    private final @Nullable Consumer<Boolean> onValidateTagSqlSyntaxChanged;
     private final JPanel rootPanel;
 
     private final JBLabel envBannerLabel = new JBLabel("", AllIcons.General.Information, SwingConstants.LEFT);
@@ -50,6 +53,20 @@ public final class DataSourceQuerySettingsPanel {
     private final JBLabel mybatisXHint = new JBLabel();
     private final JBRadioButton noneRadio = new JBRadioButton();
     private final JBLabel noneHint = new JBLabel();
+
+    private final TitledSeparator validationSeparator = new TitledSeparator();
+    private final JBCheckBox validateTagSqlSyntaxCheckBox = new JBCheckBox("", true);
+    private final JBLabel validateTagSqlSyntaxHint = new JBLabel();
+
+    private final TitledSeparator bindingScopeSeparator = new TitledSeparator();
+    private final JBRadioButton scopeProjectRadio = new JBRadioButton();
+    private final JBLabel scopeProjectHint = new JBLabel();
+    private final JBRadioButton scopeXmlFileRadio = new JBRadioButton();
+    private final JBLabel scopeXmlFileHint = new JBLabel();
+    private final JBRadioButton scopeTagRadio = new JBRadioButton();
+    private final JBLabel scopeTagHint = new JBLabel();
+    private final JBCheckBox syncIdeaScopeCheckBox = new JBCheckBox("", true);
+    private final JBLabel syncIdeaScopeHint = new JBLabel();
 
     private final TitledSeparator cascadeSeparator = new TitledSeparator();
     private final JBLabel dialogBehaviorStatusLabel = new JBLabel();
@@ -67,8 +84,15 @@ public final class DataSourceQuerySettingsPanel {
 
     public DataSourceQuerySettingsPanel(boolean databasePluginAvailable,
                                         @Nullable Consumer<DataSourceProviderMode> onModeSelected) {
+        this(databasePluginAvailable, onModeSelected, null);
+    }
+
+    public DataSourceQuerySettingsPanel(boolean databasePluginAvailable,
+                                        @Nullable Consumer<DataSourceProviderMode> onModeSelected,
+                                        @Nullable Consumer<Boolean> onValidateTagSqlSyntaxChanged) {
         this.databasePluginAvailable = databasePluginAvailable;
         this.onModeSelected = onModeSelected;
+        this.onValidateTagSqlSyntaxChanged = onValidateTagSqlSyntaxChanged;
 
         ButtonGroup modeGroup = new ButtonGroup();
         modeGroup.add(dataGripRadio);
@@ -77,9 +101,19 @@ public final class DataSourceQuerySettingsPanel {
 
         dataGripRadio.setEnabled(databasePluginAvailable);
 
+        ButtonGroup scopeGroup = new ButtonGroup();
+        scopeGroup.add(scopeProjectRadio);
+        scopeGroup.add(scopeXmlFileRadio);
+        scopeGroup.add(scopeTagRadio);
+
         styleHint(dataGripHint);
         styleHint(mybatisXHint);
         styleHint(noneHint);
+        styleHint(validateTagSqlSyntaxHint);
+        styleHint(scopeProjectHint);
+        styleHint(scopeXmlFileHint);
+        styleHint(scopeTagHint);
+        styleHint(syncIdeaScopeHint);
 
         ActionListener radioListener = e -> {
             if (!updatingUi) {
@@ -93,6 +127,11 @@ public final class DataSourceQuerySettingsPanel {
         dataGripRadio.addActionListener(radioListener);
         mybatisXRadio.addActionListener(radioListener);
         noneRadio.addActionListener(radioListener);
+        validateTagSqlSyntaxCheckBox.addActionListener(e -> {
+            if (!updatingUi && this.onValidateTagSqlSyntaxChanged != null) {
+                this.onValidateTagSqlSyntaxChanged.accept(validateTagSqlSyntaxCheckBox.isSelected());
+            }
+        });
 
         JPanel envBanner = new JPanel(new BorderLayout(JBUI.scale(6), 0));
         envBanner.setBackground(SettingsSessionContext.INFO_BANNER_BG);
@@ -133,6 +172,23 @@ public final class DataSourceQuerySettingsPanel {
             .addComponent(noneRadio)
             .addComponent(indentHint(noneHint))
             .addVerticalGap(12)
+            .addComponent(bindingScopeSeparator)
+            .addComponent(scopeProjectRadio)
+            .addComponent(indentHint(scopeProjectHint))
+            .addVerticalGap(4)
+            .addComponent(scopeXmlFileRadio)
+            .addComponent(indentHint(scopeXmlFileHint))
+            .addVerticalGap(4)
+            .addComponent(scopeTagRadio)
+            .addComponent(indentHint(scopeTagHint))
+            .addVerticalGap(6)
+            .addComponent(syncIdeaScopeCheckBox)
+            .addComponent(indentHint(syncIdeaScopeHint))
+            .addVerticalGap(12)
+            .addComponent(validationSeparator)
+            .addComponent(validateTagSqlSyntaxCheckBox)
+            .addComponent(indentHint(validateTagSqlSyntaxHint))
+            .addVerticalGap(12)
             .addComponent(cascadeSeparator)
             .addComponent(summaryCard)
             .addComponentFillVertically(new JPanel(), 0)
@@ -140,6 +196,8 @@ public final class DataSourceQuerySettingsPanel {
         rootPanel.setBorder(JBUI.Borders.empty(6, 10));
 
         setSelectedMode(databasePluginAvailable ? DataSourceProviderMode.DATAGRIP : DataSourceProviderMode.MYBATISX);
+        setBindingScope(DataSourceBindingScope.PROJECT);
+        setSyncIdeaSqlResolutionScope(true);
         applyTexts();
     }
 
@@ -193,6 +251,53 @@ public final class DataSourceQuerySettingsPanel {
         updateCascadeSummary();
     }
 
+    public boolean isValidateTagSqlSyntax() {
+        return validateTagSqlSyntaxCheckBox.isSelected();
+    }
+
+    public void setValidateTagSqlSyntax(boolean enabled) {
+        updatingUi = true;
+        try {
+            validateTagSqlSyntaxCheckBox.setSelected(enabled);
+        } finally {
+            updatingUi = false;
+        }
+    }
+
+    public @NotNull DataSourceBindingScope getSelectedBindingScope() {
+        if (scopeXmlFileRadio.isSelected()) {
+            return DataSourceBindingScope.XML_FILE;
+        }
+        if (scopeTagRadio.isSelected()) {
+            return DataSourceBindingScope.TAG;
+        }
+        return DataSourceBindingScope.PROJECT;
+    }
+
+    public void setBindingScope(@NotNull DataSourceBindingScope scope) {
+        updatingUi = true;
+        try {
+            scopeProjectRadio.setSelected(scope == DataSourceBindingScope.PROJECT);
+            scopeXmlFileRadio.setSelected(scope == DataSourceBindingScope.XML_FILE);
+            scopeTagRadio.setSelected(scope == DataSourceBindingScope.TAG);
+        } finally {
+            updatingUi = false;
+        }
+    }
+
+    public boolean isSyncIdeaSqlResolutionScope() {
+        return syncIdeaScopeCheckBox.isSelected();
+    }
+
+    public void setSyncIdeaSqlResolutionScope(boolean enabled) {
+        updatingUi = true;
+        try {
+            syncIdeaScopeCheckBox.setSelected(enabled);
+        } finally {
+            updatingUi = false;
+        }
+    }
+
     public void applyTexts() {
         envBannerLabel.setText("<html>" + MybatisXBundle.message(
             databasePluginAvailable
@@ -214,6 +319,21 @@ public final class DataSourceQuerySettingsPanel {
         noneRadio.setText(MybatisXBundle.message("dataSource.providerMode.none"));
         noneHint.setText("<html>" + MybatisXBundle.message("settings.dataSourceQuery.mode.none.hint") + "</html>");
 
+        bindingScopeSeparator.setText(MybatisXBundle.message("settings.dataSourceQuery.section.bindingScope"));
+        scopeProjectRadio.setText(MybatisXBundle.message("dataSource.bindingScope.project.label"));
+        scopeProjectHint.setText("<html>" + MybatisXBundle.message("dataSource.bindingScope.project.hint") + "</html>");
+        scopeXmlFileRadio.setText(MybatisXBundle.message("dataSource.bindingScope.xmlFile.label"));
+        scopeXmlFileHint.setText("<html>" + MybatisXBundle.message("dataSource.bindingScope.xmlFile.hint") + "</html>");
+        scopeTagRadio.setText(MybatisXBundle.message("dataSource.bindingScope.tag.label"));
+        scopeTagHint.setText("<html>" + MybatisXBundle.message("dataSource.bindingScope.tag.hint") + "</html>");
+        syncIdeaScopeCheckBox.setText(MybatisXBundle.message("dataSource.syncIdeaSqlResolutionScope.label"));
+        syncIdeaScopeHint.setText("<html>" + MybatisXBundle.message("dataSource.syncIdeaSqlResolutionScope.hint") + "</html>");
+
+        validationSeparator.setText(MybatisXBundle.message("settings.dataSourceQuery.section.validation"));
+        validateTagSqlSyntaxCheckBox.setText(MybatisXBundle.message("dataSource.validateTagSqlSyntax.label"));
+        validateTagSqlSyntaxCheckBox.setToolTipText(MybatisXBundle.message("dataSource.validateTagSqlSyntax.tooltip"));
+        validateTagSqlSyntaxHint.setText("<html>" + MybatisXBundle.message("settings.dataSourceQuery.validation.hint") + "</html>");
+
         cascadeSeparator.setText(MybatisXBundle.message("settings.dataSourceQuery.section.cascadeSummary"));
 
         String openText = MybatisXBundle.message("settings.common.openSubpage");
@@ -230,6 +350,11 @@ public final class DataSourceQuerySettingsPanel {
         DataSourceProviderMode mode = getSelectedMode();
         boolean mybatisXActive = mode == DataSourceProviderMode.MYBATISX;
         boolean queryFeaturesActive = mode != DataSourceProviderMode.NONE;
+        boolean syncAvailable = mode == DataSourceProviderMode.DATAGRIP && databasePluginAvailable;
+        scopeProjectRadio.setEnabled(queryFeaturesActive);
+        scopeXmlFileRadio.setEnabled(queryFeaturesActive);
+        scopeTagRadio.setEnabled(queryFeaturesActive);
+        syncIdeaScopeCheckBox.setEnabled(syncAvailable);
 
         String dialogKey = switch (mode) {
             case DATAGRIP -> "settings.dataSourceQuery.summary.dialog.datagrip";

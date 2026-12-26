@@ -6,6 +6,7 @@ import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceSt
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaMetadata;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.vfs.VirtualFile;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -250,6 +251,45 @@ public final class CompositeSqlExecutionBridge implements SqlExecutionBridge, Di
         }
         IdeDatabaseSqlExecutionBridge ide = ideBridge();
         return ide != null ? ide.fetchColumnComments(dataSourceId, defaultSchemaKey, tables) : ColumnCommentLookupResult.empty();
+    }
+
+    @Override
+    public @NotNull SqlResolutionSyncState getSqlResolutionScopeState(@Nullable VirtualFile file,
+                                                                      @Nullable String dataSourceId,
+                                                                      @Nullable String schemaKey) {
+        if (dataSourceId == null || dataSourceId.isBlank() || isStandaloneId(dataSourceId)) {
+            return SqlResolutionSyncState.NOT_APPLICABLE;
+        }
+        if (getProviderMode() != DataSourceProviderMode.DATAGRIP) {
+            return SqlResolutionSyncState.NOT_APPLICABLE;
+        }
+        IdeDatabaseSqlExecutionBridge ide = ideBridge();
+        return ide != null
+            ? ide.getSqlResolutionScopeState(file, dataSourceId, schemaKey)
+            : SqlResolutionSyncState.UNAVAILABLE;
+    }
+
+    @Override
+    public boolean syncSqlResolutionScope(@Nullable VirtualFile file,
+                                          @Nullable String dataSourceId,
+                                          @Nullable String schemaKey) {
+        if (dataSourceId == null || dataSourceId.isBlank() || isStandaloneId(dataSourceId)) {
+            return false;
+        }
+        if (getProviderMode() != DataSourceProviderMode.DATAGRIP) {
+            return false;
+        }
+        IdeDatabaseSqlExecutionBridge ide = ideBridge();
+        return ide != null && ide.syncSqlResolutionScope(file, dataSourceId, schemaKey);
+    }
+
+    @Override
+    public boolean clearSqlResolutionScope(@Nullable VirtualFile file) {
+        if (getProviderMode() != DataSourceProviderMode.DATAGRIP) {
+            return false;
+        }
+        IdeDatabaseSqlExecutionBridge ide = ideBridge();
+        return ide != null && ide.clearSqlResolutionScope(file);
     }
 
     @Override

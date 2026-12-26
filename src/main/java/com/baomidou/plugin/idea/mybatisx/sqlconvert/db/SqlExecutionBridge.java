@@ -4,6 +4,7 @@ import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaMetadata;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.TableKeyInfo;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.vfs.VirtualFile;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -493,6 +494,52 @@ public interface SqlExecutionBridge {
                 return names;
             }
         };
+    }
+
+    /**
+     * Synchronization status between MyBatisX's selected DataGrip DataSource/Schema and IntelliJ's
+     * native SQL Resolution Scopes ({@code SqlResolveMappings}).
+     */
+    enum SqlResolutionSyncState {
+        /** Not applicable (standalone DataSource, NONE mode, or no selection). */
+        NOT_APPLICABLE,
+        /** Native IDEA SQL Resolution Scope matches the selected DataSource &amp; Schema. */
+        SYNCED,
+        /** Native IDEA SQL Resolution Scope is unset or points to a different DataSource / Schema. */
+        OUT_OF_SYNC,
+        /** Native Database Tools API is unavailable or could not be queried safely. */
+        UNAVAILABLE
+    }
+
+    /**
+     * Checks whether IntelliJ's native SQL Resolution Scope for {@code file} (or project root when
+     * {@code file} is {@code null}) matches {@code (dataSourceId, schemaKey)}.
+     */
+    default @NotNull SqlResolutionSyncState getSqlResolutionScopeState(@Nullable VirtualFile file,
+                                                                       @Nullable String dataSourceId,
+                                                                       @Nullable String schemaKey) {
+        return SqlResolutionSyncState.NOT_APPLICABLE;
+    }
+
+    /**
+     * Updates IntelliJ's native SQL Resolution Scope for {@code file} (or project root when
+     * {@code file} is {@code null}) to target {@code (dataSourceId, schemaKey)}.
+     *
+     * @return {@code true} if the mapping was synced (or already matched)
+     */
+    default boolean syncSqlResolutionScope(@Nullable VirtualFile file,
+                                           @Nullable String dataSourceId,
+                                           @Nullable String schemaKey) {
+        return false;
+    }
+
+    /**
+     * Clears any explicit IntelliJ native SQL Resolution Scope override on {@code file}.
+     *
+     * @return {@code true} if cleared cleanly
+     */
+    default boolean clearSqlResolutionScope(@Nullable VirtualFile file) {
+        return false;
     }
 
     /**

@@ -1,8 +1,15 @@
 package com.baomidou.plugin.idea.mybatisx.highlight.validation;
 
+import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
+import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
+import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSourceService;
+import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSourceService.IdeaScopeSyncStatus;
 import com.baomidou.plugin.idea.mybatisx.dom.model.Mapper;
 import com.baomidou.plugin.idea.mybatisx.dom.model.Sql;
+import com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
 import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
+import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.util.DomUtils;
 import com.baomidou.plugin.idea.mybatisx.util.MapperUtils;
 import com.intellij.lang.ASTNode;
@@ -14,6 +21,7 @@ import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.DumbService;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.util.TextRange;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.xml.XmlFile;
@@ -24,7 +32,6 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -32,12 +39,13 @@ import java.util.function.Function;
 
 /**
  * Validates complete SQL statements inside MyBatis Mapper XML statement tags
- * ({@code <select>}, {@code <insert>}, {@code <update>}, {@code <delete>}) using Druid.
+ * ({@code <select>}, {@code <insert>}, {@code <update>}, {@code <delete>}) using Druid
+ * for SQL syntax parsing and {@link SqlSchemaValidator} for table/alias/column validation
+ * against the project-selected DataSource and Database (DataGrip or MyBatisX standalone).
  * <p>
- * Controlled by {@code SqlLanguageResolver#isSqlSyntaxValidationEnabled()} (enabled automatically in
- * Community Edition / no-SQL-plugin environments under {@code AUTO} mode).
- * Reusable {@code <sql>} fragments are skipped directly, while {@code <include refid="..."/>} references
- * inside statement tags are expanded when resolvable.
+ * Controlled by {@link MybatisXDataSourceState#isValidateTagSqlSyntax()} (default enabled)
+ * and {@link SqlValidationMode}. Reusable {@code <sql>} fragments are skipped directly, while
+ * {@code <include refid="..."/>} references inside statement tags are expanded when resolvable.
  */
 public class MybatisXmlSqlSyntaxAnnotator implements Annotator, DumbAware {
 
@@ -45,7 +53,7 @@ public class MybatisXmlSqlSyntaxAnnotator implements Annotator, DumbAware {
 
     @Override
     public void annotate(@NotNull PsiElement element, @NotNull AnnotationHolder holder) {
-        if (!SqlLanguageResolver.isSqlSyntaxValidationEnabled()) {
+        if (!isMapperTagSqlValidationEnabled()) {
             return;
         }
         if (!(element instanceof XmlTag tag)) {
@@ -83,25 +91,96 @@ public class MybatisXmlSqlSyntaxAnnotator implements Annotator, DumbAware {
 
         String xmlBody = tagText.substring(relStart, relEnd);
         Function<String, String> includeResolver = buildIncludeResolver(containingFile, project);
-        List<SqlSyntaxError> errors = SqlSyntaxValidator.validateMybatisXmlStatement(
-            xmlBody,
-            SqlLanguageResolver.resolveGlobalDialect(),
-            includeResolver
-        );
-        for (SqlSyntaxError error : errors) {
-            int start = bodyStart + error.startOffset();
-            int end = bodyStart + error.endOffset();
-            if (end <= start) {
-                end = Math.min(start + 1, bodyEnd);
+
+        VirtualFile virtualFile = containingFile.getVirtualFile();
+        String filePath = virtualFile != null ? virtualFile.getPath() : null;
+        String statementId = tag.getAttributeValue("id");
+
+        ProjectMapperDataSourceService dsService = ProjectMapperDataSourceService.getInstance(project);
+        SqlDialect dialect = dsService != null
+            ? dsService.resolveEffectiveDialect(filePath, statementId)
+            : SqlLanguageResolver.resolveGlobalDialect();
+
+        boolean deferSchemaValidationToDataGrip = false;
+        if (dsService != null
+            && dsService.getActiveProviderMode() == DataSourceProviderMode.DATAGRIP
+            && SqlLanguageResolver.hasExternalSqlLanguage()
+            && SqlLanguageResolver.getValidationMode() == SqlValidationMode.AUTO) {
+            IdeaScopeSyncStatus syncStatus = dsService.getIdeaSqlResolutionSyncStatus(virtualFile, statementId);
+            if (syncStatus == IdeaScopeSyncStatus.SYNCED) {
+                deferSchemaValidationToDataGrip = true;
             }
-            if (start >= bodyEnd) {
-                start = Math.max(bodyStart, bodyEnd - 1);
-                end = bodyEnd;
-            }
-            holder.newAnnotation(HighlightSeverity.ERROR, error.message())
-                .range(new TextRange(start, end))
-                .create();
         }
+
+        SqlSchemaMetadata schemaMetadata = (dsService != null && !deferSchemaValidationToDataGrip)
+            ? dsService.resolveEffectiveSchemaMetadata(filePath, statementId)
+            : SqlSchemaMetadata.EMPTY;
+
+        SqlSyntaxValidator.ValidationResult result = SqlSyntaxValidator.validateMybatisXmlStatementWithSchema(
+            xmlBody,
+            dialect,
+            includeResolver,
+            schemaMetadata
+        );
+
+        for (SqlSyntaxError error : result.syntaxErrors()) {
+            reportError(holder, bodyStart, bodyEnd, error.startOffset(), error.endOffset(), error.message());
+        }
+        for (SqlSchemaIssue issue : result.schemaIssues()) {
+            reportError(holder, bodyStart, bodyEnd, issue.startOffset(), issue.endOffset(), formatSchemaIssue(issue));
+        }
+    }
+
+    private static boolean isMapperTagSqlValidationEnabled() {
+        if (!MybatisXDataSourceState.isValidateTagSqlSyntaxSafe()) {
+            return false;
+        }
+        return SqlLanguageResolver.getValidationMode() != SqlValidationMode.DISABLED;
+    }
+
+    private static void reportError(@NotNull AnnotationHolder holder,
+                                    int bodyStart,
+                                    int bodyEnd,
+                                    int relStart,
+                                    int relEnd,
+                                    @NotNull String message) {
+        int start = bodyStart + relStart;
+        int end = bodyStart + relEnd;
+        if (end <= start) {
+            end = Math.min(start + 1, bodyEnd);
+        }
+        if (start >= bodyEnd) {
+            start = Math.max(bodyStart, bodyEnd - 1);
+            end = bodyEnd;
+        }
+        holder.newAnnotation(HighlightSeverity.ERROR, message)
+            .range(new TextRange(start, end))
+            .create();
+    }
+
+    private static @NotNull String formatSchemaIssue(@NotNull SqlSchemaIssue issue) {
+        String base = switch (issue.kind()) {
+            case UNKNOWN_TABLE -> {
+                String fullName = (issue.qualifier() != null && !issue.qualifier().isBlank())
+                    ? issue.qualifier() + "." + issue.symbol()
+                    : issue.symbol();
+                yield MybatisXBundle.message("sqlValidation.schema.unknownTable", fullName);
+            }
+            case UNKNOWN_QUALIFIER -> MybatisXBundle.message("sqlValidation.schema.unknownQualifier", issue.symbol());
+            case UNKNOWN_COLUMN -> {
+                if (issue.tableName() != null && !issue.tableName().isBlank()) {
+                    yield MybatisXBundle.message("sqlValidation.schema.unknownColumnInTable", issue.symbol(), issue.tableName());
+                }
+                if (issue.qualifier() != null && !issue.qualifier().isBlank()) {
+                    yield MybatisXBundle.message("sqlValidation.schema.unknownColumnInTable", issue.symbol(), issue.qualifier());
+                }
+                yield MybatisXBundle.message("sqlValidation.schema.unknownColumn", issue.symbol());
+            }
+        };
+        if (issue.suggestion() != null && !issue.suggestion().isBlank()) {
+            return base + MybatisXBundle.message("sqlValidation.schema.didYouMean", issue.suggestion());
+        }
+        return base;
     }
 
     private static @Nullable int[] extractTagBodyRange(@NotNull XmlTag tag) {

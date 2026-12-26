@@ -1,8 +1,11 @@
 package com.baomidou.plugin.idea.mybatisx.datasource.ui;
 
+import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceBindingScope;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSourceService;
+import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSourceService.IdeaScopeSyncStatus;
+import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSourceService.ResolvedBinding;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.setting.DataSourceQueryConfigurable;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge;
@@ -13,15 +16,24 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.ui.DataSourceTreeSelector;
 import com.baomidou.plugin.idea.mybatisx.util.DomUtils;
 import com.intellij.icons.AllIcons;
 import com.intellij.openapi.application.ReadAction;
+import com.intellij.openapi.editor.Editor;
+import com.intellij.openapi.editor.event.CaretEvent;
+import com.intellij.openapi.editor.event.CaretListener;
 import com.intellij.openapi.fileEditor.FileEditor;
+import com.intellij.openapi.fileEditor.TextEditor;
 import com.intellij.openapi.options.ShowSettingsUtil;
 import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ComboBox;
+import com.intellij.openapi.util.Key;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiManager;
+import com.intellij.psi.util.PsiTreeUtil;
+import com.intellij.psi.xml.XmlTag;
 import com.intellij.ui.EditorNotificationProvider;
+import com.intellij.ui.EditorNotifications;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.SimpleListCellRenderer;
 import com.intellij.ui.components.ActionLink;
@@ -42,24 +54,36 @@ import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.event.ActionListener;
 import java.util.List;
+import java.util.Locale;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 
 /**
- * Editor top bar shown at the top of MyBatis Mapper XML files to switch the single project-shared
- * DataSource and Database/Schema (following MyBatisX's configured {@link DataSourceProviderMode})
+ * Editor top bar shown at the top of MyBatis Mapper XML files to switch the active
+ * DataSource and Database/Schema (at {@link DataSourceBindingScope#PROJECT},
+ * {@link DataSourceBindingScope#XML_FILE}, or {@link DataSourceBindingScope#TAG} scope),
+ * monitor/trigger IDEA native SQL Resolution Scopes sync in DataGrip mode,
  * and toggle tag-level SQL syntax &amp; column validation.
  * <p>
- * IMPORTANT: Contains zero {@code com.intellij.database.*} imports so Community Edition runs safely.
+ * IMPORTANT: Contains zero {@code com.intellij.database.*} or {@code com.intellij.sql.*} imports
+ * so Community Edition runs safely.
  */
 public final class MapperXmlDataSourceEditorNotificationProvider implements EditorNotificationProvider, DumbAware {
 
     private static final Color OK_FG = new JBColor(new Color(0x1A7F37), new Color(0x57AB5A));
     private static final Color WARN_FG = new JBColor(new Color(0x9A6700), new Color(0xE3B341));
+    private static final Set<String> STATEMENT_TAGS = Set.of("select", "insert", "update", "delete");
+    private static final Key<Boolean> TAG_CARET_LISTENER_KEY = Key.create("mybatisx.xmlDataSource.tagCaretListener");
 
     private record BannerSnapshot(
         @NotNull DataSourceProviderMode mode,
+        @NotNull DataSourceBindingScope bindingScope,
+        @NotNull VirtualFile file,
+        @Nullable String activeStatementId,
+        @Nullable DataSourceBindingScope bindingSourceScope,
         boolean databasePluginAvailable,
         boolean validateTagSqlSyntax,
         @NotNull List<DataSourceDescriptor> dataSources,
@@ -67,7 +91,8 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
         @NotNull List<SchemaDescriptor> schemas,
         @Nullable String selectedSchemaKey,
         boolean refreshing,
-        int loadedTableCount
+        int loadedTableCount,
+        @NotNull IdeaScopeSyncStatus ideaScopeSyncStatus
     ) {
     }
 
@@ -102,42 +127,121 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
             return fileEditor -> null;
         }
 
+        DataSourceBindingScope bindingScope = service.getBindingScope();
         boolean dbAvailable = service.isDatabasePluginAvailable();
         boolean validateEnabled = MybatisXDataSourceState.isValidateTagSqlSyntaxSafe();
         SqlExecutionBridge bridge = SqlExecutionBridge.getInstance(project);
-
         List<DataSourceDescriptor> dataSources = bridge != null
             ? ReadAction.compute(bridge::listDataSources)
             : List.of();
-        String savedDsId = service.getActiveDataSourceId();
-        String savedSchemaKey = service.getActiveSchemaKey();
 
-        DataSourceDescriptor selectedDs = findById(dataSources, savedDsId);
-        List<SchemaDescriptor> schemas = List.of();
-        boolean refreshing = false;
-        int loadedTableCount = 0;
+        return fileEditor -> {
+            String activeStatementId = null;
+            if (bindingScope == DataSourceBindingScope.TAG && fileEditor instanceof TextEditor textEditor) {
+                activeStatementId = installCaretListenerAndResolveTagId(project, file, textEditor);
+            }
+            ResolvedBinding resolved = service.resolveEffectiveBindingForMode(
+                mode, bindingScope, file.getPath(), activeStatementId
+            );
+            String effectiveDsId = resolved != null ? resolved.dataSourceId() : null;
+            String effectiveSchemaKey = resolved != null ? resolved.normalizedSchemaKey() : null;
+            DataSourceBindingScope sourceScope = resolved != null ? resolved.sourceScope() : null;
 
-        if (selectedDs != null && bridge != null) {
-            schemas = !selectedDs.schemas().isEmpty()
-                ? selectedDs.schemas()
-                : ReadAction.compute(() -> bridge.listSchemas(selectedDs.id()));
-            refreshing = bridge.isMetadataRefreshing(selectedDs.id());
-            String effectiveSchema = savedSchemaKey;
-            loadedTableCount = ReadAction.compute(() -> bridge.getLoadedTableCount(selectedDs.id(), effectiveSchema));
+            DataSourceDescriptor selectedDs = findById(dataSources, effectiveDsId);
+            List<SchemaDescriptor> schemas = List.of();
+            boolean refreshing = false;
+            int loadedTableCount = 0;
+
+            if (selectedDs != null && bridge != null) {
+                final String dsId = selectedDs.id();
+                schemas = !selectedDs.schemas().isEmpty()
+                    ? selectedDs.schemas()
+                    : ReadAction.compute(() -> bridge.listSchemas(dsId));
+                refreshing = bridge.isMetadataRefreshing(dsId);
+                loadedTableCount = ReadAction.compute(() -> bridge.getLoadedTableCount(dsId, effectiveSchemaKey));
+            }
+
+            IdeaScopeSyncStatus syncStatus = (mode == DataSourceProviderMode.DATAGRIP && selectedDs != null)
+                ? service.getIdeaSqlResolutionSyncStatus(file, activeStatementId)
+                : IdeaScopeSyncStatus.NOT_APPLICABLE;
+
+            BannerSnapshot snapshot = new BannerSnapshot(
+                mode,
+                bindingScope,
+                file,
+                activeStatementId,
+                sourceScope,
+                dbAvailable,
+                validateEnabled,
+                dataSources,
+                selectedDs,
+                schemas,
+                effectiveSchemaKey,
+                refreshing,
+                loadedTableCount,
+                syncStatus
+            );
+            return buildHeaderBar(project, service, snapshot);
+        };
+    }
+
+    private static @Nullable String installCaretListenerAndResolveTagId(@NotNull Project project,
+                                                                        @NotNull VirtualFile file,
+                                                                        @NotNull TextEditor textEditor) {
+        Editor editor = textEditor.getEditor();
+        String currentId = resolveStatementIdAtOffset(project, file, editor.getCaretModel().getOffset());
+        if (!Boolean.TRUE.equals(editor.getUserData(TAG_CARET_LISTENER_KEY))) {
+            editor.putUserData(TAG_CARET_LISTENER_KEY, Boolean.TRUE);
+            AtomicReference<String> lastStmtId = new AtomicReference<>(currentId);
+            editor.getCaretModel().addCaretListener(new CaretListener() {
+                @Override
+                public void caretPositionChanged(@NotNull CaretEvent event) {
+                    if (project.isDisposed() || !file.isValid()) {
+                        return;
+                    }
+                    ProjectMapperDataSourceService svc = ProjectMapperDataSourceService.getInstance(project);
+                    if (svc == null || svc.getBindingScope() != DataSourceBindingScope.TAG) {
+                        return;
+                    }
+                    int offset = event.getEditor().getCaretModel().getOffset();
+                    String nextId = resolveStatementIdAtOffset(project, file, offset);
+                    String prevId = lastStmtId.getAndSet(nextId);
+                    if (!Objects.equals(prevId, nextId)) {
+                        EditorNotifications.getInstance(project).updateNotifications(file);
+                    }
+                }
+            });
         }
+        return currentId;
+    }
 
-        BannerSnapshot snapshot = new BannerSnapshot(
-            mode,
-            dbAvailable,
-            validateEnabled,
-            dataSources,
-            selectedDs,
-            schemas,
-            savedSchemaKey,
-            refreshing,
-            loadedTableCount
-        );
-        return fileEditor -> buildHeaderBar(project, service, snapshot);
+    private static @Nullable String resolveStatementIdAtOffset(@NotNull Project project,
+                                                               @NotNull VirtualFile file,
+                                                               int offset) {
+        return ReadAction.compute(() -> {
+            if (project.isDisposed() || !file.isValid()) {
+                return null;
+            }
+            PsiFile psiFile = PsiManager.getInstance(project).findFile(file);
+            if (psiFile == null) {
+                return null;
+            }
+            int safeOffset = Math.max(0, Math.min(offset, Math.max(0, psiFile.getTextLength() - 1)));
+            PsiElement leaf = psiFile.findElementAt(safeOffset);
+            if (leaf == null) {
+                return null;
+            }
+            XmlTag tag = PsiTreeUtil.getParentOfType(leaf, XmlTag.class, false);
+            while (tag != null) {
+                String name = tag.getName().toLowerCase(Locale.ROOT);
+                if (STATEMENT_TAGS.contains(name)) {
+                    String id = tag.getAttributeValue("id");
+                    return (id == null || id.isBlank()) ? null : id.trim();
+                }
+                tag = tag.getParentTag();
+            }
+            return null;
+        });
     }
 
     private static @NotNull JComponent buildHeaderBar(@NotNull Project project,
@@ -154,13 +258,14 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
         left.setOpaque(false);
 
         String modeShort = MybatisXBundle.message(snapshot.mode().getBundleKey());
+        String scopeLabel = buildScopeBadgeText(snapshot);
         JBLabel dsLabel = new JBLabel(
-            MybatisXBundle.message("xmlDataSource.bar.dataSourceLabel", modeShort),
+            MybatisXBundle.message("xmlDataSource.bar.dataSourceLabelScoped", modeShort, scopeLabel),
             AllIcons.Nodes.DataTables,
             JBLabel.LEFT
         );
         dsLabel.setFont(JBUI.Fonts.smallFont());
-        dsLabel.setToolTipText(MybatisXBundle.message("xmlDataSource.bar.sharedProjectTooltip"));
+        dsLabel.setToolTipText(buildScopeTooltip(snapshot));
         left.add(dsLabel);
 
         if (snapshot.mode() == DataSourceProviderMode.DATAGRIP && !snapshot.databasePluginAvailable()) {
@@ -191,13 +296,13 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
                     return;
                 }
                 String resolvedSchema = resolveInitialSchemaKey(project, chosenDs, explicitSchema, snapshot);
-                service.setSelection(snapshot.mode(), chosenDs.id(), resolvedSchema);
+                applySelectionForScope(service, snapshot, chosenDs.id(), resolvedSchema);
             });
             dsSelector.setMinimumAndPreferredWidth(JBUI.scale(200));
             dsSelector.setPlaceholderText(MybatisXBundle.message("xmlDataSource.placeholder.selectDataSource"));
             dsSelector.setClearHandler(() -> {
                 if (!project.isDisposed()) {
-                    service.clearSelection(snapshot.mode());
+                    clearSelectionForScope(service, snapshot);
                 }
             });
             dsSelector.setDataSources(snapshot.dataSources(), snapshot.selectedDs(), snapshot.selectedSchemaKey());
@@ -249,7 +354,7 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
                 }
                 SchemaDescriptor chosen = (SchemaDescriptor) schemaCombo.getSelectedItem();
                 String key = chosen != null ? chosen.key() : "";
-                service.setSelection(snapshot.mode(), snapshot.selectedDs().id(), key);
+                applySelectionForScope(service, snapshot, snapshot.selectedDs().id(), key);
             });
             left.add(schemaCombo);
 
@@ -261,12 +366,12 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
             refreshBtn.setEnabled(snapshot.selectedDs() != null);
             refreshBtn.addActionListener(e -> {
                 if (!project.isDisposed()) {
-                    service.forceRefreshMetadata();
+                    service.forceRefreshMetadata(snapshot.file().getPath(), snapshot.activeStatementId());
                 }
             });
             left.add(refreshBtn);
 
-            addStatusComponent(left, project, snapshot);
+            addStatusComponent(left, project, service, snapshot);
         }
 
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0));
@@ -289,7 +394,7 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
 
         JButton settingsBtn = new JButton(AllIcons.General.Settings);
         settingsBtn.setFocusable(false);
-        settingsBtn.setPreferredSize(JBUI.size(26, JBUI.scale(24)));
+        settingsBtn.setPreferredSize(JBUI.size(26, 24));
         settingsBtn.setToolTipText(MybatisXBundle.message("xmlDataSource.tooltip.openDataSourceSettings"));
         settingsBtn.addActionListener(e -> {
             if (!project.isDisposed()) {
@@ -307,8 +412,69 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
         return bar;
     }
 
+    private static void applySelectionForScope(@NotNull ProjectMapperDataSourceService service,
+                                               @NotNull BannerSnapshot snapshot,
+                                               @NotNull String dataSourceId,
+                                               @Nullable String schemaKey) {
+        switch (snapshot.bindingScope()) {
+            case PROJECT -> service.setSelection(snapshot.mode(), dataSourceId, schemaKey);
+            case XML_FILE -> service.setFileSelection(snapshot.mode(), snapshot.file(), snapshot.file().getPath(), dataSourceId, schemaKey);
+            case TAG -> {
+                if (snapshot.activeStatementId() != null) {
+                    service.setTagSelection(
+                        snapshot.mode(), snapshot.file(), snapshot.file().getPath(),
+                        snapshot.activeStatementId(), dataSourceId, schemaKey
+                    );
+                } else {
+                    service.setFileSelection(snapshot.mode(), snapshot.file(), snapshot.file().getPath(), dataSourceId, schemaKey);
+                }
+            }
+        }
+    }
+
+    private static void clearSelectionForScope(@NotNull ProjectMapperDataSourceService service,
+                                               @NotNull BannerSnapshot snapshot) {
+        switch (snapshot.bindingScope()) {
+            case PROJECT -> service.clearSelection(snapshot.mode());
+            case XML_FILE -> service.clearFileSelection(snapshot.mode(), snapshot.file(), snapshot.file().getPath());
+            case TAG -> {
+                if (snapshot.activeStatementId() != null) {
+                    service.clearTagSelection(
+                        snapshot.mode(), snapshot.file(), snapshot.file().getPath(), snapshot.activeStatementId()
+                    );
+                } else {
+                    service.clearFileSelection(snapshot.mode(), snapshot.file(), snapshot.file().getPath());
+                }
+            }
+        }
+    }
+
+    private static @NotNull String buildScopeBadgeText(@NotNull BannerSnapshot snapshot) {
+        return switch (snapshot.bindingScope()) {
+            case PROJECT -> MybatisXBundle.message("xmlDataSource.scope.project");
+            case XML_FILE -> MybatisXBundle.message("xmlDataSource.scope.xmlFile");
+            case TAG -> snapshot.activeStatementId() != null
+                ? MybatisXBundle.message("xmlDataSource.scope.tag", snapshot.activeStatementId())
+                : MybatisXBundle.message("xmlDataSource.scope.xmlFile");
+        };
+    }
+
+    private static @NotNull String buildScopeTooltip(@NotNull BannerSnapshot snapshot) {
+        String base = switch (snapshot.bindingScope()) {
+            case PROJECT -> MybatisXBundle.message("xmlDataSource.bar.sharedProjectTooltip");
+            case XML_FILE -> MybatisXBundle.message("xmlDataSource.bar.xmlFileScopeTooltip");
+            case TAG -> MybatisXBundle.message("xmlDataSource.bar.tagScopeTooltip");
+        };
+        if (snapshot.bindingSourceScope() != null && snapshot.bindingSourceScope() != snapshot.bindingScope()) {
+            String inheritedFrom = MybatisXBundle.message(snapshot.bindingSourceScope().getBundleKey());
+            return base + " " + MybatisXBundle.message("xmlDataSource.bar.inheritedHint", inheritedFrom);
+        }
+        return base;
+    }
+
     private static void addStatusComponent(@NotNull JPanel target,
                                            @NotNull Project project,
+                                           @NotNull ProjectMapperDataSourceService service,
                                            @NotNull BannerSnapshot snapshot) {
         if (snapshot.dataSources().isEmpty()) {
             if (snapshot.mode() == DataSourceProviderMode.MYBATISX) {
@@ -359,7 +525,7 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
             );
             loaded.setFont(JBUI.Fonts.smallFont());
             loaded.setForeground(OK_FG);
-            loaded.setToolTipText(MybatisXBundle.message("xmlDataSource.bar.sharedProjectTooltip"));
+            loaded.setToolTipText(buildScopeTooltip(snapshot));
             target.add(loaded);
         } else {
             String key = snapshot.mode() == DataSourceProviderMode.DATAGRIP
@@ -370,6 +536,39 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
             emptyMeta.setForeground(WARN_FG);
             target.add(emptyMeta);
         }
+
+        if (snapshot.ideaScopeSyncStatus() == IdeaScopeSyncStatus.OUT_OF_SYNC) {
+            JBLabel outOfSync = new JBLabel(
+                MybatisXBundle.message("xmlDataSource.status.ideaScopeOutOfSync"),
+                AllIcons.General.Warning,
+                JBLabel.LEFT
+            );
+            outOfSync.setFont(JBUI.Fonts.smallFont());
+            outOfSync.setForeground(WARN_FG);
+            outOfSync.setToolTipText(MybatisXBundle.message("xmlDataSource.tooltip.ideaScopeOutOfSync"));
+            target.add(outOfSync);
+
+            ActionLink syncLink = new ActionLink(
+                MybatisXBundle.message("xmlDataSource.action.syncIdeaScope"),
+                (ActionListener) e -> {
+                    if (!project.isDisposed()) {
+                        service.syncIdeaSqlResolutionScope(snapshot.file(), snapshot.activeStatementId());
+                    }
+                }
+            );
+            syncLink.setFont(JBUI.Fonts.smallFont());
+            target.add(syncLink);
+        } else if (snapshot.ideaScopeSyncStatus() == IdeaScopeSyncStatus.TAG_CONFLICT) {
+            JBLabel conflict = new JBLabel(
+                MybatisXBundle.message("xmlDataSource.status.ideaScopeTagConflict"),
+                AllIcons.General.Information,
+                JBLabel.LEFT
+            );
+            conflict.setFont(JBUI.Fonts.smallFont());
+            conflict.setForeground(WARN_FG);
+            conflict.setToolTipText(MybatisXBundle.message("xmlDataSource.tooltip.ideaScopeTagConflict"));
+            target.add(conflict);
+        }
     }
 
     private static @Nullable String resolveInitialSchemaKey(@NotNull Project project,
@@ -379,7 +578,6 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
         if (explicitSchema != null) {
             return explicitSchema;
         }
-        // Keep currently selected schema if re-selecting the same DataSource
         if (snapshot.selectedDs() != null && Objects.equals(snapshot.selectedDs().id(), chosenDs.id())
             && snapshot.selectedSchemaKey() != null && !snapshot.selectedSchemaKey().isBlank()) {
             return snapshot.selectedSchemaKey();

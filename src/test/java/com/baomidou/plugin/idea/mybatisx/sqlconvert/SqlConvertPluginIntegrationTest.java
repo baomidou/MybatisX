@@ -4,6 +4,8 @@ import com.baomidou.plugin.idea.mybatisx.datasource.driver.JdbcDriverManager;
 import com.baomidou.plugin.idea.mybatisx.datasource.exec.MybatisXStandaloneSqlExecutionBridge;
 import com.baomidou.plugin.idea.mybatisx.datasource.exec.StandaloneConnectionManager;
 import com.baomidou.plugin.idea.mybatisx.datasource.exec.StandaloneMetadataCache;
+import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceBindingScope;
+import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DbmsType;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.JdbcUrlComposer;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.MybatisXDataSourceConfig;
@@ -13,14 +15,19 @@ import com.baomidou.plugin.idea.mybatisx.datasource.network.LocalProxyRelay;
 import com.baomidou.plugin.idea.mybatisx.datasource.network.SshTunnelManager;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.DataSourceSecretStore;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
+import com.baomidou.plugin.idea.mybatisx.datasource.storage.ProjectMapperDataSourceService;
 import com.baomidou.plugin.idea.mybatisx.datasource.ui.DataSourceManagerDialog;
 import com.baomidou.plugin.idea.mybatisx.datasource.ui.DataSourceSettingsPanel;
+import com.baomidou.plugin.idea.mybatisx.datasource.ui.MapperXmlDataSourceEditorNotificationProvider;
 import com.baomidou.plugin.idea.mybatisx.datasource.ui.PasswordPromptDialog;
 import com.baomidou.plugin.idea.mybatisx.datasource.ui.SpringImportDataSourceDialog;
 import com.baomidou.plugin.idea.mybatisx.datasource.ui.UrlParamsTablePanel;
 import com.baomidou.plugin.idea.mybatisx.format.config.CaseOption;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
 import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlFileType;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaIssue;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaMetadata;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaValidator;
 import com.baomidou.plugin.idea.mybatisx.setting.DataSourceConfigurable;
 import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportConfigurable;
 import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportDefaultScope;
@@ -372,6 +379,137 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
         assertTrue("Expected WHERE in " + kwLookups, kwLookups.contains("WHERE"));
     }
 
+    public void testDataSourceProviderModeProjectSelectionAndXmlBanner() {
+        // Default mode resolution: DataGrip when available, MyBatisX in Community Edition
+        assertEquals(DataSourceProviderMode.DATAGRIP, DataSourceProviderMode.resolveEffective("", true));
+        assertEquals(DataSourceProviderMode.MYBATISX, DataSourceProviderMode.resolveEffective("", false));
+        assertEquals(DataSourceProviderMode.MYBATISX, DataSourceProviderMode.resolveEffective("MYBATISX", true));
+        assertEquals(DataSourceProviderMode.NONE, DataSourceProviderMode.resolveEffective("NONE", true));
+
+        MybatisXDataSourceState dsState = MybatisXDataSourceState.getInstance();
+        String prevMode = dsState.getDataSourceProviderMode();
+        boolean prevValidate = dsState.isValidateTagSqlSyntax();
+        ProjectMapperDataSourceService projectDs = ProjectMapperDataSourceService.getInstance(getProject());
+        assertNotNull(projectDs);
+        try {
+            assertTrue("Tag SQL syntax validation should default to enabled", dsState.isValidateTagSqlSyntax());
+
+            PsiFile mapperFile = myFixture.configureByText("BannerDemoMapper.xml", """
+                <?xml version="1.0" encoding="UTF-8" ?>
+                <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd" >
+                <mapper namespace="com.example.BannerDemoMapper">
+                    <select id="ping">SELECT 1</select>
+                </mapper>
+                """);
+            PsiFile plainXml = myFixture.addFileToProject("plain-config.xml", "<root><item/></root>");
+
+            MapperXmlDataSourceEditorNotificationProvider provider = new MapperXmlDataSourceEditorNotificationProvider();
+            com.intellij.openapi.fileEditor.FileEditor dummyEditor =
+                (com.intellij.openapi.fileEditor.FileEditor) java.lang.reflect.Proxy.newProxyInstance(
+                    com.intellij.openapi.fileEditor.FileEditor.class.getClassLoader(),
+                    new Class<?>[]{com.intellij.openapi.fileEditor.FileEditor.class},
+                    (proxy, method, args) -> null
+                );
+
+            dsState.setProviderMode(DataSourceProviderMode.MYBATISX);
+            projectDs.setSelection(DataSourceProviderMode.MYBATISX, "mybatisx:demo-1", "test_db");
+            assertEquals("mybatisx:demo-1", projectDs.getActiveDataSourceId());
+            assertEquals("test_db", projectDs.getActiveSchemaKey());
+
+            // Non-mapper XML never shows the datasource switcher bar
+            assertNull(provider.collectNotificationData(getProject(), plainXml.getVirtualFile()).apply(dummyEditor));
+            // Mapper XML shows the datasource switcher bar in MYBATISX mode
+            assertNotNull(provider.collectNotificationData(getProject(), mapperFile.getVirtualFile()).apply(dummyEditor));
+
+            // NONE mode hides the top bar and clears active project datasource resolution
+            dsState.setProviderMode(DataSourceProviderMode.NONE);
+            assertNull(projectDs.getActiveDataSourceId());
+            assertNull(provider.collectNotificationData(getProject(), mapperFile.getVirtualFile()).apply(dummyEditor));
+        } finally {
+            dsState.setDataSourceProviderMode(prevMode);
+            dsState.setValidateTagSqlSyntax(prevValidate);
+            projectDs.clearSelection(DataSourceProviderMode.MYBATISX);
+            projectDs.clearSelection(DataSourceProviderMode.DATAGRIP);
+        }
+    }
+
+    public void testBindingScopeHierarchyFallbackAndTagConflict() {
+        assertEquals(DataSourceBindingScope.PROJECT, DataSourceBindingScope.fromCode(""));
+        assertEquals(DataSourceBindingScope.PROJECT, DataSourceBindingScope.fromCode("unknown"));
+        assertEquals(DataSourceBindingScope.XML_FILE, DataSourceBindingScope.fromCode("XML_FILE"));
+        assertEquals(DataSourceBindingScope.TAG, DataSourceBindingScope.fromCode("tag"));
+
+        MybatisXDataSourceState dsState = MybatisXDataSourceState.getInstance();
+        String prevMode = dsState.getDataSourceProviderMode();
+        String prevScope = dsState.getDataSourceBindingScope();
+        ProjectMapperDataSourceService projectDs = ProjectMapperDataSourceService.getInstance(getProject());
+        assertNotNull(projectDs);
+        String fileA = "/tmp/OrderMapper.xml";
+        String fileB = "/tmp/UserMapper.xml";
+        try {
+            dsState.setProviderMode(DataSourceProviderMode.MYBATISX);
+            dsState.setBindingScope(DataSourceBindingScope.PROJECT);
+            projectDs.setSelection(DataSourceProviderMode.MYBATISX, "mybatisx:proj", "proj_db");
+            projectDs.setFileSelection(DataSourceProviderMode.MYBATISX, null, fileA, "mybatisx:fileA", "db_a");
+            projectDs.setTagSelection(DataSourceProviderMode.MYBATISX, null, fileA, "selectOrder", "mybatisx:tag1", "tag_db_1");
+
+            // PROJECT scope ignores file/tag overrides
+            ProjectMapperDataSourceService.ResolvedBinding projRes = projectDs.resolveEffectiveBinding(fileA, "selectOrder");
+            assertNotNull(projRes);
+            assertEquals(DataSourceBindingScope.PROJECT, projRes.sourceScope());
+            assertEquals("mybatisx:proj", projRes.dataSourceId());
+            assertEquals("proj_db", projRes.schemaKey());
+
+            // XML_FILE scope uses file override for fileA and falls back to project for fileB
+            dsState.setBindingScope(DataSourceBindingScope.XML_FILE);
+            ProjectMapperDataSourceService.ResolvedBinding fileARes = projectDs.resolveEffectiveBinding(fileA, "selectOrder");
+            assertNotNull(fileARes);
+            assertEquals(DataSourceBindingScope.XML_FILE, fileARes.sourceScope());
+            assertEquals("mybatisx:fileA", fileARes.dataSourceId());
+            ProjectMapperDataSourceService.ResolvedBinding fileBRes = projectDs.resolveEffectiveBinding(fileB, "selectUser");
+            assertNotNull(fileBRes);
+            assertEquals(DataSourceBindingScope.PROJECT, fileBRes.sourceScope());
+            assertEquals("mybatisx:proj", fileBRes.dataSourceId());
+
+            // TAG scope follows TAG -> XML_FILE -> PROJECT hierarchy
+            dsState.setBindingScope(DataSourceBindingScope.TAG);
+            ProjectMapperDataSourceService.ResolvedBinding tagRes = projectDs.resolveEffectiveBinding(fileA, "selectOrder");
+            assertNotNull(tagRes);
+            assertEquals(DataSourceBindingScope.TAG, tagRes.sourceScope());
+            assertEquals("mybatisx:tag1", tagRes.dataSourceId());
+            assertEquals("tag_db_1", tagRes.schemaKey());
+
+            ProjectMapperDataSourceService.ResolvedBinding tagFallbackFile = projectDs.resolveEffectiveBinding(fileA, "otherStmt");
+            assertNotNull(tagFallbackFile);
+            assertEquals(DataSourceBindingScope.XML_FILE, tagFallbackFile.sourceScope());
+            assertEquals("mybatisx:fileA", tagFallbackFile.dataSourceId());
+
+            ProjectMapperDataSourceService.ResolvedBinding tagFallbackProj = projectDs.resolveEffectiveBinding(fileB, "otherStmt");
+            assertNotNull(tagFallbackProj);
+            assertEquals(DataSourceBindingScope.PROJECT, tagFallbackProj.sourceScope());
+            assertEquals("mybatisx:proj", tagFallbackProj.dataSourceId());
+
+            // Single tag override in fileA has no conflict; adding a second differing tag creates a conflict
+            assertFalse(projectDs.hasConflictingTagBindingsInFile(DataSourceProviderMode.MYBATISX, fileA));
+            projectDs.setTagSelection(DataSourceProviderMode.MYBATISX, null, fileA, "updateOrder", "mybatisx:tag2", "tag_db_2");
+            assertTrue(projectDs.hasConflictingTagBindingsInFile(DataSourceProviderMode.MYBATISX, fileA));
+
+            // Clearing tag override restores fallback to XML_FILE
+            projectDs.clearTagSelection(DataSourceProviderMode.MYBATISX, null, fileA, "selectOrder");
+            ProjectMapperDataSourceService.ResolvedBinding afterClear = projectDs.resolveEffectiveBinding(fileA, "selectOrder");
+            assertNotNull(afterClear);
+            assertEquals(DataSourceBindingScope.XML_FILE, afterClear.sourceScope());
+            assertFalse(projectDs.hasConflictingTagBindingsInFile(DataSourceProviderMode.MYBATISX, fileA));
+        } finally {
+            dsState.setDataSourceProviderMode(prevMode);
+            dsState.setDataSourceBindingScope(prevScope);
+            projectDs.clearTagSelection(DataSourceProviderMode.MYBATISX, null, fileA, "selectOrder");
+            projectDs.clearTagSelection(DataSourceProviderMode.MYBATISX, null, fileA, "updateOrder");
+            projectDs.clearFileSelection(DataSourceProviderMode.MYBATISX, null, fileA);
+            projectDs.clearSelection(DataSourceProviderMode.MYBATISX);
+        }
+    }
+
     public void testCoreClassesHaveZeroDatabasePluginBytecodeReferences() throws IOException {
         Class<?>[] coreClasses = {
             SqlExecutionBridge.class,
@@ -381,6 +519,8 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
             StandaloneConnectionManager.class,
             StandaloneMetadataCache.class,
             JdbcDriverManager.class,
+            DataSourceBindingScope.class,
+            DataSourceProviderMode.class,
             DbmsType.class,
             JdbcUrlComposer.class,
             MybatisXDataSourceConfig.class,
@@ -390,12 +530,17 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
             SshTunnelManager.class,
             DataSourceSecretStore.class,
             MybatisXDataSourceState.class,
+            ProjectMapperDataSourceService.class,
             DataSourceSettingsPanel.class,
             DataSourceManagerDialog.class,
+            MapperXmlDataSourceEditorNotificationProvider.class,
             DataSourceConfigurable.class,
             PasswordPromptDialog.class,
             SpringImportDataSourceDialog.class,
             UrlParamsTablePanel.class,
+            SqlSchemaMetadata.class,
+            SqlSchemaIssue.class,
+            SqlSchemaValidator.class,
             SqlSchemaSwitchPlanner.class,
             SqlFormatStyle.class,
             SqlCompletionContext.class,

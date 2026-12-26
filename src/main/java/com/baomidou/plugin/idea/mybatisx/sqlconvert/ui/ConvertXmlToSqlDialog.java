@@ -1412,20 +1412,29 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         SchemaDescriptor currentSchema = (SchemaDescriptor) schemaCombo.getSelectedItem();
 
         String preferredId;
+        String confirmedDsId = null;
+        String confirmedSchemaKey = null;
         Map<String, String> savedSchemasByDs = new LinkedHashMap<>();
         if (isInitialLoad) {
             ProjectMapperDataSourceService projectDsService = ProjectMapperDataSourceService.getInstance(project);
-            String projectDsId = projectDsService != null ? projectDsService.getActiveDataSourceId() : null;
-            String projectSchemaKey = projectDsService != null ? projectDsService.getActiveSchemaKey() : null;
-            preferredId = projectDsId != null ? projectDsId : SqlVariableSessionStore.getLastDataSourceId(project, scopeKey);
+            String filePath = sourceFile != null ? sourceFile.getPath() : null;
+            String stmtId = source.getStatementId();
+            ProjectMapperDataSourceService.ResolvedBinding resolvedBinding = projectDsService != null
+                ? projectDsService.resolveEffectiveBinding(filePath, stmtId)
+                : null;
+            if (resolvedBinding != null) {
+                confirmedDsId = resolvedBinding.dataSourceId();
+                confirmedSchemaKey = resolvedBinding.normalizedSchemaKey();
+            }
+            preferredId = confirmedDsId != null ? confirmedDsId : SqlVariableSessionStore.getLastDataSourceId(project, scopeKey);
             for (DataSourceDescriptor ds : rawDataSources) {
                 String savedSchema = SqlVariableSessionStore.getLastSchemaKey(project, scopeKey, ds.id());
                 if (savedSchema != null && !savedSchema.isBlank()) {
                     savedSchemasByDs.put(ds.id(), savedSchema);
                 }
             }
-            if (projectDsId != null && projectSchemaKey != null && !projectSchemaKey.isBlank()) {
-                savedSchemasByDs.put(projectDsId, projectSchemaKey);
+            if (confirmedDsId != null && confirmedSchemaKey != null && !confirmedSchemaKey.isBlank()) {
+                savedSchemasByDs.put(confirmedDsId, confirmedSchemaKey);
             }
         } else {
             preferredId = currentDs != null ? currentDs.id() : null;
@@ -1450,6 +1459,18 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         List<DataSourceDescriptor> dataSources = rankResult.rankedDataSources();
         DataSourceDescriptor selected = rankResult.recommendedDataSource();
         String recommendedSchemaKey = selected != null ? rankResult.getRecommendedSchema(selected.id()) : null;
+
+        if (isInitialLoad && confirmedDsId != null) {
+            for (DataSourceDescriptor ds : dataSources) {
+                if (Objects.equals(ds.id(), confirmedDsId)) {
+                    selected = ds;
+                    if (confirmedSchemaKey != null && !confirmedSchemaKey.isBlank()) {
+                        recommendedSchemaKey = confirmedSchemaKey;
+                    }
+                    break;
+                }
+            }
+        }
 
         updatingDataSourceCombos = true;
         try {
@@ -1528,7 +1549,10 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             schemaModel.addElement(defaultItem);
 
             if (chosen == null) {
-                if (explicitSchemaKey != null && explicitSchemaKey.isBlank()) {
+                if (explicitSchemaKey != null && !explicitSchemaKey.isBlank()) {
+                    chosen = new SchemaDescriptor(explicitSchemaKey, explicitSchemaKey, AllIcons.Nodes.DataSchema);
+                    schemaModel.insertElementAt(chosen, 0);
+                } else if (explicitSchemaKey != null && explicitSchemaKey.isBlank()) {
                     chosen = defaultItem;
                 } else if (schemas.size() == 1) {
                     // Only 1 schema exists -> directly fill it in

@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.sqlconvert.db;
 
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaMetadata;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.SqlColumnCommentQueryHelper;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.TableKeyInfo;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.DataSourceRanker;
@@ -10,6 +11,7 @@ import com.intellij.database.dataSource.DatabaseConnection;
 import com.intellij.database.dataSource.DatabaseConnectionManager;
 import com.intellij.database.dataSource.LocalDataSource;
 import com.intellij.database.model.DasColumn;
+import com.intellij.database.model.DasDataSource;
 import com.intellij.database.model.DasIndex;
 import com.intellij.database.model.DasNamespace;
 import com.intellij.database.model.DasObject;
@@ -19,6 +21,7 @@ import com.intellij.database.model.DasTypedObject;
 import com.intellij.database.model.DataType;
 import com.intellij.database.model.MultiRef;
 import com.intellij.database.model.ObjectKind;
+import com.intellij.database.model.ObjectName;
 import com.intellij.database.psi.DbDataSource;
 import com.intellij.database.psi.DbPsiFacade;
 import com.intellij.database.remote.jdbc.RemoteConnection;
@@ -34,9 +37,16 @@ import com.intellij.database.util.GuardedRef;
 import com.intellij.database.util.ObjectPath;
 import com.intellij.database.util.SearchPath;
 import com.intellij.database.util.TreePattern;
+import com.intellij.database.util.TreePatternNode;
+import com.intellij.database.util.TreePatternUtils;
+import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
+import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.sql.dialects.SqlImportUtil;
+import com.intellij.sql.dialects.SqlResolveMappings;
 import com.intellij.util.containers.JBIterable;
 import icons.DatabaseIcons;
 import org.jetbrains.annotations.NotNull;
@@ -242,6 +252,168 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
             out.sort(Comparator.comparing(RoutineDescriptor::name, String.CASE_INSENSITIVE_ORDER));
             return out;
         });
+    }
+
+    @Override
+    public int getLoadedTableCount(@NotNull String dataSourceId, @Nullable String schemaKey) {
+        return ReadAction.compute(() -> {
+            DbDataSource dbDs = findDbDataSource(dataSourceId);
+            if (dbDs == null) {
+                return 0;
+            }
+            List<DasNamespace> namespaces = resolveTargetNamespaces(dbDs, schemaKey);
+            int count = 0;
+            for (DasNamespace ns : namespaces) {
+                count += countTableChildren(ns, ObjectKind.TABLE);
+                count += countTableChildren(ns, ObjectKind.VIEW);
+            }
+            return count;
+        });
+    }
+
+    @Override
+    public @NotNull SqlSchemaMetadata resolveSchemaMetadata(@NotNull String dataSourceId,
+                                                            @Nullable String schemaKey) {
+        return ReadAction.compute(() -> {
+            DbDataSource dbDs = findDbDataSource(dataSourceId);
+            if (dbDs == null) {
+                return SqlSchemaMetadata.EMPTY;
+            }
+            List<DasNamespace> defaultNamespaces = resolveTargetNamespaces(dbDs, schemaKey);
+            if (defaultNamespaces.isEmpty()) {
+                return SqlSchemaMetadata.EMPTY;
+            }
+            boolean hasAnyTable = false;
+            for (DasNamespace ns : defaultNamespaces) {
+                if (hasAnyTableOrView(ns)) {
+                    hasAnyTable = true;
+                    break;
+                }
+            }
+            if (!hasAnyTable) {
+                return SqlSchemaMetadata.EMPTY;
+            }
+
+            return new SqlSchemaMetadata() {
+                @Override
+                public boolean hasLoadedTables() {
+                    return true;
+                }
+
+                @Override
+                public @NotNull TableLookup lookupTable(@Nullable String explicitSchema, @NotNull String tableName) {
+                    return ReadAction.compute(() -> {
+                        DbDataSource liveDs = findDbDataSource(dataSourceId);
+                        if (liveDs == null) {
+                            return TableLookup.UNKNOWN;
+                        }
+                        List<DasNamespace> targetNs;
+                        if (explicitSchema != null && !explicitSchema.isBlank()) {
+                            DasNamespace explicit = findNamespace(liveDs, explicitSchema);
+                            if (explicit == null || !hasAnyTableOrView(explicit)) {
+                                return TableLookup.UNKNOWN;
+                            }
+                            targetNs = List.of(explicit);
+                        } else {
+                            targetNs = resolveTargetNamespaces(liveDs, schemaKey);
+                            boolean anyLoaded = false;
+                            for (DasNamespace ns : targetNs) {
+                                if (hasAnyTableOrView(ns)) {
+                                    anyLoaded = true;
+                                    break;
+                                }
+                            }
+                            if (!anyLoaded) {
+                                return TableLookup.UNKNOWN;
+                            }
+                        }
+                        for (DasNamespace ns : targetNs) {
+                            if (findTableInNamespace(ns, tableName) != null) {
+                                return TableLookup.EXISTS;
+                            }
+                        }
+                        return TableLookup.NOT_FOUND;
+                    });
+                }
+
+                @Override
+                public @Nullable Collection<String> getTableColumns(@Nullable String explicitSchema, @NotNull String tableName) {
+                    return ReadAction.compute(() -> {
+                        DbDataSource liveDs = findDbDataSource(dataSourceId);
+                        if (liveDs == null) {
+                            return null;
+                        }
+                        String effectiveSchema = (explicitSchema != null && !explicitSchema.isBlank())
+                            ? explicitSchema
+                            : schemaKey;
+                        DasTable table = resolveTableObject(liveDs, effectiveSchema, tableName.trim());
+                        if (table == null) {
+                            return null;
+                        }
+                        JBIterable<? extends DasColumn> cols = DasUtil.getColumns(table);
+                        if (cols == null) {
+                            return null;
+                        }
+                        List<String> names = new ArrayList<>();
+                        for (DasColumn col : cols) {
+                            if (col != null && col.getName() != null && !col.getName().isBlank()) {
+                                names.add(col.getName());
+                            }
+                        }
+                        return names.isEmpty() ? null : names;
+                    });
+                }
+
+                @Override
+                public @NotNull Collection<String> getAvailableTableNames(@Nullable String explicitSchema) {
+                    String effectiveSchema = (explicitSchema != null && !explicitSchema.isBlank())
+                        ? explicitSchema
+                        : schemaKey;
+                    List<TableDescriptor> tables = listTables(dataSourceId, effectiveSchema);
+                    List<String> names = new ArrayList<>(tables.size());
+                    for (TableDescriptor td : tables) {
+                        if (td != null && !td.name().isBlank()) {
+                            names.add(td.name());
+                        }
+                    }
+                    return names;
+                }
+            };
+        });
+    }
+
+    private static boolean hasAnyTableOrView(@NotNull DasNamespace ns) {
+        return hasAnyChild(ns, ObjectKind.TABLE) || hasAnyChild(ns, ObjectKind.VIEW);
+    }
+
+    private static boolean hasAnyChild(@NotNull DasNamespace ns, @NotNull ObjectKind kind) {
+        try {
+            JBIterable<? extends DasObject> children = ns.getDasChildren(kind);
+            return children != null && children.iterator().hasNext();
+        } catch (RuntimeException ignored) {
+            return false;
+        }
+    }
+
+    private static int countTableChildren(@NotNull DasNamespace ns, @NotNull ObjectKind kind) {
+        try {
+            JBIterable<? extends DasObject> children = ns.getDasChildren(kind);
+            if (children == null) {
+                return 0;
+            }
+            int count = 0;
+            for (DasObject obj : children) {
+                if (obj instanceof DasTable) {
+                    count++;
+                    if (count >= MAX_COMPLETION_TABLES) {
+                        break;
+                    }
+                }
+            }
+            return count;
+        } catch (RuntimeException ignored) {
+            return 0;
+        }
     }
 
     private @NotNull List<DasNamespace> resolveTargetNamespaces(@NotNull DbDataSource dbDs, @Nullable String schemaKey) {
@@ -1500,6 +1672,154 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
             sb.append("... (").append(bytes.length).append(" bytes)");
         }
         return sb.toString();
+    }
+
+    @Override
+    public @NotNull SqlResolutionSyncState getSqlResolutionScopeState(@Nullable VirtualFile file,
+                                                                      @Nullable String dataSourceId,
+                                                                      @Nullable String schemaKey) {
+        if (project.isDisposed() || dataSourceId == null || dataSourceId.isBlank()) {
+            return SqlResolutionSyncState.NOT_APPLICABLE;
+        }
+        try {
+            return ReadAction.compute(() -> {
+                if (project.isDisposed()) {
+                    return SqlResolutionSyncState.UNAVAILABLE;
+                }
+                SqlResolveMappings mappings = SqlResolveMappings.getInstance(project);
+                if (mappings == null) {
+                    return SqlResolutionSyncState.UNAVAILABLE;
+                }
+                TreePattern target = buildSqlResolvePattern(dataSourceId, schemaKey);
+                if (target == null) {
+                    return SqlResolutionSyncState.UNAVAILABLE;
+                }
+                TreePattern current = (file == null)
+                    ? mappings.getMappings().get(null)
+                    : mappings.getMapping(file);
+                return Objects.equals(current, target)
+                    ? SqlResolutionSyncState.SYNCED
+                    : SqlResolutionSyncState.OUT_OF_SYNC;
+            });
+        } catch (Throwable ex) {
+            LOG.debug("Failed to inspect IDEA SQL Resolution Scopes for " + dataSourceId, ex);
+            return SqlResolutionSyncState.UNAVAILABLE;
+        }
+    }
+
+    @Override
+    public boolean syncSqlResolutionScope(@Nullable VirtualFile file,
+                                          @Nullable String dataSourceId,
+                                          @Nullable String schemaKey) {
+        if (project.isDisposed() || dataSourceId == null || dataSourceId.isBlank()) {
+            return false;
+        }
+        try {
+            TreePattern target = ReadAction.compute(() ->
+                project.isDisposed() ? null : buildSqlResolvePattern(dataSourceId, schemaKey)
+            );
+            if (target == null) {
+                return false;
+            }
+            Runnable applyTask = () -> {
+                if (project.isDisposed()) {
+                    return;
+                }
+                try {
+                    SqlResolveMappings mappings = SqlResolveMappings.getInstance(project);
+                    if (mappings == null) {
+                        return;
+                    }
+                    TreePattern current = (file == null)
+                        ? mappings.getMappings().get(null)
+                        : mappings.getMappings().get(file);
+                    if (!Objects.equals(current, target)) {
+                        mappings.setMapping(file, target);
+                    }
+                } catch (Throwable ex) {
+                    LOG.warn("Failed to sync IDEA SQL Resolution Scope for " + dataSourceId + "/" + schemaKey, ex);
+                }
+            };
+            if (ApplicationManager.getApplication() == null || ApplicationManager.getApplication().isDispatchThread()) {
+                applyTask.run();
+            } else {
+                ApplicationManager.getApplication().invokeLater(applyTask, ModalityState.nonModal());
+            }
+            return true;
+        } catch (Throwable ex) {
+            LOG.warn("Failed to build IDEA SQL Resolution Scope pattern for " + dataSourceId + "/" + schemaKey, ex);
+            return false;
+        }
+    }
+
+    @Override
+    public boolean clearSqlResolutionScope(@Nullable VirtualFile file) {
+        if (project.isDisposed() || file == null) {
+            return false;
+        }
+        try {
+            Runnable clearTask = () -> {
+                if (project.isDisposed()) {
+                    return;
+                }
+                try {
+                    SqlResolveMappings mappings = SqlResolveMappings.getInstance(project);
+                    if (mappings != null && mappings.getMappings().containsKey(file)) {
+                        mappings.setMapping(file, null);
+                    }
+                } catch (Throwable ex) {
+                    LOG.warn("Failed to clear IDEA SQL Resolution Scope override for " + file.getPath(), ex);
+                }
+            };
+            if (ApplicationManager.getApplication() == null || ApplicationManager.getApplication().isDispatchThread()) {
+                clearTask.run();
+            } else {
+                ApplicationManager.getApplication().invokeLater(clearTask, ModalityState.nonModal());
+            }
+            return true;
+        } catch (Throwable ex) {
+            LOG.warn("Failed to clear IDEA SQL Resolution Scope override for " + file.getPath(), ex);
+            return false;
+        }
+    }
+
+    private @Nullable TreePattern buildSqlResolvePattern(@NotNull String dataSourceId, @Nullable String schemaKey) {
+        DbDataSource dbDs = findDbDataSource(dataSourceId);
+        if (dbDs == null) {
+            return null;
+        }
+        ObjectName[] dsNames = SqlImportUtil.getRealDsNames(dbDs);
+        if (dsNames == null || dsNames.length == 0) {
+            return null;
+        }
+        if (schemaKey == null || schemaKey.isBlank()) {
+            return new TreePattern(SqlImportUtil.createDataSources(dsNames));
+        }
+        DasNamespace ns = findNamespace(dbDs, schemaKey);
+        if (ns == null) {
+            return null;
+        }
+        List<DasObject> chain = new ArrayList<>();
+        DasObject cur = ns;
+        while (cur instanceof DasNamespace && !(cur instanceof DasDataSource)) {
+            chain.add(cur);
+            cur = cur.getDasParent();
+        }
+        TreePatternNode.Group childGroup = null;
+        for (DasObject obj : chain) {
+            ObjectName objName = TreePatternUtils.nameOf(obj);
+            ObjectKind objKind = obj.getKind();
+            if (objName == null || objKind == null) {
+                continue;
+            }
+            childGroup = childGroup == null
+                ? TreePatternUtils.create(objName, objKind)
+                : TreePatternUtils.create(objName, objKind, childGroup);
+        }
+        TreePatternNode.Group dsGroup = childGroup == null
+            ? SqlImportUtil.createDataSources(dsNames)
+            : SqlImportUtil.createDataSources(dsNames, childGroup);
+        return new TreePattern(dsGroup);
     }
 
     private @Nullable DbDataSource findDbDataSource(@NotNull String dataSourceId) {
