@@ -4,6 +4,7 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.MybatisXmlSqlConverte
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.SqlExecutionSafetyClassifier;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.SqlVariableExtractor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlConversionResult;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlFormatStyle;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlStatementSource;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableSpec;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableType;
@@ -251,5 +252,30 @@ public class MybatisXmlSqlConverterTest {
             "SELECT id, title FROM t_blog WHERE title = 'a  b'",
             MybatisXmlSqlConverter.toSingleLineSql("SELECT id,\n       title\nFROM t_blog\nWHERE title = 'a  b'")
         );
+    }
+
+    @Test
+    public void testFormatSqlTextSupportsStylesAndManualEdits() {
+        String messy = "select id, name, status from t_user where id = 1 and status = 'ACTIVE' limit 10";
+
+        String standard = MybatisXmlSqlConverter.formatSqlText(messy, SqlFormatStyle.STANDARD, null, "mysql");
+        assertTrue(standard.contains("SELECT"));
+        assertTrue(standard.contains("\nFROM t_user"));
+        assertTrue(standard.contains("LIMIT 10"));
+
+        String singleLine = MybatisXmlSqlConverter.formatSqlText(standard, SqlFormatStyle.SINGLE_LINE, null, "mysql");
+        assertFalse(singleLine.contains("\n"));
+        assertTrue(singleLine.contains("LIMIT 10"));
+
+        String raw = MybatisXmlSqlConverter.formatSqlText(messy, SqlFormatStyle.RAW, null, "mysql");
+        assertEquals(messy, raw);
+
+        String aligned = MybatisXmlSqlConverter.formatSqlText(messy, SqlFormatStyle.ALIGNED, null, "postgresql");
+        assertTrue(aligned.contains("SELECT"));
+        assertTrue(aligned.contains("FROM"));
+        assertTrue(aligned.contains("WHERE"));
+
+        assertEquals(SqlFormatStyle.COMPACT, SqlFormatStyle.fromName("compact", SqlFormatStyle.DEFAULT));
+        assertEquals(SqlFormatStyle.DEFAULT, SqlFormatStyle.fromName("unknown", SqlFormatStyle.DEFAULT));
     }
 }

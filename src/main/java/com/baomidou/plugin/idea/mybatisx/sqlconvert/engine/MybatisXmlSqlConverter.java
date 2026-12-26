@@ -2,11 +2,13 @@ package com.baomidou.plugin.idea.mybatisx.sqlconvert.engine;
 
 import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterFacade;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig;
+import com.baomidou.plugin.idea.mybatisx.format.config.StylePreset;
 import com.baomidou.plugin.idea.mybatisx.format.engine.FormatResult;
 import com.baomidou.plugin.idea.mybatisx.format.mybatis.MybatisXmlNode;
 import com.baomidou.plugin.idea.mybatisx.format.mybatis.MybatisXmlScanner;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlConversionResult;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlConversionResult.BoundParameter;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlFormatStyle;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlStatementSource;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableSpec;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableType;
@@ -48,6 +50,22 @@ public final class MybatisXmlSqlConverter {
                                                        boolean formatSql,
                                                        @Nullable SqlFormatterConfig formatterConfig,
                                                        @Nullable String dialectOverride) {
+        return convert(
+            source,
+            specs,
+            values,
+            formatSql ? SqlFormatStyle.DEFAULT : SqlFormatStyle.RAW,
+            formatterConfig,
+            dialectOverride
+        );
+    }
+
+    public static @NotNull SqlConversionResult convert(@NotNull SqlStatementSource source,
+                                                       @NotNull List<SqlVariableSpec> specs,
+                                                       @NotNull Map<String, SqlVariableValue> values,
+                                                       @NotNull SqlFormatStyle formatStyle,
+                                                       @Nullable SqlFormatterConfig formatterConfig,
+                                                       @Nullable String dialectOverride) {
         MybatisXmlScanner scanner = new MybatisXmlScanner();
         MybatisXmlScanner.ScanResult scan = scanner.scanSqlFragment(source.getRawXmlBody());
         if (!scan.isValid()) {
@@ -75,20 +93,8 @@ public final class MybatisXmlSqlConverter {
         String rawExecutable = cleanupSqlWhitespace(pair.executable);
         String rawParameterized = cleanupSqlWhitespace(pair.parameterized);
 
-        String finalExecutable = rawExecutable;
-        String finalParameterized = rawParameterized;
-        if (formatSql && !rawExecutable.isBlank()) {
-            SqlFormatterConfig cfg = formatterConfig != null ? formatterConfig : SqlFormatterConfig.defaults();
-            SqlFormatterFacade facade = new SqlFormatterFacade(cfg);
-            FormatResult formattedExec = facade.formatSql(rawExecutable, dialectOverride);
-            if (!formattedExec.isSkipped() && formattedExec.getFormattedText() != null && !formattedExec.getFormattedText().isBlank()) {
-                finalExecutable = formattedExec.getFormattedText().trim();
-            }
-            FormatResult formattedParam = facade.formatSql(rawParameterized, dialectOverride);
-            if (!formattedParam.isSkipped() && formattedParam.getFormattedText() != null && !formattedParam.getFormattedText().isBlank()) {
-                finalParameterized = formattedParam.getFormattedText().trim();
-            }
-        }
+        String finalExecutable = formatSqlText(rawExecutable, formatStyle, formatterConfig, dialectOverride);
+        String finalParameterized = formatSqlText(rawParameterized, formatStyle, formatterConfig, dialectOverride);
 
         return new SqlConversionResult(
             finalExecutable,
@@ -98,6 +104,47 @@ public final class MybatisXmlSqlConverter {
             ctx.expandedIncludeCount,
             ctx.warnings
         );
+    }
+
+    /**
+     * Builds the effective {@link SqlFormatterConfig} for a selected {@link SqlFormatStyle}.
+     */
+    public static @NotNull SqlFormatterConfig resolveFormatterConfig(@NotNull SqlFormatStyle style,
+                                                                     @Nullable SqlFormatterConfig baseConfig) {
+        SqlFormatterConfig effective = baseConfig != null ? baseConfig.copy() : SqlFormatterConfig.defaults();
+        StylePreset preset = style.getPreset();
+        if (preset != null) {
+            SqlFormatterConfig.StyleConfig cleanStyle = new SqlFormatterConfig.StyleConfig();
+            cleanStyle.setPreset(preset);
+            effective.setStyle(cleanStyle);
+        }
+        return effective;
+    }
+
+    /**
+     * Formats standalone SQL text according to the chosen {@link SqlFormatStyle} and SQL dialect.
+     * Used both for automatic XML conversion and for on-demand reformatting of manually edited SQL.
+     */
+    public static @NotNull String formatSqlText(@Nullable String sql,
+                                                @NotNull SqlFormatStyle style,
+                                                @Nullable SqlFormatterConfig baseConfig,
+                                                @Nullable String dialectOverride) {
+        if (sql == null || sql.isBlank()) {
+            return "";
+        }
+        if (style == SqlFormatStyle.RAW) {
+            return sql;
+        }
+        if (style == SqlFormatStyle.SINGLE_LINE) {
+            return toSingleLineSql(sql);
+        }
+        SqlFormatterConfig cfg = resolveFormatterConfig(style, baseConfig);
+        SqlFormatterFacade facade = new SqlFormatterFacade(cfg);
+        FormatResult formatted = facade.formatSql(sql, dialectOverride);
+        if (!formatted.isSkipped() && formatted.getFormattedText() != null && !formatted.getFormattedText().isBlank()) {
+            return formatted.getFormattedText().trim();
+        }
+        return sql.trim();
     }
 
     /**

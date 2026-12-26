@@ -7,7 +7,6 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.ui.DataSourceTreeModelBuilde
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ui.DataSourceTreeModelBuilder.FolderNodeData;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ui.DataSourceTreeModelBuilder.SchemaNodeData;
 import com.intellij.icons.AllIcons;
-import com.intellij.openapi.actionSystem.ActionPlaces;
 import com.intellij.openapi.actionSystem.DataContext;
 import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.actionSystem.Presentation;
@@ -72,7 +71,7 @@ public final class DataSourceTreeSelector extends JPanel {
         this.onSelectionChanged = onSelectionChanged;
         this.presentation = new Presentation();
         TreeComboAction action = new TreeComboAction();
-        this.comboButton = (ComboBoxAction.ComboBoxButton) action.createCustomComponent(presentation, ActionPlaces.UNKNOWN);
+        this.comboButton = action.createButton(presentation);
         add(comboButton, BorderLayout.CENTER);
         updateButtonPresentation();
     }
@@ -414,6 +413,10 @@ public final class DataSourceTreeSelector extends JPanel {
     }
 
     private final class TreeComboAction extends ComboBoxAction {
+        private @NotNull ComboBoxButton createButton(@NotNull Presentation presentation) {
+            return createComboBoxButton(presentation);
+        }
+
         @Override
         protected @NotNull DefaultActionGroup createPopupActionGroup(@NotNull JComponent button, @NotNull DataContext dataContext) {
             return new DefaultActionGroup();

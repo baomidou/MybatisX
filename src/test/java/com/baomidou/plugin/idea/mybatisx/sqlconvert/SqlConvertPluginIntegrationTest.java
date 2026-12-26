@@ -1,8 +1,37 @@
 package com.baomidou.plugin.idea.mybatisx.sqlconvert;
 
+import com.baomidou.plugin.idea.mybatisx.datasource.driver.JdbcDriverManager;
+import com.baomidou.plugin.idea.mybatisx.datasource.exec.MybatisXStandaloneSqlExecutionBridge;
+import com.baomidou.plugin.idea.mybatisx.datasource.exec.StandaloneConnectionManager;
+import com.baomidou.plugin.idea.mybatisx.datasource.exec.StandaloneMetadataCache;
+import com.baomidou.plugin.idea.mybatisx.datasource.model.DbmsType;
+import com.baomidou.plugin.idea.mybatisx.datasource.model.JdbcUrlComposer;
+import com.baomidou.plugin.idea.mybatisx.datasource.model.MybatisXDataSourceConfig;
+import com.baomidou.plugin.idea.mybatisx.datasource.model.SecretMasker;
+import com.baomidou.plugin.idea.mybatisx.datasource.network.IdeProxyResolver;
+import com.baomidou.plugin.idea.mybatisx.datasource.network.LocalProxyRelay;
+import com.baomidou.plugin.idea.mybatisx.datasource.network.SshTunnelManager;
+import com.baomidou.plugin.idea.mybatisx.datasource.storage.DataSourceSecretStore;
+import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
+import com.baomidou.plugin.idea.mybatisx.datasource.ui.DataSourceManagerDialog;
+import com.baomidou.plugin.idea.mybatisx.datasource.ui.DataSourceSettingsPanel;
+import com.baomidou.plugin.idea.mybatisx.datasource.ui.PasswordPromptDialog;
+import com.baomidou.plugin.idea.mybatisx.datasource.ui.SpringImportDataSourceDialog;
+import com.baomidou.plugin.idea.mybatisx.datasource.ui.UrlParamsTablePanel;
+import com.baomidou.plugin.idea.mybatisx.format.config.CaseOption;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
+import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlFileType;
+import com.baomidou.plugin.idea.mybatisx.setting.DataSourceConfigurable;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.setting.PluginLanguage;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlCompletionContext;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlCompletionContextAnalyzer;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlPreviewCompletionContext;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlPreviewCompletionContributor;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.CompositeSqlExecutionBridge;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.IdeDatabaseSqlExecutionBridge;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlSchemaSwitchPlanner;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.MybatisXmlSqlConverter;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.OgnlExpressionEvaluator;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.SqlVariableExtractor;
@@ -17,6 +46,7 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.SqlTableReferenceExtra
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.XmlDataSourceContext;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.XmlDataSourceContextResolver;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlConversionResult;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlFormatStyle;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlStatementSource;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableSpec;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableType;
@@ -39,6 +69,7 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /**
  * Integration tests covering PSI extraction, cross-mapper {@code <include>} resolution,
@@ -223,9 +254,144 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
         );
     }
 
+    public void testDataSourceTreeSelectorInstantiationAndSelection() {
+        DataSourceTreeSelector selector = new DataSourceTreeSelector((ds, schemaKey) -> {
+        });
+        selector.setMinimumAndPreferredWidth(220);
+        assertNull(selector.getSelectedDataSource());
+
+        SqlExecutionBridge.SchemaDescriptor schema = new SqlExecutionBridge.SchemaDescriptor("test_db", "test_db");
+        SqlExecutionBridge.DataSourceDescriptor ds = new SqlExecutionBridge.DataSourceDescriptor(
+            "ds-1",
+            "dev",
+            "MySQL",
+            "jdbc:mysql://localhost:3306/test_db",
+            false,
+            null,
+            "F1",
+            List.of(schema)
+        );
+        selector.setDataSources(List.of(ds), ds, "test_db");
+        assertEquals(ds, selector.getSelectedDataSource());
+        selector.setSelectedSchemaKey("test_db");
+        selector.setEnabled(false);
+        selector.setEnabled(true);
+    }
+
+    public void testSqlPreviewCompletionSuggestsTablesColumnsSchemasAndKeywords() {
+        SqlExecutionBridge stubBridge = new SqlExecutionBridge() {
+            @Override
+            public List<DataSourceDescriptor> listDataSources() {
+                return List.of();
+            }
+
+            @Override
+            public List<SchemaDescriptor> listSchemas(String dataSourceId) {
+                return List.of(new SchemaDescriptor("test_f1_ftw", "test_f1_ftw"));
+            }
+
+            @Override
+            public List<TableDescriptor> listTables(String dataSourceId, String schemaKey) {
+                return List.of(
+                    new TableDescriptor("mrc_tag_position", "test_f1_ftw", "TABLE", "标签位置"),
+                    new TableDescriptor("mrc_order_view", "test_f1_ftw", "VIEW", "订单视图")
+                );
+            }
+
+            @Override
+            public List<ColumnDescriptor> listColumns(String dataSourceId, String schemaKey, String tableName) {
+                if ("mrc_tag_position".equalsIgnoreCase(tableName)) {
+                    return List.of(
+                        new ColumnDescriptor("id", tableName, "BIGINT", false, true, true, "主键"),
+                        new ColumnDescriptor("epc_code", tableName, "VARCHAR(64)", true, false, false, "EPC")
+                    );
+                }
+                return List.of();
+            }
+
+            @Override
+            public String suggestFormatterDialect(String dataSourceId) {
+                return "mysql";
+            }
+
+            @Override
+            public SqlExecutionOutcome executeSql(SqlExecutionRequest request, Consumer<Runnable> cancelHookRegistrar) {
+                return SqlExecutionOutcome.failure("stub", 0);
+            }
+
+            @Override
+            public boolean openInConsole(String dataSourceId, String schemaKey, String sql) {
+                return false;
+            }
+        };
+
+        SqlPreviewCompletionContext previewCtx = new SqlPreviewCompletionContext(
+            stubBridge,
+            () -> BuiltInDialects.find("mysql"),
+            () -> CaseOption.UPPER
+        );
+        previewCtx.setTarget("ds-1", "test_f1_ftw");
+
+        // 1. Table completion after FROM mrc_
+        PsiFile tableFile = myFixture.configureByText(MyBatisXSqlFileType.INSTANCE, "SELECT *\nFROM mrc_<caret>\nWHERE id = 1");
+        tableFile.putUserData(SqlPreviewCompletionContext.KEY, previewCtx);
+        myFixture.getEditor().putUserData(SqlPreviewCompletionContext.KEY, previewCtx);
+        myFixture.completeBasic();
+        List<String> tableLookups = myFixture.getLookupElementStrings();
+        assertNotNull("Expected completion popup for FROM mrc_", tableLookups);
+        assertTrue("Expected mrc_tag_position in " + tableLookups, tableLookups.contains("mrc_tag_position"));
+        assertTrue("Expected mrc_order_view in " + tableLookups, tableLookups.contains("mrc_order_view"));
+
+        // 2. Column completion after alias dot
+        PsiFile colFile = myFixture.configureByText(MyBatisXSqlFileType.INSTANCE, "SELECT tp.<caret> FROM mrc_tag_position tp");
+        colFile.putUserData(SqlPreviewCompletionContext.KEY, previewCtx);
+        myFixture.getEditor().putUserData(SqlPreviewCompletionContext.KEY, previewCtx);
+        myFixture.completeBasic();
+        List<String> colLookups = myFixture.getLookupElementStrings();
+        assertNotNull("Expected completion popup for tp.", colLookups);
+        assertTrue("Expected epc_code in " + colLookups, colLookups.contains("epc_code"));
+        assertTrue("Expected id in " + colLookups, colLookups.contains("id"));
+
+        // 3. Keyword completion after table ref
+        PsiFile kwFile = myFixture.configureByText(MyBatisXSqlFileType.INSTANCE, "SELECT * FROM mrc_tag_position tp wh<caret>");
+        kwFile.putUserData(SqlPreviewCompletionContext.KEY, previewCtx);
+        myFixture.getEditor().putUserData(SqlPreviewCompletionContext.KEY, previewCtx);
+        myFixture.completeBasic();
+        List<String> kwLookups = myFixture.getLookupElementStrings();
+        assertNotNull("Expected keyword completion popup", kwLookups);
+        assertTrue("Expected WHERE in " + kwLookups, kwLookups.contains("WHERE"));
+    }
+
     public void testCoreClassesHaveZeroDatabasePluginBytecodeReferences() throws IOException {
         Class<?>[] coreClasses = {
             SqlExecutionBridge.class,
+            IdeDatabaseSqlExecutionBridge.class,
+            CompositeSqlExecutionBridge.class,
+            MybatisXStandaloneSqlExecutionBridge.class,
+            StandaloneConnectionManager.class,
+            StandaloneMetadataCache.class,
+            JdbcDriverManager.class,
+            DbmsType.class,
+            JdbcUrlComposer.class,
+            MybatisXDataSourceConfig.class,
+            SecretMasker.class,
+            IdeProxyResolver.class,
+            LocalProxyRelay.class,
+            SshTunnelManager.class,
+            DataSourceSecretStore.class,
+            MybatisXDataSourceState.class,
+            DataSourceSettingsPanel.class,
+            DataSourceManagerDialog.class,
+            DataSourceConfigurable.class,
+            PasswordPromptDialog.class,
+            SpringImportDataSourceDialog.class,
+            UrlParamsTablePanel.class,
+            SqlSchemaSwitchPlanner.class,
+            SqlFormatStyle.class,
+            SqlCompletionContext.class,
+            SqlCompletionContextAnalyzer.class,
+            SqlPreviewCompletionContext.class,
+            SqlPreviewCompletionContributor.class,
             ConvertXmlToSqlDialog.class,
             DataSourceTreeModelBuilder.class,
             DataSourceTreeSelector.class,

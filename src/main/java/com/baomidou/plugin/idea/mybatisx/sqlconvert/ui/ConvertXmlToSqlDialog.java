@@ -1,18 +1,25 @@
 package com.baomidou.plugin.idea.mybatisx.sqlconvert.ui;
 
+import com.baomidou.plugin.idea.mybatisx.datasource.ui.DataSourceManagerDialog;
 import com.baomidou.plugin.idea.mybatisx.format.SqlFormatterProjectResolver;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatterConfig;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.DialectRegistry;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
+import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlFileType;
 import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlSyntaxHighlighter;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlCompletionContextAnalyzer;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlPreviewCompletionContext;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.DataSourceDescriptor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.SchemaDescriptor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.SqlExecutionOutcome;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.SqlExecutionRequest;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.MiniJsonParser;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.DataExtractorEngine;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ExtractorDescriptor;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ResultSelectionData;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.MybatisXmlSqlConverter;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.SqlExecutionSafetyClassifier;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.SqlVariableExtractor;
@@ -21,11 +28,13 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.DataSourceRanker;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.XmlDataSourceContext;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.XmlDataSourceContextResolver;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlConversionResult;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlFormatStyle;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlStatementSource;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableSpec;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableType;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableValue;
 import com.baomidou.plugin.idea.mybatisx.ui.HelpTutorialButton;
+import com.intellij.codeInsight.AutoPopupController;
 import com.intellij.icons.AllIcons;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
@@ -48,17 +57,20 @@ import com.intellij.openapi.ui.MessageDialogBuilder;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.text.StringUtilRt;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.psi.PsiDocumentManager;
+import com.intellij.psi.PsiFile;
+import com.intellij.psi.PsiFileFactory;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.OnePixelSplitter;
 import com.intellij.ui.SimpleListCellRenderer;
 import com.intellij.ui.components.ActionLink;
-import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBOptionButton;
 import com.intellij.ui.components.JBScrollPane;
 import com.intellij.ui.components.JBTextArea;
 import com.intellij.ui.components.JBTextField;
 import com.intellij.ui.table.JBTable;
+import com.intellij.util.LocalTimeCounter;
 import com.intellij.util.ui.JBFont;
 import com.intellij.util.ui.JBUI;
 import com.intellij.util.ui.UIUtil;
@@ -163,16 +175,18 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     private @Nullable SqlConversionResult lastConversionResult;
     private @Nullable SqlExecutionOutcome lastExecutionOutcome;
 
-    // Ultimate DB toolbar components (null in Community Edition)
+    // Execution DB toolbar components (works with both Ultimate Database plugin & MyBatisX standalone DataSources)
     private @Nullable DataSourceTreeSelector dataSourceSelector;
     private @Nullable ComboBox<SchemaDescriptor> schemaCombo;
     private @Nullable ComboBox<Integer> maxRowsCombo;
     private @Nullable JButton refreshDsButton;
+    private @Nullable JButton manageDsButton;
     private @Nullable JButton executeButton;
     private @Nullable JButton stopButton;
     private @Nullable JButton openConsoleButton;
     private @Nullable JPanel noDataSourceBanner;
     private boolean updatingDataSourceCombos;
+    private final java.util.Set<String> autoSyncedDsIds = new java.util.HashSet<>();
     private @Nullable XmlDataSourceContext dataSourceContext;
     private @Nullable DataSourceRanker.RankResult lastRankResult;
 
@@ -181,25 +195,26 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     private final JBTable variableTable;
 
     // SQL preview editor
-    private final JBCheckBox formatSqlCheckBox;
+    private final ComboBox<SqlFormatStyle> formatStyleCombo;
     private final ComboBox<String> dialectCombo;
+    private final JButton reformatSqlButton;
     private final JBLabel manualEditBadge;
     private final ActionLink resetSqlLink;
     private final @Nullable EditorEx sqlEditor;
     private final @Nullable JBTextArea fallbackSqlArea;
+    private final SqlPreviewCompletionContext completionContext;
     private final JBLabel sqlStatusLabel;
     private final JBLabel sqlWarningLabel;
+    private boolean updatingFormatControls;
 
     // Collapsible execution result panel (Ultimate only)
     private final OnePixelSplitter verticalSplitter;
     private @Nullable JPanel resultPanel;
     private @Nullable JBLabel resultStatusLabel;
-    private @Nullable JButton copyTsvButton;
-    private @Nullable JButton copyJsonButton;
+    private @Nullable ExtractorSelectorButton extractorSelectorButton;
     private @Nullable CardLayout resultCardLayout;
     private @Nullable JPanel resultCardsPanel;
-    private @Nullable ResultSetTableModel resultTableModel;
-    private @Nullable JBTable resultTable;
+    private @Nullable ResultTablePanel resultTablePanel;
     private @Nullable JBTextArea resultMessageArea;
 
     // Bottom copy action & feedback
@@ -236,11 +251,11 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         this.variableTableModel = new VariableTableModel();
         this.variableTable = createVariableTable();
 
-        this.formatSqlCheckBox = new JBCheckBox(
-            MybatisXBundle.message("sqlConvert.checkbox.formatSql"),
-            SqlVariableSessionStore.isFormatSqlEnabled(project)
-        );
+        this.formatStyleCombo = createFormatStyleCombo();
         this.dialectCombo = createDialectCombo();
+        this.reformatSqlButton = new JButton(MybatisXBundle.message("sqlConvert.button.reformat"), AllIcons.Actions.PrettyPrint);
+        this.reformatSqlButton.setToolTipText(MybatisXBundle.message("sqlConvert.tooltip.reformat"));
+        this.reformatSqlButton.addActionListener(e -> onReformatSqlClicked());
         this.manualEditBadge = new JBLabel(MybatisXBundle.message("sqlConvert.badge.manuallyEdited"));
         this.manualEditBadge.setForeground(WARNING_FG);
         this.manualEditBadge.setFont(JBUI.Fonts.smallFont());
@@ -253,6 +268,12 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         });
         this.resetSqlLink.setFont(JBUI.Fonts.smallFont());
         this.resetSqlLink.setVisible(false);
+
+        this.completionContext = new SqlPreviewCompletionContext(
+            this.dbBridge,
+            this::resolveSelectedDialect,
+            () -> this.formatterConfig.resolve().getKeywordCase()
+        );
 
         EditorEx createdEditor = createSqlEditor();
         if (createdEditor != null) {
@@ -438,6 +459,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
                 if (dataSourceSelector != null) {
                     dataSourceSelector.setSelectedSchemaKey(key);
                 }
+                completionContext.setSchemaKey(key);
             }
         });
         dataSourceSelector.matchHeightOf(schemaCombo);
@@ -446,8 +468,20 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         refreshDsButton = new JButton(AllIcons.Actions.Refresh);
         refreshDsButton.setToolTipText(MybatisXBundle.message("sqlConvert.tooltip.refreshDataSources"));
         refreshDsButton.setPreferredSize(JBUI.size(28, 28));
-        refreshDsButton.addActionListener(e -> reloadDataSources(false));
+        refreshDsButton.addActionListener(e -> {
+            reloadDataSources(false);
+            DataSourceDescriptor active = dataSourceSelector != null ? dataSourceSelector.getSelectedDataSource() : null;
+            if (active != null && dbBridge != null) {
+                triggerBackgroundMetadataSync(active.id());
+            }
+        });
         selectors.add(refreshDsButton);
+
+        manageDsButton = new JButton(AllIcons.General.Settings);
+        manageDsButton.setToolTipText(MybatisXBundle.message("sqlConvert.tooltip.manageDataSources"));
+        manageDsButton.setPreferredSize(JBUI.size(28, 28));
+        manageDsButton.addActionListener(e -> openDataSourceManager());
+        selectors.add(manageDsButton);
 
         JBLabel maxRowsLabel = new JBLabel(MybatisXBundle.message("sqlConvert.label.maxRows"));
         selectors.add(maxRowsLabel);
@@ -485,24 +519,33 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         openConsoleButton = new JButton(MybatisXBundle.message("sqlConvert.button.openConsole"), AllIcons.Nodes.Console);
         openConsoleButton.setToolTipText(MybatisXBundle.message("sqlConvert.tooltip.openConsole"));
         openConsoleButton.addActionListener(e -> openCurrentSqlInConsole());
+        openConsoleButton.setVisible(dbBridge != null && dbBridge.isDatabasePluginAvailable());
         runActions.add(openConsoleButton);
 
         bar.add(runActions, BorderLayout.EAST);
         wrapper.add(bar, BorderLayout.NORTH);
 
-        noDataSourceBanner = new JPanel(new BorderLayout(JBUI.scale(6), 0));
+        noDataSourceBanner = new JPanel(new BorderLayout(JBUI.scale(8), 0));
         noDataSourceBanner.setBackground(WARN_BANNER_BG);
         noDataSourceBanner.setBorder(JBUI.Borders.compound(
             JBUI.Borders.customLine(JBColor.border()),
             JBUI.Borders.empty(5, 10)
         ));
+        boolean hasIdeDb = dbBridge != null && dbBridge.isDatabasePluginAvailable();
         JBLabel emptyDsLabel = new JBLabel(
-            MybatisXBundle.message("sqlConvert.banner.noDataSource"),
+            MybatisXBundle.message(hasIdeDb ? "sqlConvert.banner.noDataSource" : "sqlConvert.banner.noDataSourceStandalone"),
             AllIcons.General.Warning,
             SwingConstants.LEFT
         );
         emptyDsLabel.setFont(JBUI.Fonts.smallFont());
         noDataSourceBanner.add(emptyDsLabel, BorderLayout.CENTER);
+
+        ActionLink configureDsLink = new ActionLink(
+            MybatisXBundle.message("sqlConvert.action.configureDataSources"),
+            (ActionListener) e -> openDataSourceManager()
+        );
+        configureDsLink.setFont(JBFont.label().asBold());
+        noDataSourceBanner.add(configureDsLink, BorderLayout.EAST);
         noDataSourceBanner.setVisible(false);
         wrapper.add(noDataSourceBanner, BorderLayout.SOUTH);
 
@@ -608,15 +651,11 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
 
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0));
         right.setOpaque(false);
-        formatSqlCheckBox.addActionListener(e -> {
-            SqlVariableSessionStore.setFormatSqlEnabled(project, formatSqlCheckBox.isSelected());
-            manuallyEdited = false;
-            updateManualEditBadge();
-            regenerateSql(true);
-        });
-        right.add(formatSqlCheckBox);
+        right.add(new JBLabel(MybatisXBundle.message("sqlConvert.label.formatStyle")));
+        right.add(formatStyleCombo);
         right.add(new JBLabel(MybatisXBundle.message("sqlConvert.label.dialect")));
         right.add(dialectCombo);
+        right.add(reformatSqlButton);
         header.add(right, BorderLayout.EAST);
 
         panel.add(header, BorderLayout.NORTH);
@@ -656,15 +695,11 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         JPanel actions = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0));
         actions.setOpaque(false);
 
-        copyTsvButton = new JButton(MybatisXBundle.message("sqlConvert.result.copyTsv"), AllIcons.Actions.Copy);
-        copyTsvButton.setVisible(false);
-        copyTsvButton.addActionListener(e -> copyResultAsTsv());
-        actions.add(copyTsvButton);
-
-        copyJsonButton = new JButton(MybatisXBundle.message("sqlConvert.result.copyJson"), AllIcons.Actions.Copy);
-        copyJsonButton.setVisible(false);
-        copyJsonButton.addActionListener(e -> copyResultAsJson());
-        actions.add(copyJsonButton);
+        extractorSelectorButton = new ExtractorSelectorButton(project, descriptor ->
+            showFeedbackMessage(MybatisXBundle.message("sqlConvert.feedback.extractorChanged", descriptor.displayName()))
+        );
+        extractorSelectorButton.setVisible(false);
+        actions.add(extractorSelectorButton);
 
         JButton collapseBtn = new JButton(AllIcons.Actions.Close);
         collapseBtn.setToolTipText(MybatisXBundle.message("sqlConvert.result.collapse"));
@@ -681,14 +716,9 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         resultCardsPanel = new JPanel(resultCardLayout);
         resultCardsPanel.setBorder(JBUI.Borders.customLine(JBColor.border()));
 
-        resultTableModel = new ResultSetTableModel();
-        resultTable = new JBTable(resultTableModel);
-        resultTable.setAutoResizeMode(JTable.AUTO_RESIZE_OFF);
-        resultTable.setAutoCreateRowSorter(true);
-        resultTable.setRowHeight(JBUI.scale(24));
-        resultTable.setCellSelectionEnabled(true);
-        resultTable.setDefaultRenderer(Object.class, new ResultCellRenderer());
-        resultCardsPanel.add(new JBScrollPane(resultTable), CARD_TABLE);
+        resultTablePanel = new ResultTablePanel(this::copySelectedResult);
+        resultTablePanel.setExtractorSelector(extractorSelectorButton);
+        resultCardsPanel.add(resultTablePanel, CARD_TABLE);
 
         resultMessageArea = new JBTextArea();
         resultMessageArea.setEditable(false);
@@ -743,6 +773,27 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         return table;
     }
 
+    private ComboBox<SqlFormatStyle> createFormatStyleCombo() {
+        ComboBox<SqlFormatStyle> combo = new ComboBox<>(SqlFormatStyle.values());
+        combo.setRenderer(SimpleListCellRenderer.create("", style ->
+            style == null ? "" : MybatisXBundle.message(style.getBundleKey())
+        ));
+        combo.setSelectedItem(SqlVariableSessionStore.getFormatStyle(project));
+        combo.addActionListener(e -> {
+            if (updatingFormatControls) {
+                return;
+            }
+            SqlFormatStyle chosen = getSelectedFormatStyle();
+            SqlVariableSessionStore.setFormatStyle(project, chosen);
+            if (!manuallyEdited) {
+                regenerateSql(true);
+            } else if (chosen.isFormattingEnabled()) {
+                reformatCurrentSqlInPlace(false);
+            }
+        });
+        return combo;
+    }
+
     private ComboBox<String> createDialectCombo() {
         List<String> dialects = new ArrayList<>(BuiltInDialects.all().keySet());
         for (String customName : formatterConfig.resolve().getCustomDialects().keySet()) {
@@ -764,15 +815,68 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             combo.setSelectedIndex(0);
         }
         combo.addActionListener(e -> {
-            if (!updatingDataSourceCombos) {
+            if (!updatingDataSourceCombos && !updatingFormatControls) {
                 userOverrodeDialect = true;
                 refreshSqlHighlighter();
                 if (!manuallyEdited) {
                     regenerateSql(true);
+                } else if (getSelectedFormatStyle().isFormattingEnabled()) {
+                    reformatCurrentSqlInPlace(false);
                 }
             }
         });
         return combo;
+    }
+
+    private @NotNull SqlFormatStyle getSelectedFormatStyle() {
+        Object sel = formatStyleCombo.getSelectedItem();
+        return sel instanceof SqlFormatStyle style ? style : SqlFormatStyle.DEFAULT;
+    }
+
+    private @Nullable String getSelectedDialectName() {
+        Object sel = dialectCombo.getSelectedItem();
+        return sel != null ? sel.toString() : null;
+    }
+
+    private void onReformatSqlClicked() {
+        if (disposed) {
+            return;
+        }
+        SqlFormatStyle style = getSelectedFormatStyle();
+        if (!style.isFormattingEnabled()) {
+            updatingFormatControls = true;
+            try {
+                formatStyleCombo.setSelectedItem(SqlFormatStyle.DEFAULT);
+            } finally {
+                updatingFormatControls = false;
+            }
+            SqlVariableSessionStore.setFormatStyle(project, SqlFormatStyle.DEFAULT);
+        }
+        reformatCurrentSqlInPlace(true);
+    }
+
+    private void reformatCurrentSqlInPlace(boolean showFeedback) {
+        if (disposed) {
+            return;
+        }
+        String currentSql = getCurrentSqlText();
+        if (currentSql.isBlank()) {
+            return;
+        }
+        SqlFormatStyle style = getSelectedFormatStyle();
+        if (!style.isFormattingEnabled()) {
+            style = SqlFormatStyle.DEFAULT;
+        }
+        String formatted = MybatisXmlSqlConverter.formatSqlText(
+            currentSql,
+            style,
+            formatterConfig,
+            getSelectedDialectName()
+        );
+        setSqlEditorText(formatted);
+        if (showFeedback) {
+            showFeedbackMessage(MybatisXBundle.message("sqlConvert.feedback.reformatted"));
+        }
     }
 
     private @Nullable EditorEx createSqlEditor() {
@@ -780,8 +884,25 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         if (factory == null) {
             return null;
         }
-        Document doc = factory.createDocument("");
-        EditorEx editor = (EditorEx) factory.createEditor(doc, project);
+        Document doc = null;
+        PsiFile psiFile = null;
+        PsiFileFactory psiFileFactory = PsiFileFactory.getInstance(project);
+        if (psiFileFactory != null) {
+            psiFile = psiFileFactory.createFileFromText(
+                "mybatisx_sql_preview",
+                MyBatisXSqlFileType.INSTANCE,
+                "",
+                LocalTimeCounter.currentTime(),
+                true
+            );
+            psiFile.putUserData(SqlPreviewCompletionContext.KEY, completionContext);
+            doc = PsiDocumentManager.getInstance(project).getDocument(psiFile);
+        }
+        if (doc == null) {
+            doc = factory.createDocument("");
+        }
+        EditorEx editor = (EditorEx) factory.createEditor(doc, project, MyBatisXSqlFileType.INSTANCE, false);
+        editor.putUserData(SqlPreviewCompletionContext.KEY, completionContext);
         EditorSettings settings = editor.getSettings();
         settings.setLineNumbersShown(true);
         settings.setLineMarkerAreaShown(false);
@@ -807,10 +928,43 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
                 if (!updatingSqlProgrammatically) {
                     manuallyEdited = true;
                     updateManualEditBadge();
+                    scheduleAutoPopupOnEdit(event);
                 }
             }
         });
         return editor;
+    }
+
+    private void scheduleAutoPopupOnEdit(@NotNull DocumentEvent event) {
+        if (disposed || sqlEditor == null || sqlEditor.isDisposed()) {
+            return;
+        }
+        if (event.getNewLength() != 1 || event.getOldLength() != 0) {
+            return;
+        }
+        CharSequence fragment = event.getNewFragment();
+        if (fragment.length() != 1) {
+            return;
+        }
+        char ch = fragment.charAt(0);
+        if (ch != '.' && !Character.isLetter(ch) && ch != '_') {
+            return;
+        }
+        if (ch == '.') {
+            int caretAfter = event.getOffset() + 1;
+            String docText = sqlEditor.getDocument().getText();
+            if (SqlCompletionContextAnalyzer.isInsideLiteralOrCommentOrPlaceholder(
+                docText, caretAfter, resolveSelectedDialect()
+            )) {
+                return;
+            }
+        }
+        ModalityState modality = ModalityState.stateForComponent(sqlEditor.getComponent());
+        ApplicationManager.getApplication().invokeLater(() -> {
+            if (!disposed && !project.isDisposed() && !sqlEditor.isDisposed()) {
+                AutoPopupController.getInstance(project).scheduleAutoPopup(sqlEditor);
+            }
+        }, modality);
     }
 
     private void refreshSqlHighlighter() {
@@ -842,13 +996,12 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         if (forceImmediate) {
             regenerateDebounceTimer.stop();
         }
-        Object dialectObj = dialectCombo.getSelectedItem();
-        String dialectName = dialectObj != null ? dialectObj.toString() : null;
+        String dialectName = getSelectedDialectName();
         SqlConversionResult result = MybatisXmlSqlConverter.convert(
             source,
             variableSpecs,
             variableValues,
-            formatSqlCheckBox.isSelected(),
+            getSelectedFormatStyle(),
             formatterConfig,
             dialectName
         );
@@ -1083,13 +1236,15 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             executeButton.setEnabled(hasDs && activeCancelHook.get() == null);
         }
         if (openConsoleButton != null) {
-            openConsoleButton.setEnabled(hasDs);
+            openConsoleButton.setEnabled(hasDs && dbBridge.supportsOpenInConsole(selected.id()));
         }
         schemaCombo.setEnabled(hasDs);
 
         if (hasDs) {
+            completionContext.invalidateCache();
             onDataSourceSelected(selected, recommendedSchemaKey, false);
         } else {
+            completionContext.setTarget(null, null);
             schemaCombo.setModel(new DefaultComboBoxModel<>(new SchemaDescriptor[]{
                 new SchemaDescriptor("", MybatisXBundle.message("sqlConvert.schema.default"))
             }));
@@ -1163,12 +1318,15 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
                 SqlVariableSessionStore.setLastSchemaKey(project, scopeKey, selected.id(), effectiveSchemaKey);
             }
             dataSourceSelector.setSelectedSchemaKey(effectiveSchemaKey);
+            completionContext.setTarget(selected.id(), effectiveSchemaKey);
 
             if (!userOverrodeDialect) {
                 String suggestedDialect = ReadAction.compute(() -> dbBridge.suggestFormatterDialect(selected.id()));
                 if (suggestedDialect != null) {
+                    String canonicalSuggested = BuiltInDialects.canonicalName(suggestedDialect);
                     for (int i = 0; i < dialectCombo.getItemCount(); i++) {
-                        if (suggestedDialect.equalsIgnoreCase(dialectCombo.getItemAt(i))) {
+                        String item = dialectCombo.getItemAt(i);
+                        if (suggestedDialect.equalsIgnoreCase(item) || canonicalSuggested.equalsIgnoreCase(item)) {
                             dialectCombo.setSelectedIndex(i);
                             refreshSqlHighlighter();
                             break;
@@ -1180,9 +1338,48 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             updatingDataSourceCombos = false;
         }
 
+        if (openConsoleButton != null) {
+            boolean supportsConsole = dbBridge.supportsOpenInConsole(selected.id());
+            openConsoleButton.setEnabled(supportsConsole);
+            openConsoleButton.setToolTipText(MybatisXBundle.message(
+                supportsConsole ? "sqlConvert.tooltip.openConsole" : "sqlConvert.tooltip.openConsoleUnavailable"
+            ));
+        }
+        if (schemas.size() <= 1 && autoSyncedDsIds.add(selected.id())) {
+            triggerBackgroundMetadataSync(selected.id());
+        }
+
         if (!manuallyEdited) {
             regenerateSql(true);
         }
+    }
+
+    private void openDataSourceManager() {
+        DataSourceManagerDialog dialog = new DataSourceManagerDialog(project);
+        if (dialog.showAndGet()) {
+            reloadDataSources(false);
+        }
+    }
+
+    private void triggerBackgroundMetadataSync(@NotNull String dataSourceId) {
+        if (dbBridge == null) {
+            return;
+        }
+        dbBridge.triggerMetadataRefresh(dataSourceId, () ->
+            ApplicationManager.getApplication().invokeLater(() -> {
+                if (disposed || project.isDisposed() || dataSourceSelector == null) {
+                    return;
+                }
+                DataSourceDescriptor current = dataSourceSelector.getSelectedDataSource();
+                if (current != null && Objects.equals(current.id(), dataSourceId)) {
+                    completionContext.invalidateCache();
+                    List<SchemaDescriptor> updatedSchemas = ReadAction.compute(() -> dbBridge.listSchemas(dataSourceId));
+                    if (schemaCombo != null && updatedSchemas.size() > current.schemas().size()) {
+                        reloadDataSources(false);
+                    }
+                }
+            }, ModalityState.any())
+        );
     }
 
     private @NotNull String currentScopeKey() {
@@ -1273,11 +1470,8 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             resultStatusLabel.setForeground(UIUtil.getLabelForeground());
             resultStatusLabel.setText(MybatisXBundle.message("sqlConvert.result.running", ds.name()));
         }
-        if (copyTsvButton != null) {
-            copyTsvButton.setVisible(false);
-        }
-        if (copyJsonButton != null) {
-            copyJsonButton.setVisible(false);
+        if (extractorSelectorButton != null) {
+            extractorSelectorButton.setVisible(false);
         }
 
         SqlExecutionRequest request = new SqlExecutionRequest(ds.id(), schemaKey, sql, maxRows);
@@ -1371,9 +1565,8 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             return;
         }
         if (outcome.hasResultSet()) {
-            if (resultTableModel != null && resultTable != null && resultCardLayout != null && resultCardsPanel != null) {
-                resultTableModel.setData(outcome.columnNames(), outcome.columnTypes(), outcome.rows());
-                configureResultTableColumns(resultTable, outcome.columnNames(), outcome.columnTypes(), outcome.rows());
+            if (resultTablePanel != null && resultCardLayout != null && resultCardsPanel != null) {
+                resultTablePanel.setOutcome(outcome);
                 resultCardLayout.show(resultCardsPanel, CARD_TABLE);
             }
             if (resultStatusLabel != null) {
@@ -1384,11 +1577,12 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
                     : MybatisXBundle.message("sqlConvert.result.querySuccess", outcome.rows().size(), outcome.durationMs()));
             }
             boolean hasRows = !outcome.rows().isEmpty();
-            if (copyTsvButton != null) {
-                copyTsvButton.setVisible(hasRows);
-            }
-            if (copyJsonButton != null) {
-                copyJsonButton.setVisible(hasRows);
+            if (extractorSelectorButton != null) {
+                extractorSelectorButton.setHasComputedOrGeneratedMetadata(
+                    resultTablePanel != null && resultTablePanel.hasComputedOrGeneratedMetadata()
+                );
+                extractorSelectorButton.refreshFromRegistry();
+                extractorSelectorButton.setVisible(hasRows);
             }
         } else {
             String msg = MybatisXBundle.message("sqlConvert.result.dmlSuccess", outcome.affectedRows(), outcome.durationMs());
@@ -1403,11 +1597,8 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
                 resultMessageArea.setCaretPosition(0);
                 resultCardLayout.show(resultCardsPanel, CARD_MESSAGE);
             }
-            if (copyTsvButton != null) {
-                copyTsvButton.setVisible(false);
-            }
-            if (copyJsonButton != null) {
-                copyJsonButton.setVisible(false);
+            if (extractorSelectorButton != null) {
+                extractorSelectorButton.setVisible(false);
             }
         }
     }
@@ -1425,37 +1616,8 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             resultMessageArea.setCaretPosition(0);
             resultCardLayout.show(resultCardsPanel, CARD_MESSAGE);
         }
-        if (copyTsvButton != null) {
-            copyTsvButton.setVisible(false);
-        }
-        if (copyJsonButton != null) {
-            copyJsonButton.setVisible(false);
-        }
-    }
-
-    private static void configureResultTableColumns(@NotNull JBTable table,
-                                                    @NotNull List<String> colNames,
-                                                    @NotNull List<String> colTypes,
-                                                    @NotNull List<List<String>> rows) {
-        FontMetrics fm = table.getFontMetrics(table.getFont());
-        TableColumnModel cm = table.getColumnModel();
-        int sampleLimit = Math.min(rows.size(), 50);
-        for (int col = 0; col < colNames.size() && col < cm.getColumnCount(); col++) {
-            String header = colNames.get(col);
-            int width = fm.stringWidth(header) + JBUI.scale(28);
-            for (int r = 0; r < sampleLimit; r++) {
-                List<String> row = rows.get(r);
-                String cell = col < row.size() && row.get(col) != null ? row.get(col) : "NULL";
-                String clipped = cell.length() > 60 ? cell.substring(0, 60) : cell;
-                width = Math.max(width, fm.stringWidth(clipped) + JBUI.scale(22));
-            }
-            int clamped = Math.max(JBUI.scale(72), Math.min(JBUI.scale(320), width));
-            TableColumn column = cm.getColumn(col);
-            column.setPreferredWidth(clamped);
-            String typeName = col < colTypes.size() ? colTypes.get(col) : "";
-            if (!typeName.isBlank()) {
-                column.setHeaderValue(header);
-            }
+        if (extractorSelectorButton != null) {
+            extractorSelectorButton.setVisible(false);
         }
     }
 
@@ -1486,46 +1648,84 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         showFeedbackMessage(MybatisXBundle.message(feedbackKey));
     }
 
-    private void copyResultAsTsv() {
-        if (lastExecutionOutcome == null || !lastExecutionOutcome.hasResultSet()) {
+    private void copySelectedResult() {
+        if (resultTablePanel == null || extractorSelectorButton == null) {
             return;
         }
-        StringBuilder sb = new StringBuilder();
-        List<String> cols = lastExecutionOutcome.columnNames();
-        for (int i = 0; i < cols.size(); i++) {
-            if (i > 0) sb.append('\t');
-            sb.append(cols.get(i));
-        }
-        for (List<String> row : lastExecutionOutcome.rows()) {
-            sb.append('\n');
-            for (int i = 0; i < cols.size(); i++) {
-                if (i > 0) sb.append('\t');
-                String cell = i < row.size() ? row.get(i) : null;
-                sb.append(cell == null ? "NULL" : cell.replace('\t', ' ').replace('\n', ' ').replace('\r', ' '));
-            }
-        }
-        CopyPasteManager.getInstance().setContents(new StringSelection(sb.toString()));
-        showFeedbackMessage(MybatisXBundle.message("sqlConvert.feedback.copiedTsv"));
-    }
-
-    private void copyResultAsJson() {
-        if (lastExecutionOutcome == null || !lastExecutionOutcome.hasResultSet()) {
+        ResultSelectionData selection = resultTablePanel.buildSelectionData();
+        if (selection == null || selection.isEmpty()) {
+            showFeedbackMessage(MybatisXBundle.message("sqlConvert.feedback.noSelection"), WARNING_FG);
             return;
         }
-        List<String> cols = lastExecutionOutcome.columnNames();
-        List<Map<String, Object>> jsonRows = new ArrayList<>(lastExecutionOutcome.rows().size());
-        for (List<String> row : lastExecutionOutcome.rows()) {
-            Map<String, Object> obj = new LinkedHashMap<>();
-            for (int i = 0; i < cols.size(); i++) {
-                obj.put(cols.get(i), i < row.size() ? row.get(i) : null);
-            }
-            jsonRows.add(obj);
+        ExtractorDescriptor extractor = extractorSelectorButton.getActiveExtractor();
+        if (!extractor.available()) {
+            String reason = extractor.unavailableReason() != null
+                ? extractor.unavailableReason()
+                : MybatisXBundle.message("sqlConvert.extractor.unavailable");
+            showFeedbackMessage(reason, ERROR_FG);
+            return;
         }
-        CopyPasteManager.getInstance().setContents(new StringSelection(MiniJsonParser.toJson(jsonRows)));
-        showFeedbackMessage(MybatisXBundle.message("sqlConvert.feedback.copiedJson"));
+        if (extractor.isScript()) {
+            ApplicationManager.getApplication().executeOnPooledThread(() -> {
+                try {
+                    String text = DataExtractorEngine.extract(extractor, selection, project);
+                    ApplicationManager.getApplication().invokeLater(() -> {
+                        if (disposed) {
+                            return;
+                        }
+                        CopyPasteManager.getInstance().setContents(new StringSelection(text));
+                        showFeedbackMessage(MybatisXBundle.message(
+                            "sqlConvert.feedback.copiedExtracted",
+                            extractor.displayName(),
+                            selection.getRowCount(),
+                            selection.getColumnCount()
+                        ), SUCCESS_FG);
+                    }, ModalityState.any());
+                } catch (Exception ex) {
+                    String errMsg = ex.getMessage() != null && !ex.getMessage().isBlank()
+                        ? ex.getMessage()
+                        : ex.getClass().getSimpleName();
+                    ApplicationManager.getApplication().invokeLater(() -> {
+                        if (disposed) {
+                            return;
+                        }
+                        Messages.showErrorDialog(
+                            project,
+                            MybatisXBundle.message("sqlConvert.extractor.runFailed", extractor.displayName(), errMsg),
+                            MybatisXBundle.message("sqlConvert.extractor.menuTitle")
+                        );
+                    }, ModalityState.any());
+                }
+            });
+            return;
+        }
+        try {
+            String text = DataExtractorEngine.extract(extractor, selection, project);
+            CopyPasteManager.getInstance().setContents(new StringSelection(text));
+            showFeedbackMessage(MybatisXBundle.message(
+                "sqlConvert.feedback.copiedExtracted",
+                extractor.displayName(),
+                selection.getRowCount(),
+                selection.getColumnCount()
+            ), SUCCESS_FG);
+        } catch (Exception ex) {
+            String errMsg = ex.getMessage() != null && !ex.getMessage().isBlank()
+                ? ex.getMessage()
+                : ex.getClass().getSimpleName();
+            Messages.showErrorDialog(
+                project,
+                MybatisXBundle.message("sqlConvert.extractor.runFailed", extractor.displayName(), errMsg),
+                MybatisXBundle.message("sqlConvert.extractor.menuTitle")
+            );
+        }
     }
 
     private void showFeedbackMessage(@NotNull String text) {
+        showFeedbackMessage(text, SUCCESS_FG);
+    }
+
+    private void showFeedbackMessage(@NotNull String text, @NotNull Color color) {
+        copyFeedbackLabel.setForeground(color);
         copyFeedbackLabel.setText(text);
         copyFeedbackTimer.restart();
     }
@@ -1550,6 +1750,11 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             KeyStroke.getKeyStroke(KeyEvent.VK_C, menuMask | InputEvent.SHIFT_DOWN_MASK),
             JComponent.WHEN_IN_FOCUSED_WINDOW
         );
+        rootPane.registerKeyboardAction(
+            e -> onReformatSqlClicked(),
+            KeyStroke.getKeyStroke(KeyEvent.VK_L, menuMask | InputEvent.ALT_DOWN_MASK),
+            JComponent.WHEN_IN_FOCUSED_WINDOW
+        );
     }
 
     private static @NotNull String abbreviateSql(@NotNull String sql) {
@@ -1571,6 +1776,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         if (sqlEditor != null && !sqlEditor.isDisposed()) {
             EditorFactory.getInstance().releaseEditor(sqlEditor);
         }
+        completionContext.invalidateCache();
         super.dispose();
     }
 
@@ -1821,62 +2027,6 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         @Override
         public Object getCellEditorValue() {
             return textField.getText();
-        }
-    }
-
-    private static final class ResultSetTableModel extends AbstractTableModel {
-        private List<String> columns = List.of();
-        private List<String> columnTypes = List.of();
-        private List<List<String>> rows = List.of();
-
-        void setData(@NotNull List<String> columns, @NotNull List<String> columnTypes, @NotNull List<List<String>> rows) {
-            this.columns = columns;
-            this.columnTypes = columnTypes;
-            this.rows = rows;
-            fireTableStructureChanged();
-        }
-
-        @Override
-        public int getRowCount() {
-            return rows.size();
-        }
-
-        @Override
-        public int getColumnCount() {
-            return columns.size();
-        }
-
-        @Override
-        public String getColumnName(int column) {
-            return columns.get(column);
-        }
-
-        @Override
-        public Object getValueAt(int rowIndex, int columnIndex) {
-            List<String> row = rows.get(rowIndex);
-            return columnIndex < row.size() ? row.get(columnIndex) : null;
-        }
-    }
-
-    private static final class ResultCellRenderer extends DefaultTableCellRenderer {
-        @Override
-        public Component getTableCellRendererComponent(JTable table, Object value, boolean isSelected,
-                                                       boolean hasFocus, int row, int column) {
-            JLabel label = (JLabel) super.getTableCellRendererComponent(table, value, isSelected, hasFocus, row, column);
-            if (value == null) {
-                label.setText("NULL");
-                label.setFont(JBFont.label().asItalic());
-                if (!isSelected) {
-                    label.setForeground(UIUtil.getContextHelpForeground());
-                }
-            } else {
-                label.setText(String.valueOf(value));
-                label.setFont(JBFont.label());
-                if (!isSelected) {
-                    label.setForeground(UIUtil.getLabelForeground());
-                }
-            }
-            return label;
         }
     }
 }

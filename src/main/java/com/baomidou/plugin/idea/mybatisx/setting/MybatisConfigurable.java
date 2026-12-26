@@ -54,6 +54,8 @@ public class MybatisConfigurable implements SearchableConfigurable, Configurable
             childConfigurables = new Configurable[]{
                 new SqlFormatterConfigurable(),
                 new SqlHighlightingConfigurable(),
+                new DataExtractorConfigurable(),
+                new DataSourceConfigurable(),
                 new TemplateSettingsConfigurable(),
                 new TypeMappingSettingsConfigurable()
             };

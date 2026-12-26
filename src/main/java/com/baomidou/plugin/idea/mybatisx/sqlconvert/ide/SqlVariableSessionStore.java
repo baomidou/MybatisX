@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.sqlconvert.ide;
 
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlFormatStyle;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableValue;
 import com.intellij.ide.util.PropertiesComponent;
 import com.intellij.openapi.project.Project;
@@ -21,6 +22,7 @@ public final class SqlVariableSessionStore {
     private static final String KEY_SCOPED_DATA_SOURCE_PREFIX = "mybatisx.sqlConvert.scopeDs.";
     private static final String KEY_SCOPED_SCHEMA_PREFIX = "mybatisx.sqlConvert.scopeSchema.";
     private static final String KEY_FORMAT_SQL = "mybatisx.sqlConvert.formatSql";
+    private static final String KEY_FORMAT_STYLE = "mybatisx.sqlConvert.formatStyle";
     private static final String KEY_MAX_ROWS = "mybatisx.sqlConvert.maxRows";
 
     private static final Map<String, Map<String, SqlVariableValue>> VARIABLE_CACHE =
@@ -112,6 +114,17 @@ public final class SqlVariableSessionStore {
 
     public static void setFormatSqlEnabled(@NotNull Project project, boolean enabled) {
         PropertiesComponent.getInstance(project).setValue(KEY_FORMAT_SQL, enabled, true);
+    }
+
+    public static @NotNull SqlFormatStyle getFormatStyle(@NotNull Project project) {
+        String saved = PropertiesComponent.getInstance(project).getValue(KEY_FORMAT_STYLE);
+        SqlFormatStyle fallback = isFormatSqlEnabled(project) ? SqlFormatStyle.DEFAULT : SqlFormatStyle.RAW;
+        return SqlFormatStyle.fromName(saved, fallback);
+    }
+
+    public static void setFormatStyle(@NotNull Project project, @NotNull SqlFormatStyle style) {
+        PropertiesComponent.getInstance(project).setValue(KEY_FORMAT_STYLE, style.name());
+        setFormatSqlEnabled(project, style.isFormattingEnabled());
     }
 
     public static int getMaxRows(@NotNull Project project) {
