@@ -189,6 +189,7 @@ public final class SqlFormatterEngine {
         int caseThenTokenIdx = -1;
         boolean caseThenIsNestedCase;
         boolean caseBodyLine;
+        boolean endedCase;
 
         LogicalLine(ScopeState scope, int baseIndentLevel, int relativeIndentLevel, LineKind kind,
                     ClauseKind clause, String leadingKeyword, String leadingComma) {
@@ -871,7 +872,9 @@ public final class SqlFormatterEngine {
                         LogicalLine endLine = new LogicalLine(
                             scope, scope.baseIndent, frame.baseRelIndent, LineKind.CONTINUATION, scope.currentClause, null, null
                         );
-                        endLine.caseBodyLine = true;
+                        boolean stillInsideCase = !scope.caseStack.isEmpty();
+                        endLine.caseBodyLine = stillInsideCase;
+                        endLine.endedCase = !stillInsideCase;
                         endLine.bodyTokens.add(new RenderedToken(SqlTokenType.KEYWORD, casedKw, false, false));
                         currentLine = currentLine.isEmpty() ? replaceEmptyLine(lines, endLine) : appendLine(lines, endLine);
                         markFirstSqlLine(scope, currentLine);
@@ -1049,7 +1052,16 @@ public final class SqlFormatterEngine {
                     && scope.caseDepth == 0
                     && !nextIsTagBoundary
                     && (currentLine.closeScope != null || (next != null && next.getType() == SqlTokenType.LPAREN));
-                boolean shouldBreakComma = multilineValuesTupleComma || shouldBreakOnComma(scope, atScopeTopLevel, next, config);
+                boolean structuredCaseBoundaryComma = config.getCaseWhenWrap() != SelectColumnsMode.NEVER
+                    && atScopeTopLevel
+                    && scope.caseDepth == 0
+                    && next != null
+                    && !nextIsTagBoundary
+                    && allowsStructuredCaseCommaBreak(scope, config)
+                    && (currentLine.endedCase || isNextSqlTokenCase(tokens, i));
+                boolean shouldBreakComma = multilineValuesTupleComma
+                    || structuredCaseBoundaryComma
+                    || shouldBreakOnComma(scope, atScopeTopLevel, next, config);
                 if (!shouldBreakComma) {
                     markFirstSqlLineIfEmpty(scope, currentLine);
                     currentLine.bodyTokens.add(new RenderedToken(SqlTokenType.COMMA, ",", !currentLine.isEmpty(), false));
@@ -1860,6 +1872,28 @@ public final class SqlFormatterEngine {
             case FROM -> false;
             default -> false;
         };
+    }
+
+    private static boolean allowsStructuredCaseCommaBreak(ScopeState scope, ResolvedFormatConfig config) {
+        if (scope.currentClause == ClauseKind.SELECT && config.getSelectColumns() == SelectColumnsMode.NEVER) {
+            return false;
+        }
+        if ((scope.currentClause == ClauseKind.INSERT || scope.currentClause == ClauseKind.VALUES)
+            && config.getInsertColumns() == SelectColumnsMode.NEVER) {
+            return false;
+        }
+        return true;
+    }
+
+    private static boolean isNextSqlTokenCase(List<SqlToken> tokens, int commaIdx) {
+        for (int j = commaIdx + 1; j < tokens.size(); j++) {
+            SqlToken t = tokens.get(j);
+            if (t.getType() == SqlTokenType.BLOCK_COMMENT) {
+                continue;
+            }
+            return t.getType() == SqlTokenType.KEYWORD && "CASE".equals(t.upperText());
+        }
+        return false;
     }
 
     private static ClauseKind classifyClause(String upper) {

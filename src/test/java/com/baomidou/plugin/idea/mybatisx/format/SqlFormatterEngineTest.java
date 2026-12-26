@@ -1319,4 +1319,138 @@ public class SqlFormatterEngineTest {
             neverOut.contains("CASE u.vip_level WHEN 1 THEN 'Bronze' ELSE 'Normal' END AS vip_title"));
         assertIdempotent(neverFacade, neverOut);
     }
+
+    @Test
+    public void testSelectColumnsAfterCaseWhenWrapInAutoAlwaysAndBeforeCommaModes() {
+        String sql = "SELECT tp.epc AS epc, mat.tag_uid AS tid, "
+            + "CASE WHEN tp.avail_qty > 0 THEN 'AVAILABLE' ELSE 'OCCUPIED' END AS status, "
+            + "s.sku_code AS skuCode, s.barcode AS barcode, s.sku_name AS skuName, s.sku_spec AS spec, "
+            + "fl.workshop_no AS workshopNo, IFNULL(fl.workshop_name, 'DEFAULT') AS workshopName, "
+            + "IFNULL(NULLIF(mat.last_location_no, ''), 'UNASSIGNED') AS locationCode, "
+            + "TRIM(CONCAT_WS(' - ', NULLIF(fl.workshop_name, ''), "
+            + "NULLIF(IFNULL(NULLIF(mat.last_location_no, ''), fl.location_no), ''))) AS fullLocationPath, "
+            + "tp.last_report_time AS regTime "
+            + "FROM mrc_tag_position tp";
+
+        // 1. selectColumns=AUTO + caseWhenWrap=AUTO (STANDARD default):
+        //    CASE aligns on its own line, and columns after END wrap cleanly within maxLineLength.
+        SqlFormatterConfig autoCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        autoCfg.getStyle().setMaxLineLength(100);
+        autoCfg.getStyle().getNewlines()
+            .setSelectColumns(SelectColumnsMode.AUTO)
+            .setCaseWhenWrap(SelectColumnsMode.AUTO);
+        SqlFormatterFacade autoFacade = new SqlFormatterFacade(autoCfg);
+        String autoOut = autoFacade.formatSql(sql).getFormattedText();
+        String expectedAuto = ""
+            + "SELECT tp.epc AS epc, mat.tag_uid AS tid,\n"
+            + "    CASE\n"
+            + "        WHEN tp.avail_qty > 0 THEN 'AVAILABLE'\n"
+            + "        ELSE 'OCCUPIED'\n"
+            + "    END AS status,\n"
+            + "    s.sku_code AS skuCode, s.barcode AS barcode, s.sku_name AS skuName, s.sku_spec AS spec,\n"
+            + "    fl.workshop_no AS workshopNo, IFNULL(fl.workshop_name, 'DEFAULT') AS workshopName,\n"
+            + "    IFNULL(NULLIF(mat.last_location_no, ''), 'UNASSIGNED') AS locationCode, TRIM(\n"
+            + "        CONCAT_WS(\n"
+            + "            ' - ',\n"
+            + "            NULLIF(fl.workshop_name, ''),\n"
+            + "            NULLIF(IFNULL(NULLIF(mat.last_location_no, ''), fl.location_no), '')\n"
+            + "        )\n"
+            + "    ) AS fullLocationPath, tp.last_report_time AS regTime\n"
+            + "FROM mrc_tag_position tp";
+        assertEquals(expectedAuto, autoOut);
+        for (String line : autoOut.split("\n")) {
+            assertTrue("Line exceeded maxLineLength=100: " + line, line.length() <= 100);
+        }
+        assertIdempotent(autoFacade, autoOut);
+
+        // 2. selectColumns=AUTO + caseWhenWrap=ALWAYS: THEN breaks and columns after END still wrap.
+        SqlFormatterConfig alwaysCaseCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        alwaysCaseCfg.getStyle().setMaxLineLength(100);
+        alwaysCaseCfg.getStyle().getNewlines()
+            .setSelectColumns(SelectColumnsMode.AUTO)
+            .setCaseWhenWrap(SelectColumnsMode.ALWAYS);
+        SqlFormatterFacade alwaysCaseFacade = new SqlFormatterFacade(alwaysCaseCfg);
+        String alwaysCaseOut = alwaysCaseFacade.formatSql(sql).getFormattedText();
+        assertTrue("Expected THEN on its own indented line:\n" + alwaysCaseOut,
+            alwaysCaseOut.contains("        WHEN tp.avail_qty > 0\n            THEN 'AVAILABLE'"));
+        assertTrue("Expected columns after END to break and wrap:\n" + alwaysCaseOut,
+            alwaysCaseOut.contains("    END AS status,\n    s.sku_code AS skuCode,"));
+        for (String line : alwaysCaseOut.split("\n")) {
+            assertTrue("Line exceeded maxLineLength=100 in caseWhenWrap=ALWAYS: " + line, line.length() <= 100);
+        }
+        assertIdempotent(alwaysCaseFacade, alwaysCaseOut);
+
+        // 3. selectColumns=AUTO + commaPosition=BEFORE: leading commas align at CASE and after END.
+        String shortSql = "SELECT tp.epc AS epc, mat.tag_uid AS tid, "
+            + "CASE WHEN tp.avail_qty > 0 THEN 'AVAILABLE' ELSE 'OCCUPIED' END AS status, "
+            + "s.sku_code AS skuCode, s.barcode AS barcode, s.sku_name AS skuName, s.sku_spec AS spec, "
+            + "fl.workshop_no AS workshopNo "
+            + "FROM mrc_tag_position tp";
+        SqlFormatterConfig beforeCommaCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        beforeCommaCfg.getStyle().setMaxLineLength(100);
+        beforeCommaCfg.getStyle().getNewlines()
+            .setSelectColumns(SelectColumnsMode.AUTO)
+            .setCommaPosition(CommaPosition.BEFORE)
+            .setCaseWhenWrap(SelectColumnsMode.AUTO);
+        SqlFormatterFacade beforeCommaFacade = new SqlFormatterFacade(beforeCommaCfg);
+        String beforeCommaOut = beforeCommaFacade.formatSql(shortSql).getFormattedText();
+        String expectedBeforeComma = ""
+            + "SELECT tp.epc AS epc, mat.tag_uid AS tid\n"
+            + "    , CASE\n"
+            + "        WHEN tp.avail_qty > 0 THEN 'AVAILABLE'\n"
+            + "        ELSE 'OCCUPIED'\n"
+            + "    END AS status\n"
+            + "    , s.sku_code AS skuCode, s.barcode AS barcode, s.sku_name AS skuName, s.sku_spec AS spec\n"
+            + "    , fl.workshop_no AS workshopNo\n"
+            + "FROM mrc_tag_position tp";
+        assertEquals(expectedBeforeComma, beforeCommaOut);
+        assertIdempotent(beforeCommaFacade, beforeCommaOut);
+
+        // 4. selectColumns=NEVER + caseWhenWrap=AUTO: respects NEVER without forcing SELECT comma breaks.
+        SqlFormatterConfig neverSelectCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        neverSelectCfg.getStyle().setMaxLineLength(50);
+        neverSelectCfg.getStyle().getNewlines()
+            .setSelectColumns(SelectColumnsMode.NEVER)
+            .setCaseWhenWrap(SelectColumnsMode.AUTO);
+        SqlFormatterFacade neverSelectFacade = new SqlFormatterFacade(neverSelectCfg);
+        String neverSelectOut = neverSelectFacade.formatSql(
+            "SELECT a, b, CASE WHEN x > 0 THEN 1 ELSE 0 END AS c, d, e FROM t"
+        ).getFormattedText();
+        assertEquals(
+            "SELECT a, b, CASE\n        WHEN x > 0 THEN 1\n        ELSE 0\n    END AS c, d, e\nFROM t",
+            neverSelectOut
+        );
+        assertIdempotent(neverSelectFacade, neverSelectOut);
+
+        // 5. Nested CASE inside WHEN keeps inner END protected while outer END releases normal wrapping.
+        SqlFormatterConfig nestedCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        nestedCfg.getStyle().setMaxLineLength(60);
+        nestedCfg.getStyle().getNewlines()
+            .setSelectColumns(SelectColumnsMode.AUTO)
+            .setCaseWhenWrap(SelectColumnsMode.AUTO);
+        SqlFormatterFacade nestedFacade = new SqlFormatterFacade(nestedCfg);
+        String nestedSql = "SELECT CASE WHEN CASE WHEN x = 1 THEN 'A' ELSE 'B' END = 'A' "
+            + "AND y = 2 AND z = 3 AND w = 4 THEN 'OK' ELSE 'NO' END AS res, "
+            + "col_one AS c1, col_two AS c2, col_three AS c3, col_four AS c4 FROM t";
+        String nestedOut = nestedFacade.formatSql(nestedSql).getFormattedText();
+        assertTrue("Inner END inside outer WHEN must not split at AND:\n" + nestedOut,
+            nestedOut.contains("        END = 'A' AND y = 2 AND z = 3 AND w = 4 THEN 'OK'"));
+        assertTrue("Columns after outer END must wrap within maxLineLength:\n" + nestedOut,
+            nestedOut.contains("    END AS res,\n    col_one AS c1, col_two AS c2, col_three AS c3,\n    col_four AS c4"));
+        assertIdempotent(nestedFacade, nestedOut);
+
+        // 6. Long arithmetic expression after outer END (without comma) wraps cleanly instead of overflowing.
+        SqlFormatterConfig exprCfg = SqlFormatterConfig.defaults().setDialect("mysql");
+        exprCfg.getStyle().setMaxLineLength(60);
+        exprCfg.getStyle().getNewlines()
+            .setSelectColumns(SelectColumnsMode.ALWAYS)
+            .setCaseWhenWrap(SelectColumnsMode.AUTO);
+        SqlFormatterFacade exprFacade = new SqlFormatterFacade(exprCfg);
+        String exprOut = exprFacade.formatSql(
+            "SELECT CASE WHEN a = 1 THEN 1 ELSE 0 END + col_one + col_two + col_three + col_four + col_five AS total FROM t"
+        ).getFormattedText();
+        assertTrue("Long expression after outer END should wrap at '+':\n" + exprOut,
+            exprOut.contains("    END + col_one + col_two + col_three + col_four\n    + col_five AS total"));
+        assertIdempotent(exprFacade, exprOut);
+    }
 }

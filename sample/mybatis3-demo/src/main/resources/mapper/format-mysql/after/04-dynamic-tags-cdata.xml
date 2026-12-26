@@ -36,12 +36,7 @@
     </sql>
 
     <select id="selectOrdersByDynamicWhere" resultType="java.util.HashMap">
-        SELECT o.id,
-            o.order_no,
-            o.user_id,
-            o.total_amount,
-            o.order_status,
-            o.create_time
+        SELECT o.id, o.order_no, o.user_id, o.total_amount, o.order_status, o.create_time
         FROM t_order o <include refid="Dynamic_Order_Where"/>
         ORDER BY o.create_time DESC
         LIMIT #{limit}
@@ -103,11 +98,7 @@
     </insert>
 
     <select id="selectUsersDynamicTrimWhere" resultType="java.util.HashMap">
-        SELECT id,
-            user_name,
-            nick_name,
-            age,
-            status
+        SELECT id, user_name, nick_name, age, status
         FROM t_user
         <trim prefix="WHERE" prefixOverrides="AND |OR ">
             <if test="userName != null">
@@ -121,11 +112,7 @@
     </select>
 
     <select id="selectBlogsWithCdataRange" resultType="java.util.HashMap">
-        SELECT id,
-            title,
-            age,
-            money,
-            create_time
+        SELECT id, title, age, money, create_time
         FROM t_blog
         WHERE 1 = 1
         <![CDATA[
@@ -142,19 +129,13 @@
     </select>
 
     <select id="selectWithMybatisPlusWrapperSegment" resultType="java.util.HashMap">
-        SELECT u.id,
-            u.user_name,
-            u.nick_name,
-            u.dept_id,
-            u.create_time
+        SELECT u.id, u.user_name, u.nick_name, u.dept_id, u.create_time
         FROM t_user u
         LEFT JOIN t_dept d ON u.dept_id = d.id ${ew.customSqlSegment}
     </select>
 
     <select id="selectUsersForeachOrConditions" resultType="java.util.HashMap">
-        SELECT id,
-            user_name,
-            tags
+        SELECT id, user_name, tags
         FROM t_user
         WHERE status = 1
         <if test="tagList != null and tagList.size() > 0">

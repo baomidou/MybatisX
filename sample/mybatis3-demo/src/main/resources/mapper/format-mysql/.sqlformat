@@ -1,8 +1,7 @@
-# MyBatisX SQL Formatter configuration for MySQL formatting showcase
-# Uses MyBatisX STANDARD preset with MySQL dialect and per-column SELECT wrapping.
-dialect: mysql
-
+dialect: MYSQL
 style:
-  preset: standard
-  newlines:
-    selectColumns: always
+    preset: STANDARD
+    maxLineLength: 100
+    newlines:
+        selectColumns: AUTO
+        insertColumns: AUTO

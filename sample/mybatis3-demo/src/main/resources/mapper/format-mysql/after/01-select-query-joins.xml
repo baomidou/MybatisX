@@ -35,12 +35,8 @@
     </select>
 
     <select id="selectDistinctActiveUsers" resultType="java.util.HashMap">
-        SELECT DISTINCT u.id,
-            u.user_name AS userName,
-            u.nick_name AS nickName,
-            u.email,
-            d.dept_name AS deptName,
-            u.create_time
+        SELECT DISTINCT u.id, u.user_name AS userName, u.nick_name AS nickName, u.email,
+            d.dept_name AS deptName, u.create_time
         FROM t_user u
         INNER JOIN t_dept d ON u.dept_id = d.id
             AND d.is_deleted = 0
@@ -52,15 +48,8 @@
     </select>
 
     <select id="selectOrderWithMultiJoins" resultMap="OrderDetailResultMap">
-        SELECT o.id AS order_id,
-            o.order_no,
-            o.total_amount,
-            o.create_time,
-            u.id AS user_id,
-            u.user_name,
-            oi.id AS item_id,
-            oi.sku_code,
-            oi.quantity
+        SELECT o.id AS order_id, o.order_no, o.total_amount, o.create_time, u.id AS user_id,
+            u.user_name, oi.id AS item_id, oi.sku_code, oi.quantity
         FROM t_order o
         LEFT JOIN t_user u ON o.user_id = u.id
         LEFT JOIN t_order_item oi ON oi.order_id = o.id
@@ -75,8 +64,7 @@
     </select>
 
     <select id="selectWithIncludePropertyAndIndexHint" resultType="java.util.HashMap">
-        SELECT SQL_CALC_FOUND_ROWS <include refid="Order_Filter_Columns"><property name="alias" value="o"/></include>,
-            u.nick_name
+        SELECT SQL_CALC_FOUND_ROWS <include refid="Order_Filter_Columns"><property name="alias" value="o"/></include>, u.nick_name
         FROM t_order o FORCE INDEX (idx_user_status)
         STRAIGHT_JOIN t_user u USE INDEX (PRIMARY) ON o.user_id = u.id IGNORE INDEX (idx_nick_name)
         WHERE o.user_id = #{userId}
@@ -86,13 +74,9 @@
     </select>
 
     <select id="selectOrderStatsGroupByHaving" resultType="java.util.HashMap">
-        SELECT u.dept_id,
-            d.dept_name,
-            COUNT(DISTINCT o.id) AS order_cnt,
-            SUM(o.total_amount) AS sum_amount,
-            AVG(o.total_amount) AS avg_amount,
-            MAX(o.total_amount) AS max_amount,
-            MIN(o.total_amount) AS min_amount
+        SELECT u.dept_id, d.dept_name, COUNT(DISTINCT o.id) AS order_cnt,
+            SUM(o.total_amount) AS sum_amount, AVG(o.total_amount) AS avg_amount,
+            MAX(o.total_amount) AS max_amount, MIN(o.total_amount) AS min_amount
         FROM t_order o
         INNER JOIN t_user u ON o.user_id = u.id
         LEFT JOIN t_dept d ON u.dept_id = d.id
@@ -107,11 +91,7 @@
     </select>
 
     <select id="selectPendingOrdersForUpdateSkipLocked" resultType="java.util.HashMap">
-        SELECT id,
-            order_no,
-            user_id,
-            total_amount,
-            version
+        SELECT id, order_no, user_id, total_amount, version
         FROM t_order
         WHERE order_status = 'PENDING'
             AND expire_time &lt;= NOW()
@@ -121,10 +101,7 @@
     </select>
 
     <select id="selectUserWalletForUpdateNowait" resultType="java.util.HashMap">
-        SELECT id,
-            user_name,
-            balance,
-            version
+        SELECT id, user_name, balance, version
         FROM t_user
         WHERE id = #{userId}
             AND status = 1

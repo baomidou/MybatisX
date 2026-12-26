@@ -3,35 +3,21 @@
 <mapper namespace="com.baomidou.mybatis3.format.mysql.MysqlFunctionsCteWindowMapper">
 
     <select id="selectUserConditionalAndStringFunctions" resultType="java.util.HashMap">
-        SELECT u.id,
-            IF(u.status = 1, 'ACTIVE', 'DISABLED') AS status_label,
-            IFNULL(
-                NULLIF(TRIM(u.nick_name), ''), u.user_name
-            ) AS display_name,
-            CONCAT_WS(
-                '-', u.dept_id, u.user_name, CAST (u.age AS CHAR)
-            ) AS user_code,
-            LOCATE('@', u.email) AS at_pos,
-            INSTR(u.email, '.') AS dot_pos,
-            MD5(u.email) AS email_hash,
-            SHA2(u.user_name, 256) AS name_sha2,
+        SELECT u.id, IF(u.status = 1, 'ACTIVE', 'DISABLED') AS status_label,
+            IFNULL(NULLIF(TRIM(u.nick_name), ''), u.user_name) AS display_name,
+            CONCAT_WS('-', u.dept_id, u.user_name, CAST (u.age AS CHAR)) AS user_code,
+            LOCATE('@', u.email) AS at_pos, INSTR(u.email, '.') AS dot_pos,
+            MD5(u.email) AS email_hash, SHA2(u.user_name, 256) AS name_sha2,
             CONVERT(u.nick_name USING utf8mb4) AS utf8_nick
         FROM t_user u
         WHERE FIND_IN_SET(#{roleCode}, u.roles) > 0
     </select>
 
     <select id="selectDeptGroupConcatAndDates" resultType="java.util.HashMap">
-        SELECT d.id AS dept_id,
-            d.dept_name,
-            GROUP_CONCAT(
-                DISTINCT u.user_name ORDER BY u.id ASC separator ', '
-            ) AS member_names,
-            DATE_FORMAT(
-                MIN(u.create_time), '%Y-%m-%d %H:%i:%s'
-            ) AS earliest_join,
-            DATEDIFF(
-                CURDATE(), DATE(MIN(u.create_time))
-            ) AS days_since_first,
+        SELECT d.id AS dept_id, d.dept_name,
+            GROUP_CONCAT(DISTINCT u.user_name ORDER BY u.id ASC separator ', ') AS member_names,
+            DATE_FORMAT(MIN(u.create_time), '%Y-%m-%d %H:%i:%s') AS earliest_join,
+            DATEDIFF(CURDATE(), DATE(MIN(u.create_time))) AS days_since_first,
             DATE_ADD(NOW(), INTERVAL 7 day) AS next_week_at,
             STR_TO_DATE(#{anchorDate}, '%Y-%m-%d') AS anchor_dt
         FROM t_dept d
@@ -43,50 +29,31 @@
     </select>
 
     <select id="selectUserJsonFunctions" resultType="java.util.HashMap">
-        SELECT u.id,
-            u.user_name,
-            JSON_UNQUOTE(JSON_EXTRACT(u.ext_json, '$.theme')) AS theme_name,
+        SELECT u.id, u.user_name, JSON_UNQUOTE(JSON_EXTRACT(u.ext_json, '$.theme')) AS theme_name,
             u.ext_json->>'$.locale' AS user_locale,
-            JSON_OBJECT(
-                'id', u.id, 'name', u.user_name, 'roles', JSON_ARRAY('USER', 'MEMBER')
-            ) AS summary_json
+            JSON_OBJECT('id', u.id, 'name', u.user_name, 'roles', JSON_ARRAY('USER', 'MEMBER')) AS summary_json
         FROM t_user u
-        WHERE JSON_CONTAINS(
-            u.ext_json, JSON_OBJECT('level', #{level}), '$.profile'
-        ) = 1
+        WHERE JSON_CONTAINS(u.ext_json, JSON_OBJECT('level', #{level}), '$.profile') = 1
     </select>
 
     <select id="selectDeptTreeRecursiveCte" resultType="java.util.HashMap">
         WITH RECURSIVE dept_tree AS (
-            SELECT id,
-                parent_id,
-                dept_name,
-                1 AS tree_level,
-                CAST (id AS CHAR(255)) AS path_ids
+            SELECT id, parent_id, dept_name, 1 AS tree_level, CAST (id AS CHAR(255)) AS path_ids
             FROM t_dept
             WHERE id = #{rootDeptId}
                 AND is_deleted = 0
             UNION ALL
-            SELECT c.id,
-                c.parent_id,
-                c.dept_name,
-                p.tree_level + 1,
-                CONCAT(p.path_ids, ',', c.id)
+            SELECT c.id, c.parent_id, c.dept_name, p.tree_level + 1, CONCAT(p.path_ids, ',', c.id)
             FROM t_dept c
             INNER JOIN dept_tree p ON c.parent_id = p.id
             WHERE c.is_deleted = 0
         ), dept_user_count AS (
-            SELECT dept_id,
-                COUNT(*) AS user_cnt
+            SELECT dept_id, COUNT(*) AS user_cnt
             FROM t_user
             WHERE status = 1
             GROUP BY dept_id
         )
-        SELECT dt.id,
-            dt.parent_id,
-            dt.dept_name,
-            dt.tree_level,
-            dt.path_ids,
+        SELECT dt.id, dt.parent_id, dt.dept_name, dt.tree_level, dt.path_ids,
             COALESCE(duc.user_cnt, 0) AS user_cnt
         FROM dept_tree dt
         LEFT JOIN dept_user_count duc ON dt.id = duc.dept_id
@@ -95,10 +62,7 @@
     </select>
 
     <select id="selectOrderRankingWindowFunctions" resultType="java.util.HashMap">
-        SELECT o.id,
-            o.user_id,
-            o.order_no,
-            o.total_amount,
+        SELECT o.id, o.user_id, o.order_no, o.total_amount,
             ROW_NUMBER() OVER (PARTITION BY o.user_id ORDER BY o.total_amount DESC, o.id ASC) AS rn,
             RANK() OVER (PARTITION BY o.user_id ORDER BY o.total_amount DESC) AS rnk,
             DENSE_RANK() OVER (ORDER BY o.total_amount DESC) AS global_drnk,

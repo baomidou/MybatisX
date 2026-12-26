@@ -4,28 +4,19 @@
 
     <select id="selectUsersUnionAndUnionAll" resultType="java.util.HashMap">
         (
-            SELECT id,
-                user_name,
-                'VIP' AS source_type,
-                create_time
+            SELECT id, user_name, 'VIP' AS source_type, create_time
             FROM t_user
             WHERE vip_level >= 3
                 AND status = 1
         )
         UNION ALL (
-            SELECT id,
-                user_name,
-                'ACTIVE_NORMAL' AS source_type,
-                create_time
+            SELECT id, user_name, 'ACTIVE_NORMAL' AS source_type, create_time
             FROM t_user
             WHERE vip_level &lt; 3
                 AND status = 1
         )
         UNION (
-            SELECT id,
-                user_name,
-                'LEGACY' AS source_type,
-                create_time
+            SELECT id, user_name, 'LEGACY' AS source_type, create_time
             FROM t_user_archive
             WHERE status = 1
         )
@@ -34,18 +25,15 @@
     </select>
 
     <select id="selectNestedSubqueriesExistsAndScalar" resultType="java.util.HashMap">
-        SELECT u.id,
-            u.user_name,
-            (
-                SELECT COUNT(*)
-                FROM t_order o
-                WHERE o.user_id = u.id
-                    AND o.order_status = 'PAID'
-            ) AS paid_order_cnt
+        SELECT u.id, u.user_name, (
+            SELECT COUNT(*)
+            FROM t_order o
+            WHERE o.user_id = u.id
+                AND o.order_status = 'PAID'
+        ) AS paid_order_cnt
         FROM t_user u
         INNER JOIN (
-            SELECT user_id,
-                SUM(total_amount) AS total_spent
+            SELECT user_id, SUM(total_amount) AS total_spent
             FROM t_order
             WHERE is_deleted = 0
             GROUP BY user_id
@@ -76,11 +64,9 @@
     </select>
 
     <select id="selectSubqueryWithDynamicForeachAndIf" resultType="java.util.HashMap">
-        SELECT t.user_id,
-            t.order_cnt
+        SELECT t.user_id, t.order_cnt
         FROM (
-            SELECT o.user_id,
-                COUNT(*) AS order_cnt
+            SELECT o.user_id, COUNT(*) AS order_cnt
             FROM t_order o
             WHERE o.is_deleted = 0
             <if test="statusList != null and statusList.size() > 0">
@@ -100,10 +86,7 @@
 
     <select id="selectWithCommentsQuotesAndReservedWords" resultType="java.util.HashMap">
         <!-- XML comment before SQL -->
-        SELECT `order`.`id`,
-            `order`.`group`,
-            `order`.`desc`,
-            'it\'s ok' AS single_quote_text,
+        SELECT `order`.`id`, `order`.`group`, `order`.`desc`, 'it\'s ok' AS single_quote_text,
             "hello mysql" AS double_quote_text # MySQL hash comment
         FROM `t_order` `order` -- standard SQL line comment
             /* block comment

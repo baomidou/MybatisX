@@ -11,47 +11,37 @@
         <result column="money" property="money"/>
     </resultMap>
     <sql id="Base_Column_List">
-		id,age,content,title,money
-	</sql>
+        id, age, content, title, money
+    </sql>
     <select id="selectOneById" resultMap="BaseResultMap">
-        select
-        <include refid="Base_Column_List"/>
-        from t_blog
-        where id = #{id,jdbcType=NUMERIC}
-
+        SELECT <include refid="Base_Column_List"/>
+        FROM t_blog
+        WHERE id = #{id,jdbcType=NUMERIC}
     </select>
     <select id="selectOneByTitle" resultMap="BaseResultMap">
-        select
-        <include refid="Base_Column_List"/>
-        from t_blog
-        where title = #{title,jdbcType=VARCHAR}
-
+        SELECT <include refid="Base_Column_List"/>
+        FROM t_blog
+        WHERE title = #{title,jdbcType=VARCHAR}
     </select>
     <select id="selectOneByContentAndAge" resultMap="BaseResultMap">
-        select
-        <include refid="Base_Column_List"/>
-        from t_blog
-        where content = #{content,jdbcType=VARCHAR}
-        AND age = #{age,jdbcType=NUMERIC}
-
+        SELECT <include refid="Base_Column_List"/>
+        FROM t_blog
+        WHERE content = #{content,jdbcType=VARCHAR}
+            AND age = #{age,jdbcType=NUMERIC}
     </select>
     <select id="selectAllByTitle" resultMap="BaseResultMap">
-        select
-        <include refid="Base_Column_List"/>
-        from t_blog
-        where title = #{title,jdbcType=VARCHAR}
-
+        SELECT <include refid="Base_Column_List"/>
+        FROM t_blog
+        WHERE title = #{title,jdbcType=VARCHAR}
     </select>
     <select id="selectAllByCreateTimeBetween" resultMap="BaseResultMap">
-        select
-        <include refid="Base_Column_List"/>
-        from t_blog
-        where createTime between #{beginCreateTime,jdbcType=TIMESTAMP} and #{endCreateTime,jdbcType=TIMESTAMP}
-
+        SELECT <include refid="Base_Column_List"/>
+        FROM t_blog
+        WHERE createTime BETWEEN #{beginCreateTime,jdbcType=TIMESTAMP} AND #{endCreateTime,jdbcType=TIMESTAMP}
     </select>
     <select id="selectTitleById" resultType="java.lang.String">
-        select title
-        from t_blog
+        SELECT title
+        FROM t_blog
         <where>
             <if test="id != null">
                 id = #{id,jdbcType=NUMERIC}

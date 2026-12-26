@@ -58,9 +58,7 @@
 
     <delete id="deleteExpiredLogsWithLimit">
         DELETE FROM t_operation_log
-        WHERE create_time &lt; DATE_SUB(
-            NOW(), INTERVAL #{retentionDays} day
-        )
+        WHERE create_time &lt; DATE_SUB(NOW(), INTERVAL #{retentionDays} day)
         ORDER BY id ASC
         LIMIT 1000
     </delete>
