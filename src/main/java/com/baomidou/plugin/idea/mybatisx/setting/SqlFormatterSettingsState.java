@@ -69,6 +69,7 @@ public class SqlFormatterSettingsState implements Serializable {
     private Boolean formatAnnotationSql = Boolean.TRUE;
     private String annotationSqlStyle;
     private String configFileOrder;
+    private String validationRulesJson;
     private Map<String, CustomDialectState> customDialects = new LinkedHashMap<>();
 
     public SqlFormatterSettingsState() {
@@ -386,6 +387,14 @@ public class SqlFormatterSettingsState implements Serializable {
         this.configFileOrder = configFileOrder;
     }
 
+    public String getValidationRulesJson() {
+        return validationRulesJson;
+    }
+
+    public void setValidationRulesJson(String validationRulesJson) {
+        this.validationRulesJson = validationRulesJson;
+    }
+
     public Map<String, CustomDialectState> getCustomDialects() {
         return customDialects;
     }
@@ -558,6 +567,7 @@ public class SqlFormatterSettingsState implements Serializable {
         copy.formatAnnotationSql = this.formatAnnotationSql;
         copy.annotationSqlStyle = this.annotationSqlStyle;
         copy.configFileOrder = this.configFileOrder;
+        copy.validationRulesJson = this.validationRulesJson;
         copy.customDialects = new LinkedHashMap<>();
         if (this.customDialects != null) {
             for (Map.Entry<String, CustomDialectState> entry : this.customDialects.entrySet()) {
@@ -677,6 +687,7 @@ public class SqlFormatterSettingsState implements Serializable {
             && Objects.equals(formatAnnotationSql, that.formatAnnotationSql)
             && Objects.equals(annotationSqlStyle, that.annotationSqlStyle)
             && Objects.equals(configFileOrder, that.configFileOrder)
+            && Objects.equals(validationRulesJson, that.validationRulesJson)
             && Objects.equals(customDialects, that.customDialects);
     }
 
@@ -690,7 +701,7 @@ public class SqlFormatterSettingsState implements Serializable {
             keywordAlignment, alignAliases, alignOperators, parenOpenAlignment, parenCloseAlignment, semicolon,
             preservePlaceholders, formatDynamicTags, dynamicTagAlignment, branchTagBodyIndent, containerTagBodyIndent,
             formatAnnotationSql, annotationSqlStyle,
-            configFileOrder, customDialects
+            configFileOrder, validationRulesJson, customDialects
         );
     }
 

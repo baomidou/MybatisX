@@ -302,6 +302,42 @@ final class MappedSqlBuilder {
         return new int[]{p, Math.min(p + 1, len)};
     }
 
+    /**
+     * Replaces {@code [start, end)} inside the normalized buffer with {@code replacement}, mapping
+     * every replacement character back to the original source span covered by the replaced slice.
+     */
+    void replaceRange(int start, int end, String replacement) {
+        int s = Math.max(0, Math.min(start, sql.length()));
+        int e = Math.max(s, Math.min(end, sql.length()));
+        int minOrig = Integer.MAX_VALUE;
+        int maxOrig = -1;
+        for (int i = s; i < e; i++) {
+            if (origStarts[i] < minOrig) {
+                minOrig = origStarts[i];
+            }
+            if (origEnds[i] > maxOrig) {
+                maxOrig = origEnds[i];
+            }
+        }
+        int anchorStart = minOrig == Integer.MAX_VALUE ? 0 : clamp(minOrig);
+        int anchorEnd = maxOrig < 0 ? anchorStart : Math.max(anchorStart, clamp(maxOrig));
+        String rep = replacement == null ? "" : replacement;
+        int oldLen = sql.length();
+        int removed = e - s;
+        int added = rep.length();
+        int newLen = oldLen - removed + added;
+        ensureCapacity(newLen);
+        sql.replace(s, e, rep);
+        if (oldLen - e > 0 && added != removed) {
+            System.arraycopy(origStarts, e, origStarts, s + added, oldLen - e);
+            System.arraycopy(origEnds, e, origEnds, s + added, oldLen - e);
+        }
+        for (int i = 0; i < added; i++) {
+            origStarts[s + i] = anchorStart;
+            origEnds[s + i] = anchorEnd;
+        }
+    }
+
     private void deleteRange(int start, int end) {
         int count = end - start;
         if (count <= 0) {
