@@ -96,7 +96,7 @@ final class RuleEditDialog extends DialogWrapper {
         }
 
         if (flowContext != null) {
-            this.flowPanel = new RulePredicateFlowPanel(flowContext.rewrites(), flowContext.aliases(), flowContext.nodes());
+            this.flowPanel = new RulePredicateFlowPanel(flowContext.aliases(), flowContext.nodes());
             this.flowPanel.updateCurrentRule(getValuesSafe());
             installLiveFlowSync();
         } else {
@@ -426,7 +426,6 @@ final class RuleEditDialog extends DialogWrapper {
     }
 
     record FlowContext(
-        @Nullable List<TypeMapping.Rewrite> rewrites,
         @Nullable Map<String, String> aliases,
         List<RulePredicateFlowPanel.FlowNode> nodes
     ) {

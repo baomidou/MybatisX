@@ -55,7 +55,6 @@ final class RulePredicateFlowPanel extends JPanel {
     private static final Color CARD_BORDER = new JBColor(new Color(0xD1D5DB), new Color(0x43454A));
 
     private final TypeMappingEngine engine = new TypeMappingEngine();
-    private final List<TypeMapping.Rewrite> rewrites;
     private final Map<String, String> aliases;
     private final List<FlowNode> allNodes = new ArrayList<>();
 
@@ -79,11 +78,9 @@ final class RulePredicateFlowPanel extends JPanel {
     private int dragTargetIdx = -1;
     private int matchedActiveIdx = -1;
 
-    RulePredicateFlowPanel(@Nullable List<TypeMapping.Rewrite> rewrites,
-                           @Nullable Map<String, String> aliases,
+    RulePredicateFlowPanel(@Nullable Map<String, String> aliases,
                            List<FlowNode> initialNodes) {
         super(new BorderLayout(0, 6));
-        this.rewrites = rewrites != null ? rewrites : List.of();
         this.aliases = aliases != null ? aliases : Map.of();
         for (FlowNode node : initialNodes) {
             FlowNode copy = node.copy();
@@ -302,7 +299,6 @@ final class RulePredicateFlowPanel extends JPanel {
             return;
         }
         TypeMapping temp = new TypeMapping();
-        temp.rewrites = rewrites;
         temp.aliases = aliases;
         temp.rules = new ArrayList<>(activeChain.size());
         for (FlowNode node : activeChain) {

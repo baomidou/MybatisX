@@ -11,7 +11,6 @@ import java.util.Map;
  */
 public class TypeMapping {
     public String name;
-    public List<Rewrite> rewrites;
     public Map<String, String> aliases;
     public List<Rule> rules;
 
@@ -27,12 +26,6 @@ public class TypeMapping {
             return fileName.substring(0, dot);
         }
         return fileName;
-    }
-
-    public static class Rewrite {
-        public String from;
-        public String type;
-        public Boolean unsigned;
     }
 
     public static class Rule {

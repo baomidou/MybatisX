@@ -173,22 +173,7 @@ public final class TypeMappingEngine {
             }
             typeBuilder.append(token);
         }
-        String type = typeBuilder.toString();
-        if (mapping.rewrites != null) {
-            for (TypeMapping.Rewrite rewrite : mapping.rewrites) {
-                if (rewrite == null || rewrite.from == null || rewrite.type == null) {
-                    continue;
-                }
-                if (rewrite.from.equalsIgnoreCase(type)) {
-                    type = rewrite.type.toLowerCase(Locale.ROOT);
-                    if (rewrite.unsigned != null) {
-                        unsigned = rewrite.unsigned;
-                    }
-                    break;
-                }
-            }
-        }
-        type = applyAlias(mapping.aliases, type);
+        String type = applyAlias(mapping.aliases, typeBuilder.toString());
         if (length == null && columnLength != null && columnLength > 0) {
             length = columnLength;
         }

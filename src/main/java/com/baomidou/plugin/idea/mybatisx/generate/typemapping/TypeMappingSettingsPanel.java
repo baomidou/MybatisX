@@ -8,12 +8,16 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
+import com.intellij.icons.AllIcons;
 import com.intellij.ide.DataManager;
 import com.intellij.ide.extensionResources.ExtensionsRootType;
 import com.intellij.ide.scratch.ScratchFileService;
+import com.intellij.openapi.actionSystem.ActionManager;
+import com.intellij.openapi.actionSystem.ActionPlaces;
 import com.intellij.openapi.actionSystem.ActionUpdateThread;
 import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
+import com.intellij.openapi.actionSystem.DefaultActionGroup;
 import com.intellij.openapi.extensions.PluginId;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.options.ConfigurationException;
@@ -51,6 +55,7 @@ import javax.swing.table.TableCellEditor;
 import javax.swing.table.TableColumnModel;
 import java.awt.BorderLayout;
 import java.awt.Cursor;
+import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.datatransfer.DataFlavor;
 import java.awt.datatransfer.Transferable;
@@ -63,11 +68,12 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 
 /**
- * 类型映射设置面板：表格编辑规则 + 新建/删除。
+ * 类型映射设置面板：表格编辑规则，映射文件用图标操作新建、复制和删除。
  */
 @Slf4j
 public class TypeMappingSettingsPanel {
@@ -77,10 +83,10 @@ public class TypeMappingSettingsPanel {
     private final JPanel rootPanel = new JPanel(new BorderLayout(8, 8));
     private final JLabel mappingLabel = new JLabel();
     private final ComboBox<String> mappingCombo = new ComboBox<>();
-    private final JButton newButton = new JButton();
-    private final JButton deleteButton = new JButton();
-    private final JButton restoreDefaultButton = new JButton();
-    private final JButton openInEditorButton = new JButton();
+    private final JButton newButton = createIconButton(AllIcons.General.Add);
+    private final JButton copyButton = createIconButton(AllIcons.Actions.Copy);
+    private final JButton deleteButton = createIconButton(AllIcons.General.Remove);
+    private final JButton moreButton = createIconButton(AllIcons.Actions.MoreHorizontal);
     private final HelpTutorialButton overviewHelpButton =
         new HelpTutorialButton("tutorial.typeMapping.overview.title", "tutorial.typeMapping.overview.body");
 
@@ -110,17 +116,17 @@ public class TypeMappingSettingsPanel {
         mappingCombo.addActionListener(e -> onMappingChanged());
         comboRow.add(mappingCombo, BorderLayout.CENTER);
 
-        JPanel buttonRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 5, 0));
+        JPanel buttonRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(2), 0));
         newButton.addActionListener(e -> newMapping());
+        copyButton.addActionListener(e -> copyMapping());
         deleteButton.addActionListener(e -> deleteMapping());
-        restoreDefaultButton.setEnabled(false);
-        restoreDefaultButton.addActionListener(e -> restoreDefaultMapping());
-        openInEditorButton.setEnabled(false);
-        openInEditorButton.addActionListener(e -> openMappingFile());
+        moreButton.addActionListener(e -> showMoreActions());
+        copyButton.setEnabled(false);
+        deleteButton.setEnabled(false);
         buttonRow.add(newButton);
+        buttonRow.add(copyButton);
         buttonRow.add(deleteButton);
-        buttonRow.add(restoreDefaultButton);
-        buttonRow.add(openInEditorButton);
+        buttonRow.add(moreButton);
         buttonRow.add(overviewHelpButton);
 
         topPanel.add(comboRow, BorderLayout.CENTER);
@@ -211,10 +217,10 @@ public class TypeMappingSettingsPanel {
 
     public void applyTexts() {
         mappingLabel.setText(MybatisXBundle.message("typeMapping.label.mapping"));
-        newButton.setText(MybatisXBundle.message("typeMapping.button.new"));
-        deleteButton.setText(MybatisXBundle.message("typeMapping.button.delete"));
-        restoreDefaultButton.setText(MybatisXBundle.message("typeMapping.button.restoreDefault"));
-        openInEditorButton.setText(MybatisXBundle.message("typeMapping.button.openInEditor"));
+        newButton.setToolTipText(MybatisXBundle.message("typeMapping.button.new"));
+        copyButton.setToolTipText(MybatisXBundle.message("typeMapping.button.copy"));
+        moreButton.setToolTipText(MybatisXBundle.message("typeMapping.button.more"));
+        updateMappingActionState();
         rulesBorder.setTitle(MybatisXBundle.message("typeMapping.label.rules"));
         overviewHelpButton.applyTexts();
         refreshTableHeaders();
@@ -310,21 +316,31 @@ public class TypeMappingSettingsPanel {
 
     private void loadSelectedMapping() {
         if (currentFileName == null) {
-            restoreDefaultButton.setEnabled(false);
-            openInEditorButton.setEnabled(false);
             rulesTable.setModel(new RuleTableModel(List.of()));
+            updateMappingActionState();
             return;
         }
         MappingState state = ensureLoaded(currentFileName);
         if (state == null) {
-            restoreDefaultButton.setEnabled(TypeMappingCatalog.isBundled(currentFileName));
-            openInEditorButton.setEnabled(false);
             rulesTable.setModel(new RuleTableModel(List.of()));
+            updateMappingActionState();
             return;
         }
-        restoreDefaultButton.setEnabled(TypeMappingCatalog.isBundled(currentFileName));
-        openInEditorButton.setEnabled(true);
         refreshRulesTable(state);
+        updateMappingActionState();
+    }
+
+    private void updateMappingActionState() {
+        boolean hasFile = currentFileName != null;
+        boolean hasState = hasFile && workingStates.get(currentFileName) != null;
+        boolean bundled = TypeMappingCatalog.isBundled(currentFileName);
+        copyButton.setEnabled(hasState);
+        deleteButton.setEnabled(hasFile && !bundled);
+        if (bundled && currentFileName != null) {
+            deleteButton.setToolTipText(MybatisXBundle.message("typeMapping.dialog.builtinProtected", currentFileName));
+        } else {
+            deleteButton.setToolTipText(MybatisXBundle.message("typeMapping.button.delete"));
+        }
     }
 
     private @Nullable MappingState currentWorkingState() {
@@ -446,14 +462,6 @@ public class TypeMappingSettingsPanel {
                                                                int editingIndex,
                                                                int insertIndex,
                                                                RuleEditDialog.RuleValues currentValues) {
-        List<TypeMapping.Rewrite> rewrites = new ArrayList<>(state.rewrites.size());
-        for (RewriteRow rw : state.rewrites) {
-            TypeMapping.Rewrite item = new TypeMapping.Rewrite();
-            item.from = rw.from;
-            item.type = rw.type;
-            item.unsigned = rw.unsigned;
-            rewrites.add(item);
-        }
         List<RulePredicateFlowPanel.FlowNode> nodes = new ArrayList<>(state.ruleRows.size() + 1);
         for (int i = 0; i < state.ruleRows.size(); i++) {
             if (editingIndex < 0 && i == insertIndex) {
@@ -469,7 +477,7 @@ public class TypeMappingSettingsPanel {
         if (editingIndex < 0 && insertIndex >= state.ruleRows.size()) {
             nodes.add(new RulePredicateFlowPanel.FlowNode(-1, true, currentValues));
         }
-        return new RuleEditDialog.FlowContext(rewrites, state.aliasesMap, nodes);
+        return new RuleEditDialog.FlowContext(state.aliasesMap, nodes);
     }
 
     private static int applyFlowOrderAndGetSelection(MappingState state,
@@ -500,56 +508,203 @@ public class TypeMappingSettingsPanel {
     }
 
     private void newMapping() {
-        String name = Messages.showInputDialog(
-            rootPanel,
-            MybatisXBundle.message("typeMapping.dialog.newName"),
-            MybatisXBundle.message("typeMapping.dialog.newTitle"),
-            Messages.getQuestionIcon()
-        );
-        if (name == null || name.isBlank()) {
-            return;
-        }
-        name = name.trim();
-        if (!isSafeName(name)) {
-            Messages.showErrorDialog(
-                rootPanel,
-                MybatisXBundle.message("typeMapping.dialog.invalidName"),
-                MybatisXBundle.message("typeMapping.dialog.newTitle")
-            );
-            return;
-        }
-        String fileName = name.endsWith(".json") ? name : name + ".json";
-        try {
-            File dir = getMappingDir();
-            if (!dir.exists()) {
-                dir.mkdirs();
-            }
-            File file = new File(dir, fileName);
-            if (file.exists()) {
-                Messages.showErrorDialog(
-                    rootPanel,
-                    MybatisXBundle.message("typeMapping.dialog.exists", fileName),
-                    MybatisXBundle.message("typeMapping.dialog.newTitle")
-                );
-                return;
-            }
-            JsonObject obj = new JsonObject();
-            obj.addProperty("name", name.endsWith(".json") ? name.substring(0, name.length() - 5) : name);
-            obj.add("rules", new JsonArray());
-            obj.add("aliases", new JsonObject());
-            obj.add("rewrites", new JsonArray());
-            Files.writeString(file.toPath(), GSON.toJson(obj));
+        openCreateDialog(false);
+    }
 
+    private void copyMapping() {
+        if (currentFileName == null || workingStates.get(currentFileName) == null) {
+            return;
+        }
+        openCreateDialog(true);
+    }
+
+    private void openCreateDialog(boolean copyMode) {
+        stopTableEditing();
+        List<TypeMappingOption> options = TypeMappingCatalog.listOptions();
+        List<NewTypeMappingDialog.SourceChoice> sources = new ArrayList<>();
+        if (!copyMode) {
+            sources.add(new NewTypeMappingDialog.SourceChoice(
+                null, MybatisXBundle.message("typeMapping.dialog.blank")));
+        }
+        for (TypeMappingOption option : options) {
+            if (copyMode && !option.getFileName().equals(currentFileName)) {
+                continue;
+            }
+            sources.add(new NewTypeMappingDialog.SourceChoice(option.getFileName(), sourceChoiceLabel(option)));
+        }
+        if (copyMode && sources.isEmpty() && currentFileName != null) {
+            sources.add(new NewTypeMappingDialog.SourceChoice(currentFileName, currentFileName));
+        }
+        if (sources.isEmpty()) {
+            return;
+        }
+        String initialName = copyMode ? suggestCopyName(currentFileName) : "";
+        String selectedSource = currentFileName;
+        NewTypeMappingDialog dialog = new NewTypeMappingDialog(
+            rootPanel,
+            copyMode,
+            initialName,
+            sources,
+            selectedSource,
+            this::mappingNameTaken
+        );
+        if (!dialog.showAndGet()) {
+            return;
+        }
+        NewTypeMappingDialog.Result result = dialog.getResult();
+        createMapping(result.name, result.sourceFileName);
+    }
+
+    private void createMapping(String rawName, @Nullable String sourceFileName) {
+        String trimmed = rawName == null ? "" : rawName.trim();
+        String displayName = mappingStem(trimmed);
+        String fileName = toMappingFileName(trimmed);
+        if (displayName.isBlank() || !isSafeName(trimmed) || mappingNameTaken(trimmed)) {
+            return;
+        }
+        try {
+            MappingState state;
+            if (sourceFileName == null) {
+                state = new MappingState(displayName, new ArrayList<>(), new LinkedHashMap<>());
+            } else {
+                MappingState source = workingStates.get(sourceFileName);
+                if (source == null) {
+                    source = ensureLoaded(sourceFileName);
+                }
+                if (source == null) {
+                    Messages.showErrorDialog(
+                        rootPanel,
+                        MybatisXBundle.message("typeMapping.dialog.sourceMissing", sourceFileName),
+                        MybatisXBundle.message("typeMapping.dialog.newTitle")
+                    );
+                    return;
+                }
+                MappingState copied = source.copy();
+                state = new MappingState(displayName, copied.ruleRows, copied.aliasesMap);
+            }
+            saveMapping(fileName, state);
+            baselineStates.put(fileName, state.copy());
+            workingStates.put(fileName, state);
             reloadCombo(fileName);
             loadSelectedMapping();
-            Messages.showInfoMessage(
-                rootPanel,
-                MybatisXBundle.message("typeMapping.dialog.created", fileName),
-                MybatisXBundle.message("typeMapping.dialog.newTitle")
-            );
         } catch (Exception ex) {
             log.warn("创建类型映射失败", ex);
+            Messages.showErrorDialog(
+                rootPanel,
+                MybatisXBundle.message("typeMapping.dialog.saveError"),
+                MybatisXBundle.message("typeMapping.dialog.saveErrorTitle")
+            );
         }
+    }
+
+    private void showMoreActions() {
+        DefaultActionGroup group = new DefaultActionGroup();
+        group.add(new DumbAwareAction(MybatisXBundle.message("typeMapping.button.restoreDefault")) {
+            @Override
+            public void actionPerformed(@NotNull AnActionEvent e) {
+                restoreDefaultMapping();
+            }
+
+            @Override
+            public void update(@NotNull AnActionEvent e) {
+                e.getPresentation().setEnabled(TypeMappingCatalog.isBundled(currentFileName));
+            }
+
+            @Override
+            public @NotNull ActionUpdateThread getActionUpdateThread() {
+                return ActionUpdateThread.EDT;
+            }
+        });
+        group.add(new DumbAwareAction(MybatisXBundle.message("typeMapping.button.openInEditor")) {
+            @Override
+            public void actionPerformed(@NotNull AnActionEvent e) {
+                openMappingFile();
+            }
+
+            @Override
+            public void update(@NotNull AnActionEvent e) {
+                e.getPresentation().setEnabled(currentFileName != null);
+            }
+
+            @Override
+            public @NotNull ActionUpdateThread getActionUpdateThread() {
+                return ActionUpdateThread.EDT;
+            }
+        });
+        ActionManager.getInstance()
+            .createActionPopupMenu(ActionPlaces.POPUP, group)
+            .getComponent()
+            .show(moreButton, 0, moreButton.getHeight());
+    }
+
+    private String suggestCopyName(@Nullable String fileName) {
+        String stem = mappingStem(fileName == null ? "" : fileName);
+        if (stem.isBlank()) {
+            stem = "mapping";
+        }
+        String candidate = stem + "-copy";
+        if (!mappingNameTaken(candidate)) {
+            return candidate;
+        }
+        for (int i = 2; i < 100; i++) {
+            candidate = stem + "-copy" + i;
+            if (!mappingNameTaken(candidate)) {
+                return candidate;
+            }
+        }
+        return stem + "-copy";
+    }
+
+    private boolean mappingNameTaken(String rawName) {
+        String fileName = toMappingFileName(rawName);
+        for (int i = 0; i < mappingCombo.getItemCount(); i++) {
+            Object existing = mappingCombo.getItemAt(i);
+            if (existing != null && existing.toString().equalsIgnoreCase(fileName)) {
+                return true;
+            }
+        }
+        try {
+            return new File(getMappingDir(), fileName).exists();
+        } catch (Exception ex) {
+            return false;
+        }
+    }
+
+    private static String sourceChoiceLabel(TypeMappingOption option) {
+        String display = option.getDisplayName();
+        String fileName = option.getFileName();
+        String stem = mappingStem(fileName);
+        if (display == null || display.isBlank() || display.equals(fileName) || display.equals(stem)) {
+            return display == null || display.isBlank() ? fileName : display;
+        }
+        return display + " (" + fileName + ")";
+    }
+
+    private static String toMappingFileName(String rawName) {
+        String trimmed = rawName == null ? "" : rawName.trim();
+        if (trimmed.toLowerCase(Locale.ROOT).endsWith(".json")) {
+            return trimmed;
+        }
+        return trimmed + ".json";
+    }
+
+    private static String mappingStem(String name) {
+        String trimmed = name == null ? "" : name.trim();
+        if (trimmed.toLowerCase(Locale.ROOT).endsWith(".json")) {
+            return trimmed.substring(0, trimmed.length() - 5).trim();
+        }
+        return trimmed;
+    }
+
+    private static JButton createIconButton(javax.swing.Icon icon) {
+        JButton button = new JButton(icon);
+        button.setFocusable(false);
+        button.setBorderPainted(false);
+        button.setContentAreaFilled(false);
+        button.setMargin(JBUI.emptyInsets());
+        int size = JBUI.scale(24);
+        button.setPreferredSize(new Dimension(size, size));
+        return button;
     }
 
     private void deleteMapping() {
@@ -659,18 +814,6 @@ public class TypeMappingSettingsPanel {
         }
         obj.add("aliases", aliases);
 
-        JsonArray rwArr = new JsonArray();
-        for (RewriteRow rw : state.rewrites) {
-            JsonObject r = new JsonObject();
-            r.addProperty("from", rw.from);
-            r.addProperty("type", rw.type);
-            if (Boolean.TRUE.equals(rw.unsigned)) {
-                r.addProperty("unsigned", true);
-            }
-            rwArr.add(r);
-        }
-        obj.add("rewrites", rwArr);
-
         File file = new File(getMappingDir(), fileName);
         Files.writeString(file.toPath(), GSON.toJson(obj));
     }
@@ -731,16 +874,13 @@ public class TypeMappingSettingsPanel {
         final String displayName;
         final List<RuleRow> ruleRows;
         final Map<String, String> aliasesMap;
-        final List<RewriteRow> rewrites;
 
         MappingState(String displayName,
                      List<RuleRow> ruleRows,
-                     Map<String, String> aliasesMap,
-                     List<RewriteRow> rewrites) {
+                     Map<String, String> aliasesMap) {
             this.displayName = displayName;
             this.ruleRows = ruleRows;
             this.aliasesMap = aliasesMap;
-            this.rewrites = rewrites;
         }
 
         static MappingState from(TypeMapping mapping) {
@@ -753,13 +893,7 @@ public class TypeMappingSettingsPanel {
             Map<String, String> aliases = mapping.aliases != null
                 ? new LinkedHashMap<>(mapping.aliases)
                 : new LinkedHashMap<>();
-            List<RewriteRow> rws = new ArrayList<>();
-            if (mapping.rewrites != null) {
-                for (TypeMapping.Rewrite rw : mapping.rewrites) {
-                    rws.add(new RewriteRow(rw.from, rw.type, rw.unsigned));
-                }
-            }
-            return new MappingState(mapping.name, rows, aliases, rws);
+            return new MappingState(mapping.name, rows, aliases);
         }
 
         MappingState copy() {
@@ -767,15 +901,10 @@ public class TypeMappingSettingsPanel {
             for (RuleRow r : ruleRows) {
                 rowCopies.add(r.copy());
             }
-            List<RewriteRow> rwCopies = new ArrayList<>(rewrites.size());
-            for (RewriteRow rw : rewrites) {
-                rwCopies.add(new RewriteRow(rw.from, rw.type, rw.unsigned));
-            }
             return new MappingState(
                 displayName,
                 rowCopies,
-                new LinkedHashMap<>(aliasesMap),
-                rwCopies
+                new LinkedHashMap<>(aliasesMap)
             );
         }
 
@@ -1004,18 +1133,6 @@ public class TypeMappingSettingsPanel {
             } else if (value != null) {
                 append(value.toString(), SimpleTextAttributes.REGULAR_ATTRIBUTES);
             }
-        }
-    }
-
-    private static class RewriteRow {
-        String from;
-        String type;
-        Boolean unsigned;
-
-        RewriteRow(String from, String type, Boolean unsigned) {
-            this.from = from;
-            this.type = type;
-            this.unsigned = unsigned;
         }
     }
 

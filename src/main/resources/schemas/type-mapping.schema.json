@@ -9,19 +9,6 @@
       "type": "string",
       "description": "Display name of this type mapping (e.g. MySQL, PostgreSQL, Oracle)"
     },
-    "rewrites": {
-      "type": "array",
-      "description": "Pre-normalization rewrites applied before alias resolution",
-      "items": {
-        "type": "object",
-        "required": ["from", "type"],
-        "properties": {
-          "from": { "type": "string", "description": "Original normalized DB type name" },
-          "type": { "type": "string", "description": "Target DB type name" },
-          "unsigned": { "type": "boolean", "description": "Set unsigned flag after rewrite" }
-        }
-      }
-    },
     "aliases": {
       "type": "object",
       "description": "DB type aliases mapped to canonical type names (e.g. \"int4\": \"int\")",
