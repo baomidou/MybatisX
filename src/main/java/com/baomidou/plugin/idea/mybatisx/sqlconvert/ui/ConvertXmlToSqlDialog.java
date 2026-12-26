@@ -19,6 +19,7 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.SqlExe
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.MiniJsonParser;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.DataExtractorEngine;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ExtractorDescriptor;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ResultExcelExporter;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ResultSelectionData;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.MybatisXmlSqlConverter;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.SqlExecutionSafetyClassifier;
@@ -36,6 +37,13 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableValue;
 import com.baomidou.plugin.idea.mybatisx.ui.HelpTutorialButton;
 import com.intellij.codeInsight.AutoPopupController;
 import com.intellij.icons.AllIcons;
+import com.intellij.ide.actions.RevealFileAction;
+import com.intellij.notification.Notification;
+import com.intellij.notification.NotificationAction;
+import com.intellij.notification.NotificationGroup;
+import com.intellij.notification.NotificationGroupManager;
+import com.intellij.notification.NotificationType;
+import com.intellij.openapi.actionSystem.AnActionEvent;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.application.ReadAction;
@@ -49,14 +57,23 @@ import com.intellij.openapi.editor.event.DocumentEvent;
 import com.intellij.openapi.editor.event.DocumentListener;
 import com.intellij.openapi.editor.ex.EditorEx;
 import com.intellij.openapi.editor.ex.util.LexerEditorHighlighter;
+import com.intellij.openapi.fileChooser.FileChooserFactory;
+import com.intellij.openapi.fileChooser.FileSaverDescriptor;
+import com.intellij.openapi.fileChooser.FileSaverDialog;
 import com.intellij.openapi.ide.CopyPasteManager;
+import com.intellij.openapi.progress.ProcessCanceledException;
+import com.intellij.openapi.progress.ProgressIndicator;
+import com.intellij.openapi.progress.ProgressManager;
+import com.intellij.openapi.progress.Task;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.DialogWrapper;
 import com.intellij.openapi.ui.MessageDialogBuilder;
 import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.util.text.StringUtilRt;
+import com.intellij.openapi.vfs.LocalFileSystem;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.openapi.vfs.VirtualFileWrapper;
 import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiFileFactory;
@@ -102,6 +119,7 @@ import java.awt.BorderLayout;
 import java.awt.CardLayout;
 import java.awt.Color;
 import java.awt.Component;
+import java.awt.Desktop;
 import java.awt.Dimension;
 import java.awt.FlowLayout;
 import java.awt.Font;
@@ -113,6 +131,9 @@ import java.awt.event.ActionListener;
 import java.awt.event.InputEvent;
 import java.awt.event.KeyEvent;
 import java.awt.event.MouseEvent;
+import java.io.File;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EventObject;
 import java.util.LinkedHashMap;
@@ -172,7 +193,9 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     private boolean manuallyEdited;
     private boolean userOverrodeDialect;
     private boolean skipDmlConfirmInDialog;
+    private boolean sqlRunning;
     private @Nullable SqlConversionResult lastConversionResult;
+    private @Nullable SqlExecutionRequest lastExecutedRequest;
     private @Nullable SqlExecutionOutcome lastExecutionOutcome;
 
     // Execution DB toolbar components (works with both Ultimate Database plugin & MyBatisX standalone DataSources)
@@ -217,8 +240,12 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     private @Nullable ResultTablePanel resultTablePanel;
     private @Nullable JBTextArea resultMessageArea;
 
-    // Bottom copy action & feedback
+    // Bottom copy / export actions & feedback
     private final JBLabel copyFeedbackLabel = new JBLabel();
+    private final @Nullable Action exportExcelMainAction;
+    private final @Nullable Action exportExcelAllAction;
+    private final @Nullable Action exportExcelSelectedAction;
+    private final @Nullable JBOptionButton exportExcelOptionButton;
     private final Action copySqlAction;
     private final Action copySingleLineAction;
     private final Action copyParameterizedAction;
@@ -245,7 +272,10 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         this.regenerateDebounceTimer = new Timer(45, e -> regenerateSql(false));
         this.regenerateDebounceTimer.setRepeats(false);
 
-        this.copyFeedbackTimer = new Timer(2500, e -> copyFeedbackLabel.setText(""));
+        this.copyFeedbackTimer = new Timer(2500, e -> {
+            copyFeedbackLabel.setText("");
+            copyFeedbackLabel.setToolTipText(null);
+        });
         this.copyFeedbackTimer.setRepeats(false);
 
         this.variableTableModel = new VariableTableModel();
@@ -296,6 +326,45 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
 
         this.verticalSplitter = new OnePixelSplitter(true, 0.62f);
 
+        if (dbBridge != null) {
+            this.exportExcelMainAction = new AbstractAction(
+                MybatisXBundle.message("sqlConvert.button.exportExcel"),
+                AllIcons.ToolbarDecorator.Export
+            ) {
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                    exportResultsToExcel(ExcelExportScope.ALL);
+                }
+            };
+            this.exportExcelAllAction = new AbstractAction(
+                MybatisXBundle.message("sqlConvert.button.exportExcelAll")
+            ) {
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                    exportResultsToExcel(ExcelExportScope.ALL);
+                }
+            };
+            this.exportExcelSelectedAction = new AbstractAction(
+                MybatisXBundle.message("sqlConvert.button.exportExcelSelected")
+            ) {
+                @Override
+                public void actionPerformed(ActionEvent e) {
+                    exportResultsToExcel(ExcelExportScope.SELECTED);
+                }
+            };
+            this.exportExcelOptionButton = new JBOptionButton(
+                exportExcelMainAction,
+                new Action[]{exportExcelSelectedAction, exportExcelAllAction}
+            );
+            this.exportExcelOptionButton.setAddSeparator(true);
+            updateExportExcelState();
+        } else {
+            this.exportExcelMainAction = null;
+            this.exportExcelAllAction = null;
+            this.exportExcelSelectedAction = null;
+            this.exportExcelOptionButton = null;
+        }
+
         this.copySqlAction = new AbstractAction(MybatisXBundle.message("sqlConvert.button.copySql"), AllIcons.Actions.Copy) {
             @Override
             public void actionPerformed(ActionEvent e) {
@@ -335,6 +404,11 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         EXECUTABLE,
         SINGLE_LINE,
         PARAMETERIZED
+    }
+
+    private enum ExcelExportScope {
+        SELECTED,
+        ALL
     }
 
     @Override
@@ -387,10 +461,13 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         copyFeedbackLabel.setFont(JBUI.Fonts.smallFont());
         copyFeedbackLabel.setForeground(SUCCESS_FG);
         left.add(copyFeedbackLabel);
-        south.add(left, BorderLayout.WEST);
+        south.add(left, BorderLayout.CENTER);
 
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(8), 0));
         right.setOpaque(false);
+        if (exportExcelOptionButton != null) {
+            right.add(exportExcelOptionButton);
+        }
         right.add(copyOptionButton);
         JButton closeButton = createJButtonForAction(getCancelAction());
         right.add(closeButton);
@@ -718,6 +795,11 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
 
         resultTablePanel = new ResultTablePanel(this::copySelectedResult);
         resultTablePanel.setExtractorSelector(extractorSelectorButton);
+        resultTablePanel.setExportCallbacks(
+            () -> exportResultsToExcel(ExcelExportScope.SELECTED),
+            () -> exportResultsToExcel(ExcelExportScope.ALL)
+        );
+        resultTablePanel.addSelectionChangeListener(this::updateExportExcelState);
         resultCardsPanel.add(resultTablePanel, CARD_TABLE);
 
         resultMessageArea = new JBTextArea();
@@ -1487,6 +1569,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
                 }
                 activeCancelHook.set(null);
                 setRunningState(false);
+                this.lastExecutedRequest = request;
                 displayExecutionOutcome(outcome);
             }, ModalityState.any());
         });
@@ -1534,6 +1617,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     }
 
     private void setRunningState(boolean running) {
+        this.sqlRunning = running;
         boolean hasDs = dataSourceSelector != null && dataSourceSelector.getSelectedDataSource() != null;
         if (executeButton != null) {
             executeButton.setEnabled(!running && hasDs);
@@ -1547,6 +1631,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         if (schemaCombo != null) {
             schemaCombo.setEnabled(!running && hasDs);
         }
+        updateExportExcelState();
     }
 
     private void ensureResultPanelExpanded() {
@@ -1607,9 +1692,13 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
                 extractorSelectorButton.setVisible(false);
             }
         }
+        updateExportExcelState();
     }
 
     private void showResultError(@NotNull String errorMessage, long durationMs) {
+        if (lastExecutionOutcome != null && lastExecutionOutcome.success()) {
+            lastExecutionOutcome = null;
+        }
         ensureResultPanelExpanded();
         if (resultStatusLabel != null) {
             resultStatusLabel.setIcon(AllIcons.General.Error);
@@ -1625,6 +1714,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         if (extractorSelectorButton != null) {
             extractorSelectorButton.setVisible(false);
         }
+        updateExportExcelState();
     }
 
     private void copyCurrentSql(@NotNull CopyMode mode) {
@@ -1652,6 +1742,307 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         }
         CopyPasteManager.getInstance().setContents(new StringSelection(textToCopy));
         showFeedbackMessage(MybatisXBundle.message(feedbackKey));
+    }
+
+    private void updateExportExcelState() {
+        if (exportExcelOptionButton == null) {
+            return;
+        }
+        boolean hasResultSet = !sqlRunning
+            && lastExecutionOutcome != null
+            && lastExecutionOutcome.success()
+            && lastExecutionOutcome.hasResultSet()
+            && !lastExecutionOutcome.columnNames().isEmpty()
+            && resultTablePanel != null
+            && resultTablePanel.hasResultColumns();
+        boolean hasSelection = hasResultSet && resultTablePanel.hasSelectedCells();
+        if (exportExcelMainAction != null) {
+            exportExcelMainAction.setEnabled(hasResultSet);
+        }
+        if (exportExcelAllAction != null) {
+            exportExcelAllAction.setEnabled(hasResultSet);
+        }
+        if (exportExcelSelectedAction != null) {
+            exportExcelSelectedAction.setEnabled(hasSelection);
+        }
+        exportExcelOptionButton.setEnabled(hasResultSet);
+        exportExcelOptionButton.setToolTipText(MybatisXBundle.message(
+            hasResultSet ? "sqlConvert.tooltip.exportExcelReady" : "sqlConvert.tooltip.exportExcelDisabled"
+        ));
+    }
+
+    private void exportResultsToExcel(@NotNull ExcelExportScope scope) {
+        if (resultTablePanel == null
+            || lastExecutionOutcome == null
+            || !lastExecutionOutcome.success()
+            || !lastExecutionOutcome.hasResultSet()
+            || lastExecutionOutcome.columnNames().isEmpty()) {
+            showFeedbackMessage(MybatisXBundle.message("sqlConvert.export.noResult"), WARNING_FG);
+            return;
+        }
+
+        boolean selectionOnly = scope == ExcelExportScope.SELECTED;
+        ResultSelectionData snapshotToWrite = null;
+        SqlExecutionRequest fullQueryRequest = null;
+
+        if (selectionOnly) {
+            snapshotToWrite = resultTablePanel.buildSelectionData(false);
+            if (snapshotToWrite == null || snapshotToWrite.isEmpty()) {
+                showFeedbackMessage(MybatisXBundle.message("sqlConvert.export.noSelection"), WARNING_FG);
+                return;
+            }
+        } else {
+            if (lastExecutionOutcome.truncated()
+                && lastExecutedRequest != null
+                && dbBridge != null
+                && SqlExecutionSafetyClassifier.classify(lastExecutedRequest.sql()) == SqlExecutionSafetyClassifier.RiskLevel.READ_ONLY) {
+                int loadedRows = lastExecutionOutcome.rows().size();
+                int choice = Messages.showYesNoCancelDialog(
+                    project,
+                    MybatisXBundle.message("sqlConvert.export.truncatedPrompt", lastExecutedRequest.maxRows(), loadedRows),
+                    MybatisXBundle.message("sqlConvert.export.truncatedTitle"),
+                    MybatisXBundle.message("sqlConvert.export.requeryAll"),
+                    MybatisXBundle.message("sqlConvert.export.exportLoadedOnly", loadedRows),
+                    MybatisXBundle.message("common.button.cancel"),
+                    Messages.getQuestionIcon()
+                );
+                if (choice == Messages.CANCEL) {
+                    return;
+                }
+                if (choice == Messages.YES) {
+                    fullQueryRequest = new SqlExecutionRequest(
+                        lastExecutedRequest.dataSourceId(),
+                        lastExecutedRequest.schemaKey(),
+                        lastExecutedRequest.sql(),
+                        0
+                    );
+                }
+            }
+            if (fullQueryRequest == null) {
+                snapshotToWrite = resultTablePanel.buildAllRowsData();
+                if (snapshotToWrite == null || snapshotToWrite.getColumnCount() == 0) {
+                    showFeedbackMessage(MybatisXBundle.message("sqlConvert.export.noResult"), WARNING_FG);
+                    return;
+                }
+            }
+        }
+
+        Path targetPath = chooseExcelSavePath(selectionOnly);
+        if (targetPath == null) {
+            return;
+        }
+
+        String sheetName = ResultExcelExporter.sanitizeSheetName(resolveExportBaseName());
+        final ResultSelectionData finalSnapshot = snapshotToWrite;
+        final SqlExecutionRequest finalFullQuery = fullQueryRequest;
+
+        ProgressManager.getInstance().run(new Task.Backgroundable(
+            project,
+            MybatisXBundle.message("sqlConvert.export.taskTitle"),
+            true
+        ) {
+            private final AtomicReference<Runnable> exportCancelHook = new AtomicReference<>();
+
+            @Override
+            public void onCancel() {
+                Runnable hook = exportCancelHook.getAndSet(null);
+                if (hook != null) {
+                    ApplicationManager.getApplication().executeOnPooledThread(hook);
+                }
+            }
+
+            @Override
+            public void run(@NotNull ProgressIndicator indicator) {
+                indicator.setIndeterminate(true);
+                try {
+                    ResultSelectionData dataToExport = finalSnapshot;
+                    if (finalFullQuery != null && dbBridge != null) {
+                        indicator.setText(MybatisXBundle.message("sqlConvert.export.progressQuerying"));
+                        SqlExecutionOutcome fullOutcome = dbBridge.executeSql(finalFullQuery, hook -> {
+                            exportCancelHook.set(hook);
+                            if (indicator.isCanceled() && hook != null) {
+                                hook.run();
+                            }
+                        });
+                        exportCancelHook.set(null);
+                        indicator.checkCanceled();
+                        if (!fullOutcome.success()) {
+                            String err = fullOutcome.errorMessage() != null && !fullOutcome.errorMessage().isBlank()
+                                ? fullOutcome.errorMessage()
+                                : "Unknown error";
+                            throw new IllegalStateException(err);
+                        }
+                        if (!fullOutcome.hasResultSet() || fullOutcome.columnNames().isEmpty()) {
+                            throw new IllegalStateException(MybatisXBundle.message("sqlConvert.export.noResult"));
+                        }
+                        dataToExport = ResultExcelExporter.fromOutcome(fullOutcome);
+                    }
+                    if (dataToExport == null) {
+                        throw new IllegalStateException(MybatisXBundle.message("sqlConvert.export.noResult"));
+                    }
+                    indicator.checkCanceled();
+                    indicator.setText(MybatisXBundle.message("sqlConvert.export.progressWriting", dataToExport.getRowCount()));
+                    ResultExcelExporter.ExportSummary summary = ResultExcelExporter.export(
+                        dataToExport,
+                        targetPath,
+                        sheetName,
+                        indicator::checkCanceled
+                    );
+                    LocalFileSystem.getInstance().refreshAndFindFileByNioFile(targetPath);
+                    ApplicationManager.getApplication().invokeLater(() -> {
+                        if (!disposed) {
+                            String fileName = targetPath.getFileName() != null
+                                ? targetPath.getFileName().toString()
+                                : targetPath.toString();
+                            showFeedbackMessage(
+                                MybatisXBundle.message(
+                                    "sqlConvert.feedback.exportedExcel",
+                                    summary.rowCount(),
+                                    summary.columnCount(),
+                                    fileName
+                                ),
+                                SUCCESS_FG,
+                                targetPath.toString()
+                            );
+                        }
+                        notifyExcelExportSuccess(targetPath, summary);
+                    }, ModalityState.any());
+                } catch (ProcessCanceledException pce) {
+                    ApplicationManager.getApplication().invokeLater(() -> {
+                        if (!disposed) {
+                            showFeedbackMessage(MybatisXBundle.message("sqlConvert.feedback.exportCancelled"), WARNING_FG);
+                        }
+                    }, ModalityState.any());
+                    throw pce;
+                } catch (Throwable ex) {
+                    String errMsg = ex.getMessage() != null && !ex.getMessage().isBlank()
+                        ? ex.getMessage()
+                        : ex.getClass().getSimpleName();
+                    ApplicationManager.getApplication().invokeLater(() -> {
+                        if (!disposed) {
+                            Messages.showErrorDialog(
+                                project,
+                                MybatisXBundle.message("sqlConvert.export.failed", errMsg),
+                                MybatisXBundle.message("sqlConvert.export.dialogTitle")
+                            );
+                        }
+                    }, ModalityState.any());
+                }
+            }
+        });
+    }
+
+    private @Nullable Path chooseExcelSavePath(boolean selectionOnly) {
+        FileSaverDescriptor descriptor = new FileSaverDescriptor(
+            MybatisXBundle.message("sqlConvert.export.saveDialogTitle"),
+            MybatisXBundle.message("sqlConvert.export.saveDialogDescription"),
+            "xlsx"
+        );
+        FileSaverDialog saverDialog = FileChooserFactory.getInstance().createSaveFileDialog(descriptor, project);
+        Path baseDir = resolveInitialExportDir();
+        String defaultFileName = ResultExcelExporter.suggestDefaultFileName(resolveExportBaseName(), selectionOnly);
+        VirtualFileWrapper wrapper = saverDialog.save(baseDir, defaultFileName);
+        if (wrapper == null) {
+            return null;
+        }
+        File selectedFile = wrapper.getFile();
+        Path path = selectedFile.toPath();
+        String fileName = path.getFileName() != null ? path.getFileName().toString() : defaultFileName;
+        if (!fileName.toLowerCase(Locale.ROOT).endsWith(".xlsx")) {
+            path = path.resolveSibling(fileName + ".xlsx");
+        }
+        Path normalized = path.toAbsolutePath().normalize();
+        Path parent = normalized.getParent();
+        if (parent != null) {
+            SqlVariableSessionStore.setLastExportDir(project, parent.toString());
+        }
+        return normalized;
+    }
+
+    private @NotNull Path resolveInitialExportDir() {
+        String lastDir = SqlVariableSessionStore.getLastExportDir(project);
+        if (lastDir != null && !lastDir.isBlank()) {
+            try {
+                Path candidate = Path.of(lastDir);
+                if (Files.isDirectory(candidate)) {
+                    return candidate;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        String basePath = project.getBasePath();
+        if (basePath != null && !basePath.isBlank()) {
+            try {
+                Path candidate = Path.of(basePath);
+                if (Files.isDirectory(candidate)) {
+                    return candidate;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return Path.of(System.getProperty("user.home", "."));
+    }
+
+    private @NotNull String resolveExportBaseName() {
+        if (!source.getStatementId().isBlank()) {
+            return source.getStatementId();
+        }
+        if (lastExecutionOutcome != null
+            && lastExecutionOutcome.inferredTableName() != null
+            && !lastExecutionOutcome.inferredTableName().isBlank()) {
+            return lastExecutionOutcome.inferredTableName();
+        }
+        return "query_result";
+    }
+
+    private void notifyExcelExportSuccess(@NotNull Path targetPath,
+                                          @NotNull ResultExcelExporter.ExportSummary summary) {
+        if (project.isDisposed()) {
+            return;
+        }
+        try {
+            NotificationGroup group = NotificationGroupManager.getInstance().getNotificationGroup("MybatisX Notification");
+            if (group == null) {
+                return;
+            }
+            String content = MybatisXBundle.message(
+                "sqlConvert.export.notificationContent",
+                summary.rowCount(),
+                summary.columnCount(),
+                targetPath.toString()
+            );
+            Notification notification = group.createNotification(
+                MybatisXBundle.message("sqlConvert.export.dialogTitle"),
+                content,
+                NotificationType.INFORMATION
+            );
+            File ioFile = targetPath.toFile();
+            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
+                notification.addAction(new NotificationAction(MybatisXBundle.message("sqlConvert.export.actionOpenFile")) {
+                    @Override
+                    public void actionPerformed(@NotNull AnActionEvent e, @NotNull Notification n) {
+                        ApplicationManager.getApplication().executeOnPooledThread(() -> {
+                            try {
+                                Desktop.getDesktop().open(ioFile);
+                            } catch (Exception ignored) {
+                            }
+                        });
+                        n.expire();
+                    }
+                });
+            }
+            if (RevealFileAction.isSupported()) {
+                notification.addAction(new NotificationAction(MybatisXBundle.message("sqlConvert.export.actionRevealFile")) {
+                    @Override
+                    public void actionPerformed(@NotNull AnActionEvent e, @NotNull Notification n) {
+                        RevealFileAction.openFile(ioFile);
+                        n.expire();
+                    }
+                });
+            }
+            notification.notify(project);
+        } catch (Throwable ignored) {
+        }
     }
 
     private void copySelectedResult() {
@@ -1731,8 +2122,13 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     }
 
     private void showFeedbackMessage(@NotNull String text, @NotNull Color color) {
+        showFeedbackMessage(text, color, null);
+    }
+
+    private void showFeedbackMessage(@NotNull String text, @NotNull Color color, @Nullable String tooltip) {
         copyFeedbackLabel.setForeground(color);
         copyFeedbackLabel.setText(text);
+        copyFeedbackLabel.setToolTipText(tooltip);
         copyFeedbackTimer.restart();
     }
 

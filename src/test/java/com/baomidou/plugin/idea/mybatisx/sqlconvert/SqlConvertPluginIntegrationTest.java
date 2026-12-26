@@ -35,6 +35,7 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlSchemaSwitchPlanner;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.MybatisXmlSqlConverter;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.OgnlExpressionEvaluator;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.engine.SqlVariableExtractor;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ResultExcelExporter;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.ConvertXmlToSqlAction;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.ConvertXmlToSqlIntention;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.PsiXmlStatementExtractor;
@@ -54,6 +55,7 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableValue;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ui.ConvertXmlToSqlDialog;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ui.DataSourceTreeModelBuilder;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ui.DataSourceTreeSelector;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.ui.ResultTablePanel;
 import com.intellij.openapi.actionSystem.ActionUiKind;
 import com.intellij.openapi.actionSystem.AnAction;
 import com.intellij.openapi.actionSystem.AnActionEvent;
@@ -393,6 +395,8 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
             SqlPreviewCompletionContext.class,
             SqlPreviewCompletionContributor.class,
             ConvertXmlToSqlDialog.class,
+            ResultTablePanel.class,
+            ResultExcelExporter.class,
             DataSourceTreeModelBuilder.class,
             DataSourceTreeSelector.class,
             ConvertXmlToSqlAction.class,

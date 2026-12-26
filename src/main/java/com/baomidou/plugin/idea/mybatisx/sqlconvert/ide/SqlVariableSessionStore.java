@@ -24,6 +24,7 @@ public final class SqlVariableSessionStore {
     private static final String KEY_FORMAT_SQL = "mybatisx.sqlConvert.formatSql";
     private static final String KEY_FORMAT_STYLE = "mybatisx.sqlConvert.formatStyle";
     private static final String KEY_MAX_ROWS = "mybatisx.sqlConvert.maxRows";
+    private static final String KEY_LAST_EXPORT_DIR = "mybatisx.sqlConvert.lastExportDir";
 
     private static final Map<String, Map<String, SqlVariableValue>> VARIABLE_CACHE =
         new LinkedHashMap<>(32, 0.75f, true) {
@@ -133,6 +134,14 @@ public final class SqlVariableSessionStore {
 
     public static void setMaxRows(@NotNull Project project, int maxRows) {
         PropertiesComponent.getInstance(project).setValue(KEY_MAX_ROWS, maxRows, 200);
+    }
+
+    public static @Nullable String getLastExportDir(@NotNull Project project) {
+        return PropertiesComponent.getInstance(project).getValue(KEY_LAST_EXPORT_DIR);
+    }
+
+    public static void setLastExportDir(@NotNull Project project, @Nullable String dirPath) {
+        PropertiesComponent.getInstance(project).setValue(KEY_LAST_EXPORT_DIR, dirPath);
     }
 
     private static String cacheKey(@NotNull Project project, @NotNull String statementKey) {

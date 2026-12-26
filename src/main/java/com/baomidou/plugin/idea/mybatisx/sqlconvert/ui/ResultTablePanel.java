@@ -83,7 +83,10 @@ public class ResultTablePanel extends JBScrollPane {
     private final RowNumberTableModel rowNumberModel = new RowNumberTableModel();
     private final JBTable rowHeaderTable = new JBTable(rowNumberModel);
     private final Runnable onCopyRequested;
+    private final List<Runnable> selectionChangeListeners = new ArrayList<>();
     private @Nullable ExtractorSelectorButton extractorSelector;
+    private @Nullable Runnable onExportSelectedRequested;
+    private @Nullable Runnable onExportAllRequested;
 
     private int anchorHeaderCol = -1;
     private int anchorRowHeader = -1;
@@ -104,6 +107,30 @@ public class ResultTablePanel extends JBScrollPane {
         this.extractorSelector = selector;
     }
 
+    public void setExportCallbacks(@Nullable Runnable onExportSelectedRequested,
+                                   @Nullable Runnable onExportAllRequested) {
+        this.onExportSelectedRequested = onExportSelectedRequested;
+        this.onExportAllRequested = onExportAllRequested;
+    }
+
+    public void addSelectionChangeListener(@NotNull Runnable listener) {
+        selectionChangeListeners.add(listener);
+    }
+
+    private void notifySelectionChanged() {
+        for (Runnable listener : selectionChangeListeners) {
+            listener.run();
+        }
+    }
+
+    public boolean hasSelectedCells() {
+        return dataTable.getSelectedRowCount() > 0 && dataTable.getSelectedColumnCount() > 0;
+    }
+
+    public boolean hasResultColumns() {
+        return dataTable.getColumnCount() > 0;
+    }
+
     public @NotNull JBTable getTable() {
         return dataTable;
     }
@@ -117,6 +144,7 @@ public class ResultTablePanel extends JBScrollPane {
         rowHeaderTable.revalidate();
         rowHeaderTable.repaint();
         dataTable.getTableHeader().repaint();
+        notifySelectionChanged();
     }
 
     public boolean hasComputedOrGeneratedMetadata() {
@@ -136,6 +164,17 @@ public class ResultTablePanel extends JBScrollPane {
      * ordered by current view sort order, or {@code null} if nothing is selected.
      */
     public @Nullable ResultSelectionData buildSelectionData() {
+        return buildSelectionData(true);
+    }
+
+    /**
+     * Builds a {@link ResultSelectionData} snapshot strictly from currently selected cells
+     * ordered by current view sort order, or {@code null} if nothing is selected.
+     *
+     * @param applyExtractorSkipFlags {@code true} for copy extractors that respect skip-computed/generated settings;
+     *                                {@code false} for raw exports such as Excel where all selected columns are kept
+     */
+    public @Nullable ResultSelectionData buildSelectionData(boolean applyExtractorSkipFlags) {
         int[] selectedViewRows = dataTable.getSelectedRows();
         int[] selectedViewCols = dataTable.getSelectedColumns();
         if (selectedViewRows.length == 0 || selectedViewCols.length == 0) {
@@ -177,6 +216,8 @@ public class ResultTablePanel extends JBScrollPane {
         if (!anySelected) {
             return null;
         }
+        boolean skipComputed = applyExtractorSkipFlags && DataExtractorRegistry.isSkipComputedColumns();
+        boolean skipGenerated = applyExtractorSkipFlags && DataExtractorRegistry.isSkipGeneratedColumns();
         return new ResultSelectionData(
             cols,
             rows,
@@ -185,9 +226,51 @@ public class ResultTablePanel extends JBScrollPane {
             tableModel.getInferredSchemaName(),
             tableModel.getDialectId(),
             false,
-            DataExtractorRegistry.isSkipComputedColumns(),
-            DataExtractorRegistry.isSkipGeneratedColumns(),
+            skipComputed,
+            skipGenerated,
             tableModel.getTableKeys()
+        );
+    }
+
+    /**
+     * Builds a {@link ResultSelectionData} snapshot of all currently displayed rows and columns
+     * in current view sort order (never skipping computed or generated columns), or {@code null}
+     * if the table has no columns.
+     */
+    public @Nullable ResultSelectionData buildAllRowsData() {
+        int colCount = dataTable.getColumnCount();
+        if (colCount <= 0) {
+            return null;
+        }
+        int rowCount = dataTable.getRowCount();
+        List<ResultColumnMeta> cols = new ArrayList<>(colCount);
+        int[] modelCols = new int[colCount];
+        for (int c = 0; c < colCount; c++) {
+            int modelCol = dataTable.convertColumnIndexToModel(c);
+            modelCols[c] = modelCol;
+            cols.add(tableModel.getColumnMeta(modelCol));
+        }
+
+        List<List<Object>> rows = new ArrayList<>(rowCount);
+        for (int r = 0; r < rowCount; r++) {
+            int modelRow = dataTable.convertRowIndexToModel(r);
+            List<Object> rowValues = new ArrayList<>(colCount);
+            for (int c = 0; c < colCount; c++) {
+                rowValues.add(tableModel.getRawValueAt(modelRow, modelCols[c]));
+            }
+            rows.add(rowValues);
+        }
+
+        return new ResultSelectionData(
+            cols,
+            rows,
+            null,
+            tableModel.getInferredTableName(),
+            tableModel.getInferredSchemaName(),
+            tableModel.getDialectId(),
+            false,
+            false,
+            false
         );
     }
 
@@ -218,12 +301,14 @@ public class ResultTablePanel extends JBScrollPane {
             if (!e.getValueIsAdjusting()) {
                 rowHeaderTable.repaint();
                 dataTable.getTableHeader().repaint();
+                notifySelectionChanged();
             }
         });
         dataTable.getColumnModel().getSelectionModel().addListSelectionListener(e -> {
             if (!e.getValueIsAdjusting()) {
                 rowHeaderTable.repaint();
                 dataTable.getTableHeader().repaint();
+                notifySelectionChanged();
             }
         });
         rowSorter.addRowSorterListener(e -> {
@@ -543,6 +628,25 @@ public class ResultTablePanel extends JBScrollPane {
         selectAllItem.setEnabled(dataTable.getRowCount() > 0 && dataTable.getColumnCount() > 0);
         selectAllItem.addActionListener(e -> selectAllCells());
         menu.add(selectAllItem);
+
+        if (onExportSelectedRequested != null || onExportAllRequested != null) {
+            menu.addSeparator();
+            JMenu exportMenu = new JMenu(MybatisXBundle.message("sqlConvert.button.exportExcel"));
+            exportMenu.setIcon(AllIcons.ToolbarDecorator.Export);
+            if (onExportSelectedRequested != null) {
+                JMenuItem exportSelItem = new JMenuItem(MybatisXBundle.message("sqlConvert.button.exportExcelSelected"));
+                exportSelItem.setEnabled(hasSelectedCells());
+                exportSelItem.addActionListener(e -> onExportSelectedRequested.run());
+                exportMenu.add(exportSelItem);
+            }
+            if (onExportAllRequested != null) {
+                JMenuItem exportAllItem = new JMenuItem(MybatisXBundle.message("sqlConvert.button.exportExcelAll"));
+                exportAllItem.setEnabled(hasResultColumns());
+                exportAllItem.addActionListener(e -> onExportAllRequested.run());
+                exportMenu.add(exportAllItem);
+            }
+            menu.add(exportMenu);
+        }
 
         if (extractorSelector != null) {
             menu.addSeparator();
