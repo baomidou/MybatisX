@@ -21,6 +21,7 @@ public final class ResultSelectionData {
     private final boolean transposed;
     private final boolean skipComputed;
     private final boolean skipGenerated;
+    private final List<TableKeyInfo> tableKeys;
 
     public ResultSelectionData(@NotNull List<ResultColumnMeta> columns,
                                @NotNull List<List<Object>> rows,
@@ -31,6 +32,19 @@ public final class ResultSelectionData {
                                boolean transposed,
                                boolean skipComputed,
                                boolean skipGenerated) {
+        this(columns, rows, selectionMask, tableName, schemaName, dialectId, transposed, skipComputed, skipGenerated, List.of());
+    }
+
+    public ResultSelectionData(@NotNull List<ResultColumnMeta> columns,
+                               @NotNull List<List<Object>> rows,
+                               boolean @Nullable [][] selectionMask,
+                               @Nullable String tableName,
+                               @Nullable String schemaName,
+                               @Nullable String dialectId,
+                               boolean transposed,
+                               boolean skipComputed,
+                               boolean skipGenerated,
+                               @NotNull List<TableKeyInfo> tableKeys) {
         this.columns = List.copyOf(columns);
         List<List<Object>> copiedRows = new ArrayList<>(rows.size());
         for (List<Object> row : rows) {
@@ -44,6 +58,7 @@ public final class ResultSelectionData {
         this.transposed = transposed;
         this.skipComputed = skipComputed;
         this.skipGenerated = skipGenerated;
+        this.tableKeys = List.copyOf(tableKeys);
     }
 
     public @NotNull List<ResultColumnMeta> getColumns() {
@@ -113,6 +128,10 @@ public final class ResultSelectionData {
         return skipGenerated;
     }
 
+    public @NotNull List<TableKeyInfo> getTableKeys() {
+        return tableKeys;
+    }
+
     /**
      * Returns a copy with computed/generated columns excluded when the corresponding flags are set.
      */
@@ -153,7 +172,7 @@ public final class ResultSelectionData {
         return new ResultSelectionData(
             keptCols, keptRows, keptMask,
             tableName, schemaName, dialectId,
-            transposed, false, false
+            transposed, false, false, tableKeys
         );
     }
 }

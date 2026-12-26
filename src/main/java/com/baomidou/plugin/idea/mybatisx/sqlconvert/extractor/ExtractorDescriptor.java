@@ -18,14 +18,34 @@ public record ExtractorDescriptor(
     boolean available,
     @Nullable String unavailableReason
 ) {
+    public static final String ID_BUILTIN_SQL_IN = "builtin:sql_in";
     public static final String ID_BUILTIN_SQL_INSERT = "builtin:sql_insert";
+    public static final String ID_BUILTIN_SQL_INSERT_MULTIROW = "builtin:sql_insert_multirow";
     public static final String ID_BUILTIN_SQL_UPDATE = "builtin:sql_update";
     public static final String ID_BUILTIN_WHERE_CLAUSE = "builtin:where_clause";
+    public static final String ID_BUILTIN_SQL_DELETE = "builtin:sql_delete";
+    public static final String ID_BUILTIN_JSON = "builtin:json";
+    public static final String ID_BUILTIN_JSON_LINES = "builtin:json_lines";
+    public static final String ID_BUILTIN_MARKDOWN = "builtin:markdown";
+    public static final String ID_BUILTIN_HTML = "builtin:html";
+    public static final String ID_BUILTIN_XML = "builtin:xml";
+    public static final String ID_BUILTIN_PRETTY = "builtin:pretty";
+    public static final String ID_BUILTIN_ONE_ROW = "builtin:one_row";
 
     public enum Kind {
+        BUILTIN_SQL_IN,
         BUILTIN_SQL_INSERT,
+        BUILTIN_SQL_INSERT_MULTIROW,
         BUILTIN_SQL_UPDATE,
         BUILTIN_WHERE_CLAUSE,
+        BUILTIN_SQL_DELETE,
+        BUILTIN_JSON,
+        BUILTIN_JSON_LINES,
+        BUILTIN_MARKDOWN,
+        BUILTIN_HTML,
+        BUILTIN_XML,
+        BUILTIN_PRETTY,
+        BUILTIN_ONE_ROW,
         CSV_FORMAT,
         GROOVY_SCRIPT,
         JS_SCRIPT

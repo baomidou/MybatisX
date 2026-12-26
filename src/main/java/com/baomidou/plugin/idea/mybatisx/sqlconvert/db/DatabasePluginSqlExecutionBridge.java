@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.sqlconvert.db;
 
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.TableKeyInfo;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.DataSourceRanker;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.JdbcUrlParser;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.SqlTableReferenceExtractor;
@@ -8,6 +9,7 @@ import com.intellij.database.dataSource.DatabaseConnection;
 import com.intellij.database.dataSource.DatabaseConnectionManager;
 import com.intellij.database.dataSource.LocalDataSource;
 import com.intellij.database.model.DasColumn;
+import com.intellij.database.model.DasIndex;
 import com.intellij.database.model.DasNamespace;
 import com.intellij.database.model.DasObject;
 import com.intellij.database.model.DasTable;
@@ -923,6 +925,7 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
         List<Boolean> colComputed = new ArrayList<>(colCount);
         List<Boolean> colGenerated = new ArrayList<>(colCount);
         populateComputedAndGeneratedFlags(dataSourceId, inferredSchema, colNames, colTableNames, colComputed, colGenerated);
+        List<TableKeyInfo> tableKeys = readTableKeys(dataSourceId, inferredSchema, inferredTable);
 
         List<List<String>> displayRows = new ArrayList<>();
         List<List<Object>> rawRows = new ArrayList<>();
@@ -945,7 +948,7 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
         return SqlExecutionOutcome.resultSetRich(
             colNames, colTypes, displayRows, truncated, elapsedMs(startNs),
             colJdbcTypes, colTableNames, colComputed, colGenerated, rawRows,
-            inferredTable, inferredSchema, dialectId
+            inferredTable, inferredSchema, dialectId, tableKeys
         );
     }
 
@@ -990,6 +993,78 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
         } catch (Throwable ignored) {
             // Optional metadata enrichment; never fail query execution
         }
+    }
+
+    private @NotNull List<TableKeyInfo> readTableKeys(@NotNull String dataSourceId,
+                                                      @Nullable String schemaKey,
+                                                      @Nullable String tableName) {
+        if (tableName == null || tableName.isBlank()) {
+            return List.of();
+        }
+        try {
+            return ReadAction.compute(() -> {
+                DbDataSource dbDs = findDbDataSource(dataSourceId);
+                if (dbDs == null) {
+                    return List.of();
+                }
+                DasTable table = resolveTableObject(dbDs, schemaKey, tableName.trim());
+                if (table == null) {
+                    return List.of();
+                }
+                List<TableKeyInfo> out = new ArrayList<>();
+                Set<String> seenSignatures = new LinkedHashSet<>();
+
+                DasTableKey pk = DasUtil.getPrimaryKey(table);
+                if (pk != null) {
+                    List<String> pkCols = readColumnRefNames(pk.getColumnsRef());
+                    if (!pkCols.isEmpty()) {
+                        String pkName = pk.getName() != null && !pk.getName().isBlank() ? pk.getName() : "PRIMARY";
+                        TableKeyInfo info = new TableKeyInfo(pkName, true, pkCols);
+                        if (seenSignatures.add(info.columnSignature())) {
+                            out.add(info);
+                        }
+                    }
+                }
+
+                JBIterable<? extends DasIndex> indices = DasUtil.getIndices(table);
+                if (indices != null) {
+                    for (DasIndex idx : indices) {
+                        if (idx == null || !idx.isUnique()) {
+                            continue;
+                        }
+                        List<String> idxCols = readColumnRefNames(idx.getColumnsRef());
+                        if (idxCols.isEmpty()) {
+                            continue;
+                        }
+                        String idxName = idx.getName() != null && !idx.getName().isBlank()
+                            ? idx.getName()
+                            : "uk_" + String.join("_", idxCols);
+                        TableKeyInfo info = new TableKeyInfo(idxName, false, idxCols);
+                        if (seenSignatures.add(info.columnSignature())) {
+                            out.add(info);
+                        }
+                    }
+                }
+                return out;
+            });
+        } catch (Throwable ignored) {
+            return List.of();
+        }
+    }
+
+    private static @NotNull List<String> readColumnRefNames(@Nullable MultiRef<? extends DasTypedObject> ref) {
+        if (ref == null) {
+            return List.of();
+        }
+        List<String> cols = new ArrayList<>();
+        MultiRef.It<? extends DasTypedObject> it = ref.iterate();
+        while (it != null && it.hasNext()) {
+            String colName = it.next();
+            if (colName != null && !colName.isBlank()) {
+                cols.add(colName.trim());
+            }
+        }
+        return cols;
     }
 
     private static @NotNull Map<String, boolean[]> readTableColumnFlags(@NotNull DasNamespace ns, @NotNull String tableName) {

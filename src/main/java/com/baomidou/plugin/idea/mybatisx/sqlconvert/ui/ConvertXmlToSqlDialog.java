@@ -1581,6 +1581,12 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
                 extractorSelectorButton.setHasComputedOrGeneratedMetadata(
                     resultTablePanel != null && resultTablePanel.hasComputedOrGeneratedMetadata()
                 );
+                if (resultTablePanel != null) {
+                    extractorSelectorButton.setTableMetadata(
+                        resultTablePanel.getTableKeys(),
+                        resultTablePanel.getColumnNames()
+                    );
+                }
                 extractorSelectorButton.refreshFromRegistry();
                 extractorSelectorButton.setVisible(hasRows);
             }

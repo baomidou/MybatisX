@@ -5,6 +5,7 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.SqlExe
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.DataExtractorRegistry;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ResultColumnMeta;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ResultSelectionData;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.TableKeyInfo;
 import com.intellij.icons.AllIcons;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.components.JBScrollPane;
@@ -122,6 +123,14 @@ public class ResultTablePanel extends JBScrollPane {
         return tableModel.hasComputedOrGeneratedMetadata();
     }
 
+    public @NotNull List<TableKeyInfo> getTableKeys() {
+        return tableModel.getTableKeys();
+    }
+
+    public @NotNull List<String> getColumnNames() {
+        return tableModel.getColumnNames();
+    }
+
     /**
      * Builds a {@link ResultSelectionData} snapshot strictly from currently selected cells
      * ordered by current view sort order, or {@code null} if nothing is selected.
@@ -177,7 +186,8 @@ public class ResultTablePanel extends JBScrollPane {
             tableModel.getDialectId(),
             false,
             DataExtractorRegistry.isSkipComputedColumns(),
-            DataExtractorRegistry.isSkipGeneratedColumns()
+            DataExtractorRegistry.isSkipGeneratedColumns(),
+            tableModel.getTableKeys()
         );
     }
 
@@ -740,6 +750,7 @@ public class ResultTablePanel extends JBScrollPane {
         private @Nullable String inferredTableName;
         private @Nullable String inferredSchemaName;
         private @Nullable String dialectId;
+        private List<TableKeyInfo> tableKeys = List.of();
 
         void setOutcome(@NotNull SqlExecutionOutcome outcome) {
             this.columns = outcome.columnNames();
@@ -753,6 +764,7 @@ public class ResultTablePanel extends JBScrollPane {
             this.inferredTableName = outcome.inferredTableName();
             this.inferredSchemaName = outcome.inferredSchemaName();
             this.dialectId = outcome.dialectId();
+            this.tableKeys = outcome.tableKeys();
             fireTableStructureChanged();
         }
 
@@ -794,6 +806,14 @@ public class ResultTablePanel extends JBScrollPane {
 
         @Nullable String getDialectId() {
             return dialectId;
+        }
+
+        @NotNull List<TableKeyInfo> getTableKeys() {
+            return tableKeys;
+        }
+
+        @NotNull List<String> getColumnNames() {
+            return columns;
         }
 
         @Override

@@ -25,9 +25,19 @@ public final class DataExtractorEngine {
             return "";
         }
         return switch (extractor.kind()) {
+            case BUILTIN_SQL_IN -> BuiltInResultFormatters.formatSqlIn(selection);
             case BUILTIN_SQL_INSERT -> BuiltInResultFormatters.formatSqlInsert(selection);
-            case BUILTIN_SQL_UPDATE -> BuiltInResultFormatters.formatSqlUpdate(selection);
+            case BUILTIN_SQL_INSERT_MULTIROW -> BuiltInResultFormatters.formatSqlInsertMultirow(selection);
+            case BUILTIN_SQL_UPDATE -> BuiltInResultFormatters.formatSqlUpdate(selection, DataExtractorRegistry.getUpdateKeyToken());
             case BUILTIN_WHERE_CLAUSE -> BuiltInResultFormatters.formatWhereClause(selection);
+            case BUILTIN_SQL_DELETE -> BuiltInResultFormatters.formatSqlDelete(selection, null);
+            case BUILTIN_JSON -> BuiltInResultFormatters.formatJson(selection);
+            case BUILTIN_JSON_LINES -> BuiltInResultFormatters.formatJsonLines(selection);
+            case BUILTIN_MARKDOWN -> BuiltInResultFormatters.formatMarkdown(selection);
+            case BUILTIN_HTML -> BuiltInResultFormatters.formatHtml(selection);
+            case BUILTIN_XML -> BuiltInResultFormatters.formatXml(selection);
+            case BUILTIN_PRETTY -> BuiltInResultFormatters.formatPretty(selection);
+            case BUILTIN_ONE_ROW -> BuiltInResultFormatters.formatOneRow(selection);
             case CSV_FORMAT -> {
                 CsvFormatSpec spec = extractor.csvFormat() != null
                     ? extractor.csvFormat()

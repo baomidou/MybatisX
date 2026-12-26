@@ -9,6 +9,7 @@ import com.baomidou.plugin.idea.mybatisx.datasource.model.UrlParamEntry;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlSchemaSwitchPlanner;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.TableKeyInfo;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.SqlTableReferenceExtractor;
 import com.intellij.icons.AllIcons;
 import com.intellij.openapi.diagnostic.Logger;
@@ -20,6 +21,7 @@ import java.math.BigDecimal;
 import java.sql.Blob;
 import java.sql.Clob;
 import java.sql.Connection;
+import java.sql.DatabaseMetaData;
 import java.sql.ResultSet;
 import java.sql.ResultSetMetaData;
 import java.sql.SQLException;
@@ -27,10 +29,14 @@ import java.sql.Statement;
 import java.sql.Types;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Comparator;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.function.Consumer;
 
 /**
@@ -201,7 +207,7 @@ public final class MybatisXStandaloneSqlExecutionBridge implements SqlExecutionB
                         if (rs == null) {
                             return SqlExecutionOutcome.resultSet(List.of(), List.of(), List.of(), false, elapsedMs(startNs));
                         }
-                        return readResultSet(rs, maxRows, startNs, request.schemaKey(), request.sql(), dialectId);
+                        return readResultSet(conn, config.getDbmsTypeOption().usesCatalogAsSchema(), rs, maxRows, startNs, request.schemaKey(), request.sql(), dialectId);
                     }
                 } else {
                     int updateCount = stmt.getUpdateCount();
@@ -254,7 +260,9 @@ public final class MybatisXStandaloneSqlExecutionBridge implements SqlExecutionB
         }
     }
 
-    private static @NotNull SqlExecutionOutcome readResultSet(@NotNull ResultSet rs,
+    private static @NotNull SqlExecutionOutcome readResultSet(@NotNull Connection conn,
+                                                              boolean useCatalogAsSchema,
+                                                              @NotNull ResultSet rs,
                                                               int maxRows,
                                                               long startNs,
                                                               @Nullable String schemaKey,
@@ -337,11 +345,134 @@ public final class MybatisXStandaloneSqlExecutionBridge implements SqlExecutionB
             rawRows.add(rawRow);
         }
 
+        List<TableKeyInfo> tableKeys = readTableKeys(conn, useCatalogAsSchema, inferredSchema, inferredTable);
+
         return SqlExecutionOutcome.resultSetRich(
             colNames, colTypes, displayRows, truncated, elapsedMs(startNs),
             colJdbcTypes, colTableNames, colComputed, colGenerated, rawRows,
-            inferredTable, inferredSchema, dialectId
+            inferredTable, inferredSchema, dialectId, tableKeys
         );
+    }
+
+    private static @NotNull List<TableKeyInfo> readTableKeys(@NotNull Connection conn,
+                                                             boolean useCatalogAsSchema,
+                                                             @Nullable String schemaName,
+                                                             @Nullable String tableName) {
+        if (tableName == null || tableName.isBlank()) {
+            return List.of();
+        }
+        try {
+            DatabaseMetaData meta = conn.getMetaData();
+            if (meta == null) {
+                return List.of();
+            }
+            String effectiveSchema = schemaName;
+            if (effectiveSchema == null || effectiveSchema.isBlank()) {
+                effectiveSchema = useCatalogAsSchema ? safeMetaString(conn::getCatalog) : safeMetaString(conn::getSchema);
+            }
+            String cat = useCatalogAsSchema ? blankToNull(effectiveSchema) : null;
+            String sch = useCatalogAsSchema ? null : blankToNull(effectiveSchema);
+            String cleanTable = tableName.trim();
+
+            List<TableKeyInfo> out = collectTableKeys(meta, cat, sch, cleanTable);
+            if (out.isEmpty()) {
+                String upper = cleanTable.toUpperCase(Locale.ROOT);
+                if (!upper.equals(cleanTable)) {
+                    out = collectTableKeys(meta, cat, sch != null ? sch.toUpperCase(Locale.ROOT) : null, upper);
+                }
+            }
+            if (out.isEmpty()) {
+                String lower = cleanTable.toLowerCase(Locale.ROOT);
+                if (!lower.equals(cleanTable)) {
+                    out = collectTableKeys(meta, cat, sch != null ? sch.toLowerCase(Locale.ROOT) : null, lower);
+                }
+            }
+            return out;
+        } catch (Throwable ignored) {
+            return List.of();
+        }
+    }
+
+    private static @NotNull List<TableKeyInfo> collectTableKeys(@NotNull DatabaseMetaData meta,
+                                                                @Nullable String catalog,
+                                                                @Nullable String schema,
+                                                                @NotNull String table) {
+        List<TableKeyInfo> out = new ArrayList<>();
+        Set<String> seenSignatures = new LinkedHashSet<>();
+
+        TreeMap<Integer, String> pkColumnsBySeq = new TreeMap<>();
+        String pkName = null;
+        try (ResultSet pkRs = meta.getPrimaryKeys(catalog, schema, table)) {
+            while (pkRs.next()) {
+                String col = pkRs.getString("COLUMN_NAME");
+                if (col == null || col.isBlank()) {
+                    continue;
+                }
+                int seq = pkRs.getInt("KEY_SEQ");
+                pkColumnsBySeq.put(seq > 0 ? seq : pkColumnsBySeq.size() + 1, col.trim());
+                if (pkName == null) {
+                    pkName = blankToNull(pkRs.getString("PK_NAME"));
+                }
+            }
+        } catch (SQLException ignored) {
+        }
+        if (!pkColumnsBySeq.isEmpty()) {
+            TableKeyInfo pkInfo = new TableKeyInfo(
+                pkName != null ? pkName : "PRIMARY",
+                true,
+                new ArrayList<>(pkColumnsBySeq.values())
+            );
+            if (seenSignatures.add(pkInfo.columnSignature())) {
+                out.add(pkInfo);
+            }
+        }
+
+        Map<String, TreeMap<Integer, String>> uniqueIndexes = new LinkedHashMap<>();
+        try (ResultSet idxRs = meta.getIndexInfo(catalog, schema, table, true, true)) {
+            while (idxRs.next()) {
+                if (idxRs.getBoolean("NON_UNIQUE")) {
+                    continue;
+                }
+                short type = idxRs.getShort("TYPE");
+                if (type == DatabaseMetaData.tableIndexStatistic) {
+                    continue;
+                }
+                String idxName = blankToNull(idxRs.getString("INDEX_NAME"));
+                String col = blankToNull(idxRs.getString("COLUMN_NAME"));
+                if (idxName == null || col == null) {
+                    continue;
+                }
+                int pos = idxRs.getInt("ORDINAL_POSITION");
+                TreeMap<Integer, String> cols = uniqueIndexes.computeIfAbsent(idxName, k -> new TreeMap<>());
+                cols.put(pos > 0 ? pos : cols.size() + 1, col);
+            }
+        } catch (SQLException ignored) {
+        }
+
+        List<Map.Entry<String, TreeMap<Integer, String>>> sortedIndexes = new ArrayList<>(uniqueIndexes.entrySet());
+        sortedIndexes.sort(Comparator.comparing(Map.Entry::getKey, String.CASE_INSENSITIVE_ORDER));
+        for (Map.Entry<String, TreeMap<Integer, String>> entry : sortedIndexes) {
+            if (entry.getValue().isEmpty()) {
+                continue;
+            }
+            TableKeyInfo idxInfo = new TableKeyInfo(
+                entry.getKey(),
+                false,
+                new ArrayList<>(entry.getValue().values())
+            );
+            if (seenSignatures.add(idxInfo.columnSignature())) {
+                out.add(idxInfo);
+            }
+        }
+        return out;
+    }
+
+    private static @Nullable String blankToNull(@Nullable String s) {
+        if (s == null) {
+            return null;
+        }
+        String t = s.trim();
+        return t.isEmpty() ? null : t;
     }
 
     private static @Nullable Object readSafeRawValue(@NotNull ResultSet rs, int colIndex) {

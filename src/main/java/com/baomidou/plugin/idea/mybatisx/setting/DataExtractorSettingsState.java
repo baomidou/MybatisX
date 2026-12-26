@@ -22,6 +22,7 @@ public class DataExtractorSettingsState implements Serializable {
 
     private @Nullable String configMode;
     private @Nullable String activeExtractorId;
+    private @Nullable String updateKeyToken;
     private @Nullable Boolean skipComputedColumns;
     private @Nullable Boolean skipGeneratedColumns;
     private @Nullable String groovyRuntimePath;
@@ -52,6 +53,14 @@ public class DataExtractorSettingsState implements Serializable {
 
     public void setActiveExtractorId(@Nullable String activeExtractorId) {
         this.activeExtractorId = activeExtractorId;
+    }
+
+    public @Nullable String getUpdateKeyToken() {
+        return updateKeyToken;
+    }
+
+    public void setUpdateKeyToken(@Nullable String updateKeyToken) {
+        this.updateKeyToken = (updateKeyToken == null || updateKeyToken.isBlank()) ? null : updateKeyToken.trim();
     }
 
     public @Nullable Boolean getSkipComputedColumns() {
@@ -116,6 +125,7 @@ public class DataExtractorSettingsState implements Serializable {
         DataExtractorSettingsState copy = new DataExtractorSettingsState();
         copy.configMode = this.configMode;
         copy.activeExtractorId = this.activeExtractorId;
+        copy.updateKeyToken = this.updateKeyToken;
         copy.skipComputedColumns = this.skipComputedColumns;
         copy.skipGeneratedColumns = this.skipGeneratedColumns;
         copy.groovyRuntimePath = this.groovyRuntimePath;
@@ -142,6 +152,7 @@ public class DataExtractorSettingsState implements Serializable {
         if (!(o instanceof DataExtractorSettingsState that)) return false;
         return Objects.equals(configMode, that.configMode)
             && Objects.equals(activeExtractorId, that.activeExtractorId)
+            && Objects.equals(updateKeyToken, that.updateKeyToken)
             && Objects.equals(skipComputedColumns, that.skipComputedColumns)
             && Objects.equals(skipGeneratedColumns, that.skipGeneratedColumns)
             && Objects.equals(groovyRuntimePath, that.groovyRuntimePath)
@@ -152,7 +163,7 @@ public class DataExtractorSettingsState implements Serializable {
     @Override
     public int hashCode() {
         return Objects.hash(
-            configMode, activeExtractorId, skipComputedColumns, skipGeneratedColumns,
+            configMode, activeExtractorId, updateKeyToken, skipComputedColumns, skipGeneratedColumns,
             groovyRuntimePath, customScriptDir, csvFormats
         );
     }

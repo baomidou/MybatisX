@@ -345,6 +345,11 @@ public class CsvFormatConfigDialog extends DialogWrapper {
         right.add(previewWrapper, BorderLayout.CENTER);
         root.add(right, BorderLayout.CENTER);
 
+        JBLabel builtinHint = new JBLabel(MybatisXBundle.message("sqlConvert.csvDialog.builtinHint"));
+        builtinHint.setFont(JBUI.Fonts.smallFont());
+        builtinHint.setForeground(UIUtil.getContextHelpForeground());
+        root.add(builtinHint, BorderLayout.SOUTH);
+
         return root;
     }
 

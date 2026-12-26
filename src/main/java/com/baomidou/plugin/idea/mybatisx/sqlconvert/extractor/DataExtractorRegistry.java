@@ -38,6 +38,7 @@ public final class DataExtractorRegistry {
 
     private static final Logger LOG = Logger.getInstance(DataExtractorRegistry.class);
     private static final String KEY_SHARED_ACTIVE_EXTRACTOR = "mybatisx.sqlConvert.sharedActiveExtractorId";
+    private static final String KEY_SHARED_UPDATE_KEY = "mybatisx.sqlConvert.sharedUpdateKeyToken";
     private static final String KEY_SHARED_SKIP_COMPUTED = "mybatisx.sqlConvert.sharedSkipComputed";
     private static final String KEY_SHARED_SKIP_GENERATED = "mybatisx.sqlConvert.sharedSkipGenerated";
     private static final String[] SECONDARY_SCRIPT_EXTS = {
@@ -106,29 +107,59 @@ public final class DataExtractorRegistry {
         MybatisXSettings.getInstance().getOrCreateDataExtractor().setSkipGeneratedColumns(skip);
     }
 
+    public static @NotNull String getUpdateKeyToken() {
+        ExtractorConfigMode mode = getEffectiveMode();
+        String raw;
+        if (mode == ExtractorConfigMode.SHARED_DATAGRIP) {
+            raw = PropertiesComponent.getInstance().getValue(KEY_SHARED_UPDATE_KEY);
+        } else {
+            DataExtractorSettingsState state = MybatisXSettings.getInstance().getDataExtractor();
+            raw = state != null ? state.getUpdateKeyToken() : null;
+        }
+        return TableKeyInfo.isAutoToken(raw) ? TableKeyInfo.TOKEN_AUTO : raw.trim();
+    }
+
+    public static void setUpdateKeyToken(@Nullable String token) {
+        String normalized = TableKeyInfo.isAutoToken(token) ? null : token.trim();
+        ExtractorConfigMode mode = getEffectiveMode();
+        if (mode == ExtractorConfigMode.SHARED_DATAGRIP) {
+            if (normalized == null) {
+                PropertiesComponent.getInstance().unsetValue(KEY_SHARED_UPDATE_KEY);
+            } else {
+                PropertiesComponent.getInstance().setValue(KEY_SHARED_UPDATE_KEY, normalized);
+            }
+            return;
+        }
+        MybatisXSettings.getInstance().getOrCreateDataExtractor().setUpdateKeyToken(normalized);
+    }
+
     public static @NotNull List<ExtractorDescriptor> listBuiltInExtractors() {
         return List.of(
-            new ExtractorDescriptor(
-                ExtractorDescriptor.ID_BUILTIN_SQL_INSERT,
-                MybatisXBundle.message("sqlConvert.extractor.builtin.sqlInsert"),
-                ExtractorDescriptor.Kind.BUILTIN_SQL_INSERT,
-                ExtractorDescriptor.Source.BUILTIN,
-                null, null, true, null
-            ),
-            new ExtractorDescriptor(
-                ExtractorDescriptor.ID_BUILTIN_SQL_UPDATE,
-                MybatisXBundle.message("sqlConvert.extractor.builtin.sqlUpdate"),
-                ExtractorDescriptor.Kind.BUILTIN_SQL_UPDATE,
-                ExtractorDescriptor.Source.BUILTIN,
-                null, null, true, null
-            ),
-            new ExtractorDescriptor(
-                ExtractorDescriptor.ID_BUILTIN_WHERE_CLAUSE,
-                MybatisXBundle.message("sqlConvert.extractor.builtin.whereClause"),
-                ExtractorDescriptor.Kind.BUILTIN_WHERE_CLAUSE,
-                ExtractorDescriptor.Source.BUILTIN,
-                null, null, true, null
-            )
+            builtIn(ExtractorDescriptor.ID_BUILTIN_SQL_IN, "sqlConvert.extractor.builtin.sqlIn", ExtractorDescriptor.Kind.BUILTIN_SQL_IN),
+            builtIn(ExtractorDescriptor.ID_BUILTIN_SQL_INSERT, "sqlConvert.extractor.builtin.sqlInsert", ExtractorDescriptor.Kind.BUILTIN_SQL_INSERT),
+            builtIn(ExtractorDescriptor.ID_BUILTIN_SQL_INSERT_MULTIROW, "sqlConvert.extractor.builtin.sqlInsertMultirow", ExtractorDescriptor.Kind.BUILTIN_SQL_INSERT_MULTIROW),
+            builtIn(ExtractorDescriptor.ID_BUILTIN_SQL_UPDATE, "sqlConvert.extractor.builtin.sqlUpdate", ExtractorDescriptor.Kind.BUILTIN_SQL_UPDATE),
+            builtIn(ExtractorDescriptor.ID_BUILTIN_WHERE_CLAUSE, "sqlConvert.extractor.builtin.whereClause", ExtractorDescriptor.Kind.BUILTIN_WHERE_CLAUSE),
+            builtIn(ExtractorDescriptor.ID_BUILTIN_SQL_DELETE, "sqlConvert.extractor.builtin.sqlDelete", ExtractorDescriptor.Kind.BUILTIN_SQL_DELETE),
+            builtIn(ExtractorDescriptor.ID_BUILTIN_JSON, "sqlConvert.extractor.builtin.json", ExtractorDescriptor.Kind.BUILTIN_JSON),
+            builtIn(ExtractorDescriptor.ID_BUILTIN_JSON_LINES, "sqlConvert.extractor.builtin.jsonLines", ExtractorDescriptor.Kind.BUILTIN_JSON_LINES),
+            builtIn(ExtractorDescriptor.ID_BUILTIN_MARKDOWN, "sqlConvert.extractor.builtin.markdown", ExtractorDescriptor.Kind.BUILTIN_MARKDOWN),
+            builtIn(ExtractorDescriptor.ID_BUILTIN_HTML, "sqlConvert.extractor.builtin.html", ExtractorDescriptor.Kind.BUILTIN_HTML),
+            builtIn(ExtractorDescriptor.ID_BUILTIN_XML, "sqlConvert.extractor.builtin.xml", ExtractorDescriptor.Kind.BUILTIN_XML),
+            builtIn(ExtractorDescriptor.ID_BUILTIN_PRETTY, "sqlConvert.extractor.builtin.pretty", ExtractorDescriptor.Kind.BUILTIN_PRETTY),
+            builtIn(ExtractorDescriptor.ID_BUILTIN_ONE_ROW, "sqlConvert.extractor.builtin.oneRow", ExtractorDescriptor.Kind.BUILTIN_ONE_ROW)
+        );
+    }
+
+    private static @NotNull ExtractorDescriptor builtIn(@NotNull String id,
+                                                        @NotNull String bundleKey,
+                                                        @NotNull ExtractorDescriptor.Kind kind) {
+        return new ExtractorDescriptor(
+            id,
+            MybatisXBundle.message(bundleKey),
+            kind,
+            ExtractorDescriptor.Source.BUILTIN,
+            null, null, true, null
         );
     }
 

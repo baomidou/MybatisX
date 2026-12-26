@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.sqlconvert.db;
 
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.TableKeyInfo;
 import com.intellij.openapi.project.Project;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -108,7 +109,33 @@ public interface SqlExecutionBridge {
                                @NotNull List<List<Object>> rawRows,
                                @Nullable String inferredTableName,
                                @Nullable String inferredSchemaName,
-                               @Nullable String dialectId) {
+                               @Nullable String dialectId,
+                               @NotNull List<TableKeyInfo> tableKeys) {
+
+        public SqlExecutionOutcome(boolean success,
+                                   boolean hasResultSet,
+                                   @NotNull List<String> columnNames,
+                                   @NotNull List<String> columnTypes,
+                                   @NotNull List<List<String>> rows,
+                                   boolean truncated,
+                                   int affectedRows,
+                                   long durationMs,
+                                   @Nullable String errorMessage,
+                                   @NotNull List<Integer> columnJdbcTypes,
+                                   @NotNull List<String> columnTableNames,
+                                   @NotNull List<Boolean> columnComputed,
+                                   @NotNull List<Boolean> columnGenerated,
+                                   @NotNull List<List<Object>> rawRows,
+                                   @Nullable String inferredTableName,
+                                   @Nullable String inferredSchemaName,
+                                   @Nullable String dialectId) {
+            this(
+                success, hasResultSet, columnNames, columnTypes, rows,
+                truncated, affectedRows, durationMs, errorMessage,
+                columnJdbcTypes, columnTableNames, columnComputed, columnGenerated, rawRows,
+                inferredTableName, inferredSchemaName, dialectId, List.of()
+            );
+        }
 
         public SqlExecutionOutcome(boolean success,
                                    boolean hasResultSet,
@@ -123,7 +150,7 @@ public interface SqlExecutionBridge {
                 success, hasResultSet, columnNames, columnTypes, rows,
                 truncated, affectedRows, durationMs, errorMessage,
                 List.of(), List.of(), List.of(), List.of(), List.of(),
-                null, null, null
+                null, null, null, List.of()
             );
         }
 
@@ -148,10 +175,31 @@ public interface SqlExecutionBridge {
                                                         @Nullable String inferredTableName,
                                                         @Nullable String inferredSchemaName,
                                                         @Nullable String dialectId) {
+            return resultSetRich(
+                columnNames, columnTypes, rows, truncated, durationMs,
+                columnJdbcTypes, columnTableNames, columnComputed, columnGenerated, rawRows,
+                inferredTableName, inferredSchemaName, dialectId, List.of()
+            );
+        }
+
+        public static SqlExecutionOutcome resultSetRich(@NotNull List<String> columnNames,
+                                                        @NotNull List<String> columnTypes,
+                                                        @NotNull List<List<String>> rows,
+                                                        boolean truncated,
+                                                        long durationMs,
+                                                        @NotNull List<Integer> columnJdbcTypes,
+                                                        @NotNull List<String> columnTableNames,
+                                                        @NotNull List<Boolean> columnComputed,
+                                                        @NotNull List<Boolean> columnGenerated,
+                                                        @NotNull List<List<Object>> rawRows,
+                                                        @Nullable String inferredTableName,
+                                                        @Nullable String inferredSchemaName,
+                                                        @Nullable String dialectId,
+                                                        @NotNull List<TableKeyInfo> tableKeys) {
             return new SqlExecutionOutcome(
                 true, true, columnNames, columnTypes, rows, truncated, -1, durationMs, null,
                 columnJdbcTypes, columnTableNames, columnComputed, columnGenerated, rawRows,
-                inferredTableName, inferredSchemaName, dialectId
+                inferredTableName, inferredSchemaName, dialectId, List.copyOf(tableKeys)
             );
         }
 
