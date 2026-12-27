@@ -90,6 +90,8 @@ public final class DBeaverDataSourceExporter {
             case OCEANBASE -> new DriverRef("mysql", "oceanbase");
             case TIDB -> new DriverRef("mysql", "tidb");
             case DORIS, STARROCKS -> new DriverRef("mysql", "mysql8");
+            case DB2 -> new DriverRef("db2", "db2_jdbc");
+            case H2 -> new DriverRef("h2", "h2_embedded");
             case CUSTOM -> new DriverRef("generic", "generic");
         };
     }
