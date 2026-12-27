@@ -11,6 +11,18 @@ import java.util.Map;
  * Metadata for a single variable discovered in a MyBatis XML statement.
  */
 public final class SqlVariableSpec {
+    public static final int DEFAULT_LIMIT_SAMPLE_VALUE = 200;
+
+    /**
+     * Semantic role of a variable when used directly inside SQL pagination clauses
+     * ({@code LIMIT}, {@code OFFSET}, {@code FETCH FIRST/NEXT}).
+     */
+    public enum PaginationRole {
+        NONE,
+        OFFSET,
+        LIMIT
+    }
+
     private final String name;
     private final SqlVariableType type;
     private final boolean required;
@@ -19,6 +31,7 @@ public final class SqlVariableSpec {
     private final Map<String, SqlVariableType> collectionItemFields;
     private final @Nullable String jdbcTypeHint;
     private final @Nullable String javaTypeHint;
+    private final PaginationRole paginationRole;
 
     public SqlVariableSpec(@NotNull String name,
                            @NotNull SqlVariableType type,
@@ -28,6 +41,18 @@ public final class SqlVariableSpec {
                            @Nullable Map<String, SqlVariableType> collectionItemFields,
                            @Nullable String jdbcTypeHint,
                            @Nullable String javaTypeHint) {
+        this(name, type, required, rawPlaceholder, collectionElementType, collectionItemFields, jdbcTypeHint, javaTypeHint, PaginationRole.NONE);
+    }
+
+    public SqlVariableSpec(@NotNull String name,
+                           @NotNull SqlVariableType type,
+                           boolean required,
+                           boolean rawPlaceholder,
+                           @Nullable SqlVariableType collectionElementType,
+                           @Nullable Map<String, SqlVariableType> collectionItemFields,
+                           @Nullable String jdbcTypeHint,
+                           @Nullable String javaTypeHint,
+                           @Nullable PaginationRole paginationRole) {
         this.name = name;
         this.type = type;
         this.required = required;
@@ -38,6 +63,7 @@ public final class SqlVariableSpec {
             : Collections.unmodifiableMap(new LinkedHashMap<>(collectionItemFields));
         this.jdbcTypeHint = jdbcTypeHint;
         this.javaTypeHint = javaTypeHint;
+        this.paginationRole = paginationRole != null ? paginationRole : PaginationRole.NONE;
     }
 
     public @NotNull String getName() {
@@ -72,11 +98,38 @@ public final class SqlVariableSpec {
         return javaTypeHint;
     }
 
+    public @NotNull PaginationRole getPaginationRole() {
+        return paginationRole;
+    }
+
+    public static int resolveEffectiveLimitDefault(int maxRows) {
+        return maxRows > 0 ? maxRows : DEFAULT_LIMIT_SAMPLE_VALUE;
+    }
+
     /**
      * Generates a friendly default value matching this variable's inferred type and structure
      * (including JSON array templates for object collections used in {@code <foreach>}).
      */
     public @NotNull String buildDefaultSampleValue() {
+        return buildDefaultSampleValue(DEFAULT_LIMIT_SAMPLE_VALUE);
+    }
+
+    /**
+     * Generates a friendly default value matching this variable's inferred type, structure,
+     * and pagination role (defaulting offsets to {@code 0} for the first page and limit counts
+     * to {@code defaultMaxRows} when positive).
+     */
+    public @NotNull String buildDefaultSampleValue(int defaultMaxRows) {
+        if (paginationRole == PaginationRole.OFFSET
+            && type != SqlVariableType.COLLECTION
+            && type != SqlVariableType.BOOLEAN) {
+            return "0";
+        }
+        if (paginationRole == PaginationRole.LIMIT
+            && type != SqlVariableType.COLLECTION
+            && type != SqlVariableType.BOOLEAN) {
+            return String.valueOf(resolveEffectiveLimitDefault(defaultMaxRows));
+        }
         if (type == SqlVariableType.COLLECTION) {
             if (!collectionItemFields.isEmpty()) {
                 StringBuilder sb = new StringBuilder();

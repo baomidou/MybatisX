@@ -278,4 +278,153 @@ public class MybatisXmlSqlConverterTest {
         assertEquals(SqlFormatStyle.COMPACT, SqlFormatStyle.fromName("compact", SqlFormatStyle.DEFAULT));
         assertEquals(SqlFormatStyle.DEFAULT, SqlFormatStyle.fromName("unknown", SqlFormatStyle.DEFAULT));
     }
+
+    @Test
+    public void testPaginationLimitAndOffsetDefaultValues() {
+        // 1. Single-arg LIMIT #{count} -> defaults to top maxRows (e.g. 100), unlimited (0) falls back to 200
+        String singleLimitXml = """
+            SELECT epc, tag_uid AS tagUid
+            FROM mrc_asset_tag
+            WHERE deleted = 0
+              AND item_code = #{skuCode}
+            ORDER BY id DESC
+            LIMIT #{count}
+            """;
+        SqlStatementSource singleSrc = source("select", singleLimitXml, Map.of());
+        List<SqlVariableSpec> singleSpecs = SqlVariableExtractor.extract(singleSrc);
+        assertEquals(2, singleSpecs.size());
+        SqlVariableSpec countSpec = singleSpecs.get(1);
+        assertEquals("count", countSpec.getName());
+        assertEquals(SqlVariableType.NUMBER, countSpec.getType());
+        assertEquals(SqlVariableSpec.PaginationRole.LIMIT, countSpec.getPaginationRole());
+        assertEquals("100", countSpec.buildDefaultSampleValue(100));
+        assertEquals("500", countSpec.buildDefaultSampleValue(500));
+        assertEquals("200", countSpec.buildDefaultSampleValue(0));
+
+        Map<String, SqlVariableValue> singleVals = SqlVariableExtractor.buildInitialValues(singleSpecs, null, 100);
+        SqlConversionResult singleRes = MybatisXmlSqlConverter.convert(singleSrc, singleSpecs, singleVals, false, null, "mysql");
+        assertTrue(singleRes.getExecutableSql().contains("LIMIT 100"));
+
+        // 2. Two-arg MySQL LIMIT #{offset}, #{pageSize} -> first page (offset=0), count=maxRows (100)
+        String twoArgXml = """
+            SELECT id, name FROM t_user
+            WHERE status = #{status}
+            ORDER BY id DESC
+            LIMIT #{offset}, #{pageSize}
+            """;
+        SqlStatementSource twoArgSrc = source("select", twoArgXml, Map.of());
+        List<SqlVariableSpec> twoArgSpecs = SqlVariableExtractor.extract(twoArgSrc);
+        assertEquals(SqlVariableSpec.PaginationRole.OFFSET, twoArgSpecs.get(1).getPaginationRole());
+        assertEquals(SqlVariableSpec.PaginationRole.LIMIT, twoArgSpecs.get(2).getPaginationRole());
+        Map<String, SqlVariableValue> twoArgVals = SqlVariableExtractor.buildInitialValues(twoArgSpecs, null, 100);
+        assertEquals("0", twoArgVals.get("offset").getRawText());
+        assertEquals("100", twoArgVals.get("pageSize").getRawText());
+        SqlConversionResult twoArgRes = MybatisXmlSqlConverter.convert(twoArgSrc, twoArgSpecs, twoArgVals, false, null, "mysql");
+        assertTrue(twoArgRes.getExecutableSql().contains("LIMIT 0, 100"));
+
+        // 3. LIMIT #{limit} OFFSET #{offset} (PostgreSQL / MySQL)
+        String limitOffsetXml = "SELECT id FROM t_user ORDER BY id LIMIT #{limit} OFFSET #{offset}";
+        SqlStatementSource loSrc = source("select", limitOffsetXml, Map.of());
+        List<SqlVariableSpec> loSpecs = SqlVariableExtractor.extract(loSrc);
+        Map<String, SqlVariableValue> loVals = SqlVariableExtractor.buildInitialValues(loSpecs, null, 100);
+        assertEquals("100", loVals.get("limit").getRawText());
+        assertEquals("0", loVals.get("offset").getRawText());
+        SqlConversionResult loRes = MybatisXmlSqlConverter.convert(loSrc, loSpecs, loVals, false, null, "postgresql");
+        assertTrue(loRes.getExecutableSql().contains("LIMIT 100 OFFSET 0"));
+
+        // 4. Standard SQL OFFSET #{offset} ROWS FETCH NEXT #{size} ROWS ONLY
+        String fetchXml = "SELECT id FROM t_user ORDER BY id OFFSET #{offset} ROWS FETCH NEXT #{size} ROWS ONLY";
+        SqlStatementSource fetchSrc = source("select", fetchXml, Map.of());
+        List<SqlVariableSpec> fetchSpecs = SqlVariableExtractor.extract(fetchSrc);
+        Map<String, SqlVariableValue> fetchVals = SqlVariableExtractor.buildInitialValues(fetchSpecs, null, 100);
+        assertEquals("0", fetchVals.get("offset").getRawText());
+        assertEquals("100", fetchVals.get("size").getRawText());
+        SqlConversionResult fetchRes = MybatisXmlSqlConverter.convert(fetchSrc, fetchSpecs, fetchVals, false, null, "postgresql");
+        assertTrue(fetchRes.getExecutableSql().contains("OFFSET 0 ROWS FETCH NEXT 100 ROWS ONLY"));
+    }
+
+    @Test
+    public void testPaginationWithDynamicXmlBindArithmeticAndFalsePositiveGuards() {
+        // 1. Dynamic <if> splitting LIMIT offset and count + OGNL `!= ''` check should still stay NUMBER
+        String dynamicXml = """
+            SELECT id FROM t_user
+            <if test="limit != null and limit != ''">
+                LIMIT
+                <if test="offset != null">#{offset},</if>
+                #{limit}
+            </if>
+            """;
+        SqlStatementSource dynSrc = source("select", dynamicXml, Map.of());
+        List<SqlVariableSpec> dynSpecs = SqlVariableExtractor.extract(dynSrc);
+        Map<String, SqlVariableValue> dynVals = SqlVariableExtractor.buildInitialValues(dynSpecs, null, 100);
+        assertEquals(SqlVariableType.NUMBER, dynVals.get("limit").getType());
+        assertEquals("100", dynVals.get("limit").getRawText());
+        assertEquals("0", dynVals.get("offset").getRawText());
+        SqlConversionResult dynRes = MybatisXmlSqlConverter.convert(dynSrc, dynSpecs, dynVals, false, null, "mysql");
+        assertTrue(dynRes.getExecutableSql().contains("LIMIT 0, 100"));
+
+        // 2. <choose> with different LIMIT forms + <include> fragment
+        String chooseXml = """
+            SELECT id FROM t_user
+            <choose>
+                <when test="offset != null">LIMIT #{offset}, #{size}</when>
+                <otherwise><include refid="defaultLimit"/></otherwise>
+            </choose>
+            """;
+        SqlStatementSource chooseSrc = source("select", chooseXml, Map.of("defaultLimit", "LIMIT #{fallbackSize}"));
+        List<SqlVariableSpec> chooseSpecs = SqlVariableExtractor.extract(chooseSrc);
+        Map<String, SqlVariableValue> chooseVals = SqlVariableExtractor.buildInitialValues(chooseSpecs, null, 100);
+        assertEquals("0", chooseVals.get("offset").getRawText());
+        assertEquals("100", chooseVals.get("size").getRawText());
+        assertEquals("100", chooseVals.get("fallbackSize").getRawText());
+
+        // 3. <bind name="offset" value="(pageNum - 1) * pageSize"/> + LIMIT #{offset}, #{pageSize} -> first page (pageNum=1 -> offset=0)
+        String bindXml = """
+            <bind name="offset" value="(pageNum - 1) * pageSize"/>
+            SELECT id FROM t_user ORDER BY id LIMIT #{offset}, #{pageSize}
+            """;
+        SqlStatementSource bindSrc = source("select", bindXml, Map.of());
+        List<SqlVariableSpec> bindSpecs = SqlVariableExtractor.extract(bindSrc);
+        Map<String, SqlVariableValue> bindVals = SqlVariableExtractor.buildInitialValues(bindSpecs, null, 100);
+        assertEquals("1", bindVals.get("pageNum").getRawText());
+        assertEquals("100", bindVals.get("pageSize").getRawText());
+        SqlConversionResult bindRes = MybatisXmlSqlConverter.convert(bindSrc, bindSpecs, bindVals, false, null, "mysql");
+        assertTrue(bindRes.getExecutableSql().contains("LIMIT 0, 100"));
+
+        // 4. Inline arithmetic LIMIT (#{pageNo} - 1) * #{size}, #{size} -> pageNo must remain 1 (first page), not 0!
+        String arithXml = "SELECT id FROM t_user ORDER BY id LIMIT (#{pageNo} - 1) * #{size}, #{size}";
+        SqlStatementSource arithSrc = source("select", arithXml, Map.of());
+        List<SqlVariableSpec> arithSpecs = SqlVariableExtractor.extract(arithSrc);
+        Map<String, SqlVariableValue> arithVals = SqlVariableExtractor.buildInitialValues(arithSpecs, null, 100);
+        assertEquals("1", arithVals.get("pageNo").getRawText());
+        assertEquals("100", arithVals.get("size").getRawText());
+        SqlConversionResult arithRes = MybatisXmlSqlConverter.convert(arithSrc, arithSpecs, arithVals, false, null, "mysql");
+        assertTrue(arithRes.getExecutableSql().contains("LIMIT (1 - 1) * 100, 100"));
+
+        // 5. Raw placeholders ${offset}, ${limit}
+        String rawXml = "SELECT id FROM t_user LIMIT ${offset}, ${limit}";
+        SqlStatementSource rawSrc = source("select", rawXml, Map.of());
+        List<SqlVariableSpec> rawSpecs = SqlVariableExtractor.extract(rawSrc);
+        Map<String, SqlVariableValue> rawVals = SqlVariableExtractor.buildInitialValues(rawSpecs, null, 100);
+        assertEquals("0", rawVals.get("offset").getRawText());
+        assertEquals("100", rawVals.get("limit").getRawText());
+
+        // 6. False-positive guards: column names `limit`/`offset`, string literals, and SQL comments
+        String nonPagingXml = """
+            SELECT id, t.limit, offset FROM t_quota t
+            WHERE t.limit = #{limitVal,jdbcType=NUMERIC}
+              AND offset >= #{offsetVal,jdbcType=NUMERIC}
+              AND note = 'LIMIT #{ignoredNote}'
+              -- LIMIT #{commentedLimit}
+            """;
+        SqlStatementSource guardSrc = source("select", nonPagingXml, Map.of());
+        List<SqlVariableSpec> guardSpecs = SqlVariableExtractor.extract(guardSrc);
+        for (SqlVariableSpec spec : guardSpecs) {
+            assertEquals("Must not misclassify non-pagination variable: " + spec.getName(),
+                SqlVariableSpec.PaginationRole.NONE, spec.getPaginationRole());
+        }
+        Map<String, SqlVariableValue> guardVals = SqlVariableExtractor.buildInitialValues(guardSpecs, null, 100);
+        assertEquals("1", guardVals.get("limitVal").getRawText());
+        assertEquals("1", guardVals.get("offsetVal").getRawText());
+    }
 }

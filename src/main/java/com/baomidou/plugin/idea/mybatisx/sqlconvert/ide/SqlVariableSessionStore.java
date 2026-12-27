@@ -16,6 +16,8 @@ import java.util.Map;
  */
 public final class SqlVariableSessionStore {
 
+    public static final int DEFAULT_MAX_ROWS = 200;
+
     private static final int MAX_CACHED_STATEMENTS = 100;
     private static final String KEY_LAST_DATA_SOURCE = "mybatisx.sqlConvert.lastDataSourceId";
     private static final String KEY_LAST_SCHEMA = "mybatisx.sqlConvert.lastSchemaKey";
@@ -129,11 +131,11 @@ public final class SqlVariableSessionStore {
     }
 
     public static int getMaxRows(@NotNull Project project) {
-        return PropertiesComponent.getInstance(project).getInt(KEY_MAX_ROWS, 200);
+        return PropertiesComponent.getInstance(project).getInt(KEY_MAX_ROWS, DEFAULT_MAX_ROWS);
     }
 
     public static void setMaxRows(@NotNull Project project, int maxRows) {
-        PropertiesComponent.getInstance(project).setValue(KEY_MAX_ROWS, maxRows, 200);
+        PropertiesComponent.getInstance(project).setValue(KEY_MAX_ROWS, maxRows, DEFAULT_MAX_ROWS);
     }
 
     public static @Nullable String getLastExportDir(@NotNull Project project) {

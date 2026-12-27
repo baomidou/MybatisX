@@ -241,6 +241,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     private @Nullable ActionLink configureDsLink;
     private @Nullable JBLabel shortcutHintLabel;
     private boolean updatingDataSourceCombos;
+    private int lastAppliedLimitDefault;
     private final java.util.Set<String> autoSyncedDsIds = new java.util.HashSet<>();
     private @Nullable XmlDataSourceContext dataSourceContext;
     private @Nullable DataSourceRanker.RankResult lastRankResult;
@@ -298,8 +299,10 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         this.dialectRegistry = resolvedFormatter.getFacade().getDialectRegistry();
 
         this.variableSpecs = SqlVariableExtractor.extract(source);
+        int initialMaxRows = SqlVariableSessionStore.getMaxRows(project);
+        this.lastAppliedLimitDefault = SqlVariableSpec.resolveEffectiveLimitDefault(initialMaxRows);
         Map<String, SqlVariableValue> previous = SqlVariableSessionStore.loadVariables(project, source.getStatementKey());
-        this.variableValues = SqlVariableExtractor.buildInitialValues(variableSpecs, previous);
+        this.variableValues = SqlVariableExtractor.buildInitialValues(variableSpecs, previous, initialMaxRows);
 
         this.regenerateDebounceTimer = new Timer(45, e -> regenerateSql(false));
         this.regenerateDebounceTimer.setRepeats(false);
@@ -602,6 +605,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             Integer chosen = (Integer) maxRowsCombo.getSelectedItem();
             if (chosen != null) {
                 SqlVariableSessionStore.setMaxRows(project, chosen);
+                syncLimitVariablesWithMaxRows(chosen);
             }
         });
         selectors.add(maxRowsCombo);
@@ -1247,14 +1251,58 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         regenerateSql(true);
     }
 
+    private int resolveCurrentMaxRows() {
+        if (maxRowsCombo != null) {
+            Integer selected = (Integer) maxRowsCombo.getSelectedItem();
+            if (selected != null) {
+                return selected;
+            }
+        }
+        return SqlVariableSessionStore.getMaxRows(project);
+    }
+
+    private void syncLimitVariablesWithMaxRows(int chosenMaxRows) {
+        if (chosenMaxRows <= 0) {
+            return;
+        }
+        String previousDefault = String.valueOf(lastAppliedLimitDefault);
+        String nextDefault = String.valueOf(chosenMaxRows);
+        lastAppliedLimitDefault = chosenMaxRows;
+        if (previousDefault.equals(nextDefault)) {
+            return;
+        }
+        stopCellEditing();
+        boolean updated = false;
+        for (SqlVariableSpec spec : variableSpecs) {
+            if (spec.getPaginationRole() != SqlVariableSpec.PaginationRole.LIMIT) {
+                continue;
+            }
+            SqlVariableValue val = variableValues.get(spec.getName());
+            if (val != null && previousDefault.equals(val.getRawText().trim())) {
+                val.setRawText(nextDefault);
+                updated = true;
+            }
+        }
+        if (updated) {
+            variableTableModel.fireTableDataChanged();
+            if (!manuallyEdited) {
+                regenerateSql(true);
+            } else {
+                SqlVariableSessionStore.saveVariables(project, source.getStatementKey(), variableValues);
+            }
+        }
+    }
+
     private void fillSampleValues() {
         stopCellEditing();
+        int currentMaxRows = resolveCurrentMaxRows();
+        lastAppliedLimitDefault = SqlVariableSpec.resolveEffectiveLimitDefault(currentMaxRows);
         for (SqlVariableSpec spec : variableSpecs) {
             SqlVariableValue val = variableValues.get(spec.getName());
             if (val != null) {
                 val.setEnabled(true);
                 val.setType(spec.getType());
-                val.setRawText(spec.buildDefaultSampleValue());
+                val.setRawText(spec.buildDefaultSampleValue(currentMaxRows));
             }
         }
         variableTableModel.fireTableDataChanged();

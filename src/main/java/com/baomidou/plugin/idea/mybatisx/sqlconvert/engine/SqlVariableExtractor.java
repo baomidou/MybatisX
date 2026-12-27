@@ -50,6 +50,14 @@ public final class SqlVariableExtractor {
         "size", "length", "isEmpty", "empty", "keys", "values", "entrySet"
     );
 
+    private static final Set<String> PAGINATION_END_KEYWORDS = Set.of(
+        "SELECT", "FROM", "WHERE", "AND", "OR", "NOT", "IN", "IS", "AS", "ON", "BY",
+        "ORDER", "GROUP", "HAVING", "UNION", "EXCEPT", "INTERSECT", "FOR", "INTO", "LOCK",
+        "LIMIT", "OFFSET", "FETCH", "FIRST", "NEXT", "ROW", "ROWS", "ONLY", "WITH", "TIES",
+        "SET", "VALUES", "JOIN", "LEFT", "RIGHT", "INNER", "OUTER", "CROSS",
+        "END", "ELSE", "THEN", "WHEN", "CASE", "LIKE", "BETWEEN", "EXISTS", "RETURNING", "OPTION"
+    );
+
     private SqlVariableExtractor() {
     }
 
@@ -60,7 +68,7 @@ public final class SqlVariableExtractor {
             return List.of();
         }
         Collector collector = new Collector(source);
-        collector.walk(scan.getNodes(), false, new ScopeFrame(null, null, null, null), new HashSet<>());
+        collector.extract(scan.getNodes());
         return collector.buildSpecs();
     }
 
@@ -71,6 +79,19 @@ public final class SqlVariableExtractor {
     public static @NotNull Map<String, SqlVariableValue> buildInitialValues(
         @NotNull List<SqlVariableSpec> specs,
         @Nullable Map<String, SqlVariableValue> previousValues
+    ) {
+        return buildInitialValues(specs, previousValues, SqlVariableSpec.DEFAULT_LIMIT_SAMPLE_VALUE);
+    }
+
+    /**
+     * Builds initial {@link SqlVariableValue} entries for a dialog session, restoring any saved
+     * values from {@code previousValues} where available and using {@code defaultMaxRows} as the
+     * default sample value for SQL pagination {@code LIMIT}/{@code FETCH} count variables.
+     */
+    public static @NotNull Map<String, SqlVariableValue> buildInitialValues(
+        @NotNull List<SqlVariableSpec> specs,
+        @Nullable Map<String, SqlVariableValue> previousValues,
+        int defaultMaxRows
     ) {
         Map<String, SqlVariableValue> result = new LinkedHashMap<>();
         boolean manyVariables = specs.size() > 5;
@@ -93,7 +114,7 @@ public final class SqlVariableExtractor {
             } else {
                 enabled = false;
             }
-            result.put(spec.getName(), new SqlVariableValue(enabled, spec.getType(), spec.buildDefaultSampleValue()));
+            result.put(spec.getName(), new SqlVariableValue(enabled, spec.getType(), spec.buildDefaultSampleValue(defaultMaxRows)));
         }
         return result;
     }
@@ -302,11 +323,13 @@ public final class SqlVariableExtractor {
         @Nullable SqlVariableType jdbcInferredType;
         @Nullable SqlVariableType javaInferredType;
         @Nullable SqlVariableType ognlInferredType;
+        @Nullable SqlVariableType sqlContextInferredType;
         @Nullable SqlVariableType explicitCollectionType;
         @Nullable SqlVariableType collectionElementType;
         final Map<String, SqlVariableType> collectionItemFields = new LinkedHashMap<>();
         @Nullable String jdbcTypeHint;
         @Nullable String javaTypeHint;
+        SqlVariableSpec.PaginationRole paginationRole = SqlVariableSpec.PaginationRole.NONE;
 
         MutableSpec(String name) {
             this.name = name;
@@ -325,6 +348,9 @@ public final class SqlVariableExtractor {
             if (javaInferredType != null) {
                 return javaInferredType;
             }
+            if (sqlContextInferredType != null) {
+                return sqlContextInferredType;
+            }
             if (ognlInferredType != null) {
                 return ognlInferredType;
             }
@@ -341,25 +367,38 @@ public final class SqlVariableExtractor {
             this.source = source;
         }
 
+        void extract(@NotNull List<MybatisXmlNode> nodes) {
+            PaginationClauseTracker tracker = new PaginationClauseTracker(this);
+            walk(nodes, false, new ScopeFrame(null, null, null, null), new HashSet<>(), tracker);
+            tracker.finish();
+        }
+
         void walk(@NotNull List<MybatisXmlNode> nodes,
                   boolean insideConditional,
                   @NotNull ScopeFrame scope,
-                  @NotNull Set<String> activeIncludes) {
+                  @NotNull Set<String> activeIncludes,
+                  @NotNull PaginationClauseTracker paginationTracker) {
             for (MybatisXmlNode node : nodes) {
                 switch (node.getKind()) {
-                    case TEXT, RAW_OUTSIDE -> scanPlaceholders(node.getRawText(), insideConditional, scope);
+                    case TEXT, RAW_OUTSIDE -> {
+                        scanPlaceholders(node.getRawText(), insideConditional, scope);
+                        paginationTracker.scan(node.getRawText(), scope);
+                    }
                     case CDATA_SECTION -> {
                         String raw = node.getRawText();
                         int start = raw.startsWith("<![CDATA[") ? 9 : 0;
                         int end = raw.endsWith("]]>") ? raw.length() - 3 : raw.length();
                         if (end > start) {
-                            scanPlaceholders(raw.substring(start, end), insideConditional, scope);
+                            String cdataBody = raw.substring(start, end);
+                            scanPlaceholders(cdataBody, insideConditional, scope);
+                            paginationTracker.scan(cdataBody, scope);
                         }
                     }
                     case XML_COMMENT -> {
                         // Comments do not declare runtime variables
                     }
-                    case DYNAMIC_ELEMENT, STATEMENT_ELEMENT -> handleElement(node, insideConditional, scope, activeIncludes);
+                    case DYNAMIC_ELEMENT, STATEMENT_ELEMENT ->
+                        handleElement(node, insideConditional, scope, activeIncludes, paginationTracker);
                 }
             }
         }
@@ -367,7 +406,8 @@ public final class SqlVariableExtractor {
         private void handleElement(@NotNull MybatisXmlNode node,
                                    boolean insideConditional,
                                    @NotNull ScopeFrame scope,
-                                   @NotNull Set<String> activeIncludes) {
+                                   @NotNull Set<String> activeIncludes,
+                                   @NotNull PaginationClauseTracker paginationTracker) {
             String tag = node.getTagName() == null ? "" : node.getTagName().toLowerCase(Locale.ROOT);
             String openTag = node.getOpenTag();
             switch (tag) {
@@ -383,7 +423,7 @@ public final class SqlVariableExtractor {
                                     String expanded = applyIncludeProperties(resolved.get(), props);
                                     MybatisXmlScanner.ScanResult incScan = scanner.scanSqlFragment(expanded);
                                     if (incScan.isValid()) {
-                                        walk(incScan.getNodes(), insideConditional, scope, activeIncludes);
+                                        walk(incScan.getNodes(), insideConditional, scope, activeIncludes, paginationTracker);
                                     }
                                 }
                             } finally {
@@ -392,14 +432,26 @@ public final class SqlVariableExtractor {
                         }
                     }
                 }
+                case "choose" -> {
+                    PaginationClauseTracker base = paginationTracker.copy();
+                    for (MybatisXmlNode child : node.getChildren()) {
+                        String childTag = child.getTagName() == null ? "" : child.getTagName().toLowerCase(Locale.ROOT);
+                        if ("when".equals(childTag) || "otherwise".equals(childTag)) {
+                            PaginationClauseTracker branch = base.copy();
+                            handleElement(child, true, scope, activeIncludes, branch);
+                            branch.finish();
+                        }
+                    }
+                    paginationTracker.resetToNone();
+                }
                 case "if", "when" -> {
                     String test = readXmlAttribute(openTag, "test");
                     if (test != null && !test.isBlank()) {
                         scanOgnlExpression(test, scope);
                     }
-                    walk(node.getChildren(), true, scope, activeIncludes);
+                    walk(node.getChildren(), true, scope, activeIncludes, paginationTracker);
                 }
-                case "otherwise" -> walk(node.getChildren(), true, scope, activeIncludes);
+                case "otherwise" -> walk(node.getChildren(), true, scope, activeIncludes, paginationTracker);
                 case "bind" -> {
                     String name = readXmlAttribute(openTag, "name");
                     String value = readXmlAttribute(openTag, "value");
@@ -436,12 +488,12 @@ public final class SqlVariableExtractor {
                         item == null || item.isBlank() ? null : item.trim(),
                         index == null || index.isBlank() ? null : index.trim()
                     );
-                    walk(node.getChildren(), insideConditional, childScope, activeIncludes);
+                    walk(node.getChildren(), insideConditional, childScope, activeIncludes, paginationTracker);
                 }
                 case "selectkey" -> {
                     // Skip <selectKey> when extracting main statement variables
                 }
-                default -> walk(node.getChildren(), insideConditional, scope, activeIncludes);
+                default -> walk(node.getChildren(), insideConditional, scope, activeIncludes, paginationTracker);
             }
         }
 
@@ -573,7 +625,8 @@ public final class SqlVariableExtractor {
                     return SqlVariableType.NUMBER;
                 }
             }
-            if (after.startsWith(">") || after.startsWith("<")) {
+            if (after.startsWith(">") || after.startsWith("<")
+                || after.startsWith("-") || after.startsWith("*") || after.startsWith("/")) {
                 return SqlVariableType.NUMBER;
             }
             return null;
@@ -654,6 +707,26 @@ public final class SqlVariableExtractor {
             });
         }
 
+        private void markPaginationNumericHint(@NotNull String varPath) {
+            MutableSpec spec = specs.get(varPath);
+            if (spec != null && spec.sqlContextInferredType == null) {
+                spec.sqlContextInferredType = SqlVariableType.NUMBER;
+            }
+        }
+
+        private void markPaginationRole(@NotNull String varPath, @NotNull SqlVariableSpec.PaginationRole role) {
+            MutableSpec spec = specs.get(varPath);
+            if (spec == null) {
+                return;
+            }
+            if (spec.sqlContextInferredType == null) {
+                spec.sqlContextInferredType = SqlVariableType.NUMBER;
+            }
+            if (role != SqlVariableSpec.PaginationRole.NONE && spec.paginationRole == SqlVariableSpec.PaginationRole.NONE) {
+                spec.paginationRole = role;
+            }
+        }
+
         private @NotNull List<SqlVariableSpec> buildSpecs() {
             // Suppress pure parent-container variables (e.g. "user" from `<if test="user != null">`)
             // when child paths like "user.name" exist and "user" is not directly used in #{user}/${user}/<foreach>.
@@ -679,7 +752,8 @@ public final class SqlVariableExtractor {
                     ms.collectionElementType,
                     ms.collectionItemFields,
                     ms.jdbcTypeHint,
-                    ms.javaTypeHint
+                    ms.javaTypeHint,
+                    ms.paginationRole
                 ));
             }
             return result;
@@ -702,6 +776,396 @@ public final class SqlVariableExtractor {
                 cut = bracket;
             }
             return cut >= 0 ? path.substring(0, cut) : path;
+        }
+    }
+
+    /**
+     * Lightweight SQL pagination clause tracker that recognizes {@code LIMIT #{count}},
+     * {@code LIMIT #{offset}, #{count}}, {@code LIMIT #{count} OFFSET #{offset}},
+     * and {@code OFFSET #{offset} ROWS FETCH FIRST/NEXT #{count} ROWS ONLY} across
+     * dynamic XML nodes while ignoring SQL comments, string literals, and column names.
+     */
+    private static final class PaginationClauseTracker {
+        private enum State {
+            NONE,
+            EXPECT_LIMIT_FIRST,
+            EXPECT_LIMIT_SECOND,
+            EXPECT_OFFSET,
+            AFTER_FETCH,
+            EXPECT_FETCH_COUNT
+        }
+
+        private final Collector collector;
+        private State state = State.NONE;
+        private boolean prevTokenWasDot;
+        private int exprParenDepth;
+        private int exprTokenCount;
+        private int exprPlaceholderCount;
+        private @Nullable String exprSinglePlaceholder;
+        private boolean exprHasNonPlaceholderToken;
+
+        PaginationClauseTracker(@NotNull Collector collector) {
+            this.collector = collector;
+        }
+
+        PaginationClauseTracker copy() {
+            PaginationClauseTracker clone = new PaginationClauseTracker(this.collector);
+            clone.state = this.state;
+            clone.prevTokenWasDot = this.prevTokenWasDot;
+            clone.exprParenDepth = this.exprParenDepth;
+            clone.exprTokenCount = this.exprTokenCount;
+            clone.exprPlaceholderCount = this.exprPlaceholderCount;
+            clone.exprSinglePlaceholder = this.exprSinglePlaceholder;
+            clone.exprHasNonPlaceholderToken = this.exprHasNonPlaceholderToken;
+            return clone;
+        }
+
+        void finish() {
+            flushExpr(false);
+        }
+
+        void resetToNone() {
+            state = State.NONE;
+            clearExpr();
+        }
+
+        private void enterState(@NotNull State next) {
+            state = next;
+            clearExpr();
+        }
+
+        private void clearExpr() {
+            exprParenDepth = 0;
+            exprTokenCount = 0;
+            exprPlaceholderCount = 0;
+            exprSinglePlaceholder = null;
+            exprHasNonPlaceholderToken = false;
+        }
+
+        private boolean isInValueState() {
+            return state == State.EXPECT_LIMIT_FIRST
+                || state == State.EXPECT_LIMIT_SECOND
+                || state == State.EXPECT_OFFSET
+                || state == State.EXPECT_FETCH_COUNT;
+        }
+
+        private boolean isBarePlaceholder() {
+            return exprPlaceholderCount == 1 && !exprHasNonPlaceholderToken && exprSinglePlaceholder != null;
+        }
+
+        private void flushExpr(boolean commaFollowed) {
+            switch (state) {
+                case EXPECT_LIMIT_FIRST -> {
+                    if (commaFollowed) {
+                        if (isBarePlaceholder()) {
+                            collector.markPaginationRole(exprSinglePlaceholder, SqlVariableSpec.PaginationRole.OFFSET);
+                        }
+                        enterState(State.EXPECT_LIMIT_SECOND);
+                    } else {
+                        if (isBarePlaceholder()) {
+                            collector.markPaginationRole(exprSinglePlaceholder, SqlVariableSpec.PaginationRole.LIMIT);
+                        }
+                        resetToNone();
+                    }
+                }
+                case EXPECT_LIMIT_SECOND, EXPECT_FETCH_COUNT -> {
+                    if (isBarePlaceholder()) {
+                        collector.markPaginationRole(exprSinglePlaceholder, SqlVariableSpec.PaginationRole.LIMIT);
+                    }
+                    resetToNone();
+                }
+                case EXPECT_OFFSET -> {
+                    if (isBarePlaceholder()) {
+                        collector.markPaginationRole(exprSinglePlaceholder, SqlVariableSpec.PaginationRole.OFFSET);
+                    }
+                    resetToNone();
+                }
+                case AFTER_FETCH, NONE -> resetToNone();
+            }
+        }
+
+        void scan(@Nullable String text, @NotNull ScopeFrame scope) {
+            if (text == null || text.isEmpty()) {
+                return;
+            }
+            int len = text.length();
+            int i = 0;
+            while (i < len) {
+                char c = text.charAt(i);
+                if (Character.isWhitespace(c)) {
+                    i++;
+                    continue;
+                }
+                // SQL single-line comment: -- ...
+                if (c == '-' && i + 1 < len && text.charAt(i + 1) == '-') {
+                    i += 2;
+                    while (i < len && text.charAt(i) != '\n') {
+                        i++;
+                    }
+                    continue;
+                }
+                // SQL block comment: /* ... */
+                if (c == '/' && i + 1 < len && text.charAt(i + 1) == '*') {
+                    i += 2;
+                    while (i + 1 < len && !(text.charAt(i) == '*' && text.charAt(i + 1) == '/')) {
+                        i++;
+                    }
+                    i = i + 1 < len ? i + 2 : len;
+                    continue;
+                }
+                // MyBatis placeholder: #{...} or ${...}
+                if ((c == '#' || c == '$') && i + 1 < len && text.charAt(i + 1) == '{') {
+                    int close = text.indexOf('}', i + 2);
+                    if (close > i + 2) {
+                        String body = text.substring(i + 2, close);
+                        ParsedPlaceholder parsed = parsePlaceholderBody(body, c == '$');
+                        String varPath = null;
+                        if (parsed != null) {
+                            String path = Collector.normalizeIndexPath(parsed.path());
+                            String root = Collector.rootSegment(path);
+                            if (!scope.isBoundLocal(root)
+                                && !scope.isForeachIndex(root)
+                                && scope.findForeachItemOwner(root) == null) {
+                                varPath = path;
+                            }
+                        }
+                        onPlaceholder(varPath);
+                        i = close + 1;
+                        continue;
+                    }
+                }
+                // Quoted string literal or quoted identifier
+                if (c == '\'' || c == '"' || c == '`') {
+                    char q = c;
+                    i++;
+                    while (i < len) {
+                        char ch = text.charAt(i++);
+                        if (ch == '\\' && q != '`' && i < len) {
+                            i++;
+                        } else if (ch == q) {
+                            if (i < len && text.charAt(i) == q) {
+                                i++;
+                            } else {
+                                break;
+                            }
+                        }
+                    }
+                    onOther();
+                    continue;
+                }
+                // Numeric literal
+                if (Character.isDigit(c)) {
+                    i++;
+                    while (i < len && (Character.isDigit(text.charAt(i)) || text.charAt(i) == '.')) {
+                        i++;
+                    }
+                    onNumber();
+                    continue;
+                }
+                // Identifier or keyword
+                if (Character.isLetter(c) || c == '_') {
+                    int start = i;
+                    i++;
+                    while (i < len && (Character.isLetterOrDigit(text.charAt(i)) || text.charAt(i) == '_')) {
+                        i++;
+                    }
+                    String upper = text.substring(start, i).toUpperCase(Locale.ROOT);
+                    int look = i;
+                    while (look < len && Character.isWhitespace(text.charAt(look))) {
+                        look++;
+                    }
+                    boolean followedByParen = look < len && text.charAt(look) == '(';
+                    onWord(upper, followedByParen);
+                    continue;
+                }
+                // Punctuation & operators
+                switch (c) {
+                    case '(' -> onLParen();
+                    case ')' -> onRParen();
+                    case ',' -> onComma();
+                    case '.' -> onDot();
+                    case '+', '-', '*', '/', '%' -> onArithOp();
+                    default -> onOther();
+                }
+                i++;
+            }
+        }
+
+        private void onPlaceholder(@Nullable String varPath) {
+            prevTokenWasDot = false;
+            if (state == State.AFTER_FETCH) {
+                resetToNone();
+                return;
+            }
+            if (!isInValueState()) {
+                return;
+            }
+            exprTokenCount++;
+            if (varPath != null) {
+                collector.markPaginationNumericHint(varPath);
+                exprPlaceholderCount++;
+                if (exprPlaceholderCount == 1 && !exprHasNonPlaceholderToken) {
+                    exprSinglePlaceholder = varPath;
+                } else {
+                    exprSinglePlaceholder = null;
+                }
+            } else {
+                exprHasNonPlaceholderToken = true;
+                exprSinglePlaceholder = null;
+            }
+        }
+
+        private void onNumber() {
+            prevTokenWasDot = false;
+            if (state == State.AFTER_FETCH) {
+                resetToNone();
+                return;
+            }
+            if (!isInValueState()) {
+                return;
+            }
+            exprTokenCount++;
+            exprHasNonPlaceholderToken = true;
+            exprSinglePlaceholder = null;
+        }
+
+        private void onArithOp() {
+            prevTokenWasDot = false;
+            if (state == State.AFTER_FETCH) {
+                resetToNone();
+                return;
+            }
+            if (!isInValueState()) {
+                return;
+            }
+            exprTokenCount++;
+            exprHasNonPlaceholderToken = true;
+            exprSinglePlaceholder = null;
+        }
+
+        private void onLParen() {
+            prevTokenWasDot = false;
+            if (state == State.AFTER_FETCH) {
+                resetToNone();
+                return;
+            }
+            if (isInValueState()) {
+                exprParenDepth++;
+            }
+        }
+
+        private void onRParen() {
+            prevTokenWasDot = false;
+            if (state == State.AFTER_FETCH) {
+                resetToNone();
+                return;
+            }
+            if (!isInValueState()) {
+                return;
+            }
+            if (exprParenDepth > 0) {
+                exprParenDepth--;
+            } else {
+                flushExpr(false);
+            }
+        }
+
+        private void onComma() {
+            prevTokenWasDot = false;
+            if (state == State.AFTER_FETCH) {
+                resetToNone();
+                return;
+            }
+            if (!isInValueState()) {
+                return;
+            }
+            if (exprParenDepth > 0) {
+                exprHasNonPlaceholderToken = true;
+                exprSinglePlaceholder = null;
+            } else if (state == State.EXPECT_LIMIT_FIRST && exprTokenCount > 0) {
+                flushExpr(true);
+            } else {
+                flushExpr(false);
+            }
+        }
+
+        private void onDot() {
+            if (isInValueState() && exprParenDepth > 0) {
+                exprHasNonPlaceholderToken = true;
+                exprSinglePlaceholder = null;
+                prevTokenWasDot = true;
+                return;
+            }
+            if (state != State.NONE) {
+                flushExpr(false);
+            }
+            prevTokenWasDot = true;
+        }
+
+        private void onOther() {
+            prevTokenWasDot = false;
+            if (state == State.AFTER_FETCH) {
+                resetToNone();
+                return;
+            }
+            if (!isInValueState()) {
+                return;
+            }
+            if (exprParenDepth > 0) {
+                exprHasNonPlaceholderToken = true;
+                exprSinglePlaceholder = null;
+            } else {
+                flushExpr(false);
+            }
+        }
+
+        private void onWord(@NotNull String upper, boolean followedByParen) {
+            if (state == State.NONE) {
+                boolean qualified = prevTokenWasDot;
+                prevTokenWasDot = false;
+                if (!qualified) {
+                    if ("LIMIT".equals(upper)) {
+                        enterState(State.EXPECT_LIMIT_FIRST);
+                    } else if ("OFFSET".equals(upper)) {
+                        enterState(State.EXPECT_OFFSET);
+                    } else if ("FETCH".equals(upper)) {
+                        enterState(State.AFTER_FETCH);
+                    }
+                }
+                return;
+            }
+            if (state == State.AFTER_FETCH) {
+                prevTokenWasDot = false;
+                if ("FIRST".equals(upper) || "NEXT".equals(upper)) {
+                    enterState(State.EXPECT_FETCH_COUNT);
+                } else {
+                    resetToNone();
+                    onWord(upper, followedByParen);
+                }
+                return;
+            }
+            // Value state
+            prevTokenWasDot = false;
+            if (exprParenDepth > 0) {
+                exprTokenCount++;
+                exprHasNonPlaceholderToken = true;
+                exprSinglePlaceholder = null;
+                return;
+            }
+            if (exprTokenCount == 0 && "ALL".equals(upper) && state == State.EXPECT_LIMIT_FIRST) {
+                exprTokenCount++;
+                exprHasNonPlaceholderToken = true;
+                exprSinglePlaceholder = null;
+                return;
+            }
+            if (followedByParen && !PAGINATION_END_KEYWORDS.contains(upper)) {
+                exprTokenCount++;
+                exprHasNonPlaceholderToken = true;
+                exprSinglePlaceholder = null;
+                return;
+            }
+            flushExpr(false);
+            onWord(upper, followedByParen);
         }
     }
 }
