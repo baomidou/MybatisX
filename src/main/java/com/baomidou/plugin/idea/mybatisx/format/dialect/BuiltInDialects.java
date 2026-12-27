@@ -2,6 +2,7 @@ package com.baomidou.plugin.idea.mybatisx.format.dialect;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 
@@ -9,6 +10,12 @@ import java.util.Map;
  * Built-in dialect catalog covering ANSI SQL and mainstream database dialects.
  */
 public final class BuiltInDialects {
+    /**
+     * Built-in dialects exposed directly in Settings dropdowns by default.
+     * Other dialects remain registered internally for backward compatibility with existing configs.
+     */
+    public static final List<String> EXPOSED_DIALECTS = List.of("mysql", "postgresql", "oracle");
+
     private static final Map<String, SqlDialect> DIALECTS = new LinkedHashMap<>();
     private static final Map<String, String> ALIASES = new LinkedHashMap<>();
 

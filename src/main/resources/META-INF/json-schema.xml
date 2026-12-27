@@ -19,5 +19,7 @@
             implementation="com.baomidou.plugin.idea.mybatisx.generate.typemapping.TypeMappingJsonSchemaProviderFactory"/>
         <ProviderFactory
             implementation="com.baomidou.plugin.idea.mybatisx.format.config.SqlFormatJsonSchemaProviderFactory"/>
+        <ProviderFactory
+            implementation="com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRulesJsonSchemaProviderFactory"/>
     </extensions>
 </idea-plugin>

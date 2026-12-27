@@ -1,0 +1,159 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "MyBatisX SQL Validation Rules",
+  "description": "Declarative SQL parsing and semantic validation rule overrides stored in $APP_CONFIG$/mybatisx-sql-validation-rules.json.",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional JSON Schema URI."
+    },
+    "dialects": {
+      "type": "object",
+      "description": "Per-dialect rule overrides keyed by dialect name (\"*\" for all dialects, \"mysql\", \"postgresql\", \"oracle\", or a custom dialect name).",
+      "additionalProperties": {
+        "$ref": "#/definitions/dialectRuleSet"
+      }
+    }
+  },
+  "definitions": {
+    "dialectRuleSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "disabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, clears inherited/built-in validation rules for this dialect before applying entries declared here."
+        },
+        "ignoreIdentifiers": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Unqualified SQL identifiers to ignore during schema column validation (case-insensitive)."
+        },
+        "ignorePropertyNames": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Qualified property/pseudo-column names (e.g. table.rowid) to ignore during schema validation (case-insensitive)."
+        },
+        "excludeIdentifiers": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Identifiers removed from inherited/built-in ignoreIdentifiers."
+        },
+        "excludePropertyNames": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Property names removed from inherited/built-in ignorePropertyNames."
+        },
+        "astRules": {
+          "type": "array",
+          "description": "Druid AST traversal rules for skipping unsupported operators, functions, or AST node classes.",
+          "items": { "$ref": "#/definitions/astRule" }
+        },
+        "functionArgTokenRules": {
+          "type": "array",
+          "description": "Allow keyword-like tokens or regex patterns inside specific SQL function arguments.",
+          "items": { "$ref": "#/definitions/functionArgTokenRule" }
+        },
+        "parserRewrites": {
+          "type": "array",
+          "description": "Pre-parse regex rewrites or skipValidation guards executed before passing SQL to Druid.",
+          "items": { "$ref": "#/definitions/parserRewriteRule" }
+        }
+      }
+    },
+    "astRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node", "action"],
+      "properties": {
+        "node": {
+          "type": "string",
+          "enum": ["binaryOp", "unaryOp", "methodInvoke", "astClass"],
+          "description": "AST node kind to match."
+        },
+        "operator": {
+          "type": "string",
+          "description": "Required when node is binaryOp or unaryOp (e.g. COLLATE)."
+        },
+        "name": {
+          "type": "string",
+          "description": "Required when node is methodInvoke or astClass (supports '*' wildcard)."
+        },
+        "action": {
+          "type": "string",
+          "enum": ["skipRight", "skipLeft", "skipNode", "skipArgs"],
+          "description": "Traversal action to apply when matched."
+        },
+        "disabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, removes a matching inherited/built-in AST rule."
+        }
+      }
+    },
+    "functionArgTokenRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["functions"],
+      "properties": {
+        "functions": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" },
+          "description": "SQL function names this rule applies to (or \"*\" for any function)."
+        },
+        "tokens": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "Explicit argument tokens to ignore (case-insensitive)."
+        },
+        "tokenPattern": {
+          "type": "string",
+          "description": "Case-insensitive regex pattern matching allowed argument tokens."
+        },
+        "disabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, removes a matching inherited/built-in functionArgTokenRule."
+        }
+      }
+    },
+    "parserRewriteRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Optional rule name (used for readability and disabling inherited rules by name)."
+        },
+        "pattern": {
+          "type": "string",
+          "description": "Java regex pattern (CASE_INSENSITIVE | DOTALL) matched before parsing."
+        },
+        "replacement": {
+          "type": "string",
+          "description": "Replacement text when action is replace."
+        },
+        "action": {
+          "type": "string",
+          "enum": ["replace", "skipValidation"],
+          "default": "replace",
+          "description": "replace rewrites matched text; skipValidation skips Druid validation for the statement."
+        },
+        "skipCommentsAndStrings": {
+          "type": "boolean",
+          "default": true,
+          "description": "Ignore matches inside SQL comments and string literals."
+        },
+        "disabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "When true, removes a matching inherited/built-in rewrite rule (by name or pattern)."
+        }
+      }
+    }
+  }
+}

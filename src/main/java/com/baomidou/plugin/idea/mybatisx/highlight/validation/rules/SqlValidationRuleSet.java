@@ -48,19 +48,45 @@ public final class SqlValidationRuleSet {
     private final List<AstRule> astRules;
     private final Set<String> ignoreIdentifiers;
     private final Set<String> ignorePropertyNames;
+    private final Set<String> excludeIdentifiers;
+    private final Set<String> excludePropertyNames;
     private final List<FunctionArgTokenRule> functionArgTokenRules;
     private final List<ParserRewriteRule> parserRewrites;
+    private final boolean disabled;
 
     public SqlValidationRuleSet(@NotNull List<AstRule> astRules,
                                 @NotNull Set<String> ignoreIdentifiers,
                                 @NotNull Set<String> ignorePropertyNames,
                                 @NotNull List<FunctionArgTokenRule> functionArgTokenRules,
                                 @NotNull List<ParserRewriteRule> parserRewrites) {
+        this(
+            astRules,
+            ignoreIdentifiers,
+            ignorePropertyNames,
+            Set.of(),
+            Set.of(),
+            functionArgTokenRules,
+            parserRewrites,
+            false
+        );
+    }
+
+    public SqlValidationRuleSet(@NotNull List<AstRule> astRules,
+                                @NotNull Set<String> ignoreIdentifiers,
+                                @NotNull Set<String> ignorePropertyNames,
+                                @NotNull Set<String> excludeIdentifiers,
+                                @NotNull Set<String> excludePropertyNames,
+                                @NotNull List<FunctionArgTokenRule> functionArgTokenRules,
+                                @NotNull List<ParserRewriteRule> parserRewrites,
+                                boolean disabled) {
         this.astRules = Collections.unmodifiableList(new ArrayList<>(astRules));
         this.ignoreIdentifiers = Collections.unmodifiableSet(new LinkedHashSet<>(ignoreIdentifiers));
         this.ignorePropertyNames = Collections.unmodifiableSet(new LinkedHashSet<>(ignorePropertyNames));
+        this.excludeIdentifiers = Collections.unmodifiableSet(new LinkedHashSet<>(excludeIdentifiers));
+        this.excludePropertyNames = Collections.unmodifiableSet(new LinkedHashSet<>(excludePropertyNames));
         this.functionArgTokenRules = Collections.unmodifiableList(new ArrayList<>(functionArgTokenRules));
         this.parserRewrites = Collections.unmodifiableList(new ArrayList<>(parserRewrites));
+        this.disabled = disabled;
     }
 
     public @NotNull List<AstRule> getAstRules() {
@@ -75,6 +101,14 @@ public final class SqlValidationRuleSet {
         return ignorePropertyNames;
     }
 
+    public @NotNull Set<String> getExcludeIdentifiers() {
+        return excludeIdentifiers;
+    }
+
+    public @NotNull Set<String> getExcludePropertyNames() {
+        return excludePropertyNames;
+    }
+
     public @NotNull List<FunctionArgTokenRule> getFunctionArgTokenRules() {
         return functionArgTokenRules;
     }
@@ -83,10 +117,17 @@ public final class SqlValidationRuleSet {
         return parserRewrites;
     }
 
+    public boolean isDisabled() {
+        return disabled;
+    }
+
     public boolean isEmpty() {
-        return astRules.isEmpty()
+        return !disabled
+            && astRules.isEmpty()
             && ignoreIdentifiers.isEmpty()
             && ignorePropertyNames.isEmpty()
+            && excludeIdentifiers.isEmpty()
+            && excludePropertyNames.isEmpty()
             && functionArgTokenRules.isEmpty()
             && parserRewrites.isEmpty();
     }
@@ -95,24 +136,62 @@ public final class SqlValidationRuleSet {
         if (other == null || other.isEmpty()) {
             return this;
         }
-        if (this.isEmpty()) {
-            return other;
-        }
-        List<AstRule> mergedAst = new ArrayList<>(this.astRules);
+        // When the override marks this dialect rule set disabled, clear inherited entries first.
+        List<AstRule> mergedAst = other.disabled ? new ArrayList<>() : new ArrayList<>(this.astRules);
         for (AstRule rule : other.astRules) {
-            if (!mergedAst.contains(rule)) {
+            if (rule.disabled()) {
+                mergedAst.removeIf(existing -> existing.sameSignature(rule));
+            } else if (!mergedAst.contains(rule)) {
                 mergedAst.add(rule);
             }
         }
-        Set<String> mergedIds = new LinkedHashSet<>(this.ignoreIdentifiers);
+        Set<String> mergedIds = other.disabled ? new LinkedHashSet<>() : new LinkedHashSet<>(this.ignoreIdentifiers);
+        mergedIds.removeAll(other.excludeIdentifiers);
         mergedIds.addAll(other.ignoreIdentifiers);
-        Set<String> mergedProps = new LinkedHashSet<>(this.ignorePropertyNames);
+
+        Set<String> mergedProps = other.disabled ? new LinkedHashSet<>() : new LinkedHashSet<>(this.ignorePropertyNames);
+        mergedProps.removeAll(other.excludePropertyNames);
         mergedProps.addAll(other.ignorePropertyNames);
-        List<FunctionArgTokenRule> mergedFnRules = new ArrayList<>(this.functionArgTokenRules);
-        mergedFnRules.addAll(other.functionArgTokenRules);
-        List<ParserRewriteRule> mergedRewrites = new ArrayList<>(this.parserRewrites);
-        mergedRewrites.addAll(other.parserRewrites);
-        return new SqlValidationRuleSet(mergedAst, mergedIds, mergedProps, mergedFnRules, mergedRewrites);
+
+        Set<String> mergedExcludeIds = other.disabled ? new LinkedHashSet<>() : new LinkedHashSet<>(this.excludeIdentifiers);
+        mergedExcludeIds.removeAll(other.ignoreIdentifiers);
+        mergedExcludeIds.addAll(other.excludeIdentifiers);
+
+        Set<String> mergedExcludeProps = other.disabled ? new LinkedHashSet<>() : new LinkedHashSet<>(this.excludePropertyNames);
+        mergedExcludeProps.removeAll(other.ignorePropertyNames);
+        mergedExcludeProps.addAll(other.excludePropertyNames);
+
+        List<FunctionArgTokenRule> mergedFnRules = other.disabled
+            ? new ArrayList<>()
+            : new ArrayList<>(this.functionArgTokenRules);
+        for (FunctionArgTokenRule rule : other.functionArgTokenRules) {
+            if (rule.isDisabled()) {
+                mergedFnRules.removeIf(existing -> existing.sameSignature(rule));
+            } else {
+                mergedFnRules.add(rule);
+            }
+        }
+
+        List<ParserRewriteRule> mergedRewrites = other.disabled
+            ? new ArrayList<>()
+            : new ArrayList<>(this.parserRewrites);
+        for (ParserRewriteRule rule : other.parserRewrites) {
+            if (rule.disabled()) {
+                mergedRewrites.removeIf(existing -> existing.matchesDisableTarget(rule));
+            } else {
+                mergedRewrites.add(rule);
+            }
+        }
+        return new SqlValidationRuleSet(
+            mergedAst,
+            mergedIds,
+            mergedProps,
+            mergedExcludeIds,
+            mergedExcludeProps,
+            mergedFnRules,
+            mergedRewrites,
+            false
+        );
     }
 
     // -------------------------------------------------------------------------
@@ -217,6 +296,7 @@ public final class SqlValidationRuleSet {
 
     @SuppressWarnings("unchecked")
     private static @NotNull SqlValidationRuleSet parseRuleSet(@NotNull Map<String, Object> map, @NotNull String path) {
+        boolean disabled = optionalBoolean(map.get("disabled"), false, path + ".disabled");
         List<AstRule> astRules = new ArrayList<>();
         Object astRaw = map.get("astRules");
         if (astRaw != null) {
@@ -229,6 +309,8 @@ public final class SqlValidationRuleSet {
 
         Set<String> ignoreIds = parseLowerStringSet(map.get("ignoreIdentifiers"), path + ".ignoreIdentifiers");
         Set<String> ignoreProps = parseLowerStringSet(map.get("ignorePropertyNames"), path + ".ignorePropertyNames");
+        Set<String> excludeIds = parseLowerStringSet(map.get("excludeIdentifiers"), path + ".excludeIdentifiers");
+        Set<String> excludeProps = parseLowerStringSet(map.get("excludePropertyNames"), path + ".excludePropertyNames");
 
         List<FunctionArgTokenRule> fnRules = new ArrayList<>();
         Object fnRaw = map.get("functionArgTokenRules");
@@ -250,7 +332,7 @@ public final class SqlValidationRuleSet {
             }
         }
 
-        return new SqlValidationRuleSet(astRules, ignoreIds, ignoreProps, fnRules, rewrites);
+        return new SqlValidationRuleSet(astRules, ignoreIds, ignoreProps, excludeIds, excludeProps, fnRules, rewrites, disabled);
     }
 
     private static @NotNull AstRule parseAstRule(@NotNull Map<String, Object> map, @NotNull String path) {
@@ -274,7 +356,8 @@ public final class SqlValidationRuleSet {
         if (("methodinvoke".equals(node) || "astclass".equals(node)) && name.isEmpty()) {
             throw new IllegalArgumentException(path + ".name is required for node '" + node + "'");
         }
-        return new AstRule(node, operator, name, action);
+        boolean disabled = optionalBoolean(map.get("disabled"), false, path + ".disabled");
+        return new AstRule(node, operator, name, action, disabled);
     }
 
     private static @NotNull FunctionArgTokenRule parseFunctionArgTokenRule(@NotNull Map<String, Object> map,
@@ -296,16 +379,23 @@ public final class SqlValidationRuleSet {
         if (tokens.isEmpty() && compiled == null) {
             throw new IllegalArgumentException(path + " must specify non-empty 'tokens' or 'tokenPattern'");
         }
-        return new FunctionArgTokenRule(functions, tokens, compiled, rawPattern.isEmpty() ? null : rawPattern);
+        boolean disabled = optionalBoolean(map.get("disabled"), false, path + ".disabled");
+        return new FunctionArgTokenRule(functions, tokens, compiled, rawPattern.isEmpty() ? null : rawPattern, disabled);
     }
 
     private static @NotNull ParserRewriteRule parseParserRewriteRule(@NotNull Map<String, Object> map,
                                                                      @NotNull String path) {
         String name = optionalString(map.get("name"));
-        String rawPattern = expectNonEmptyString(map.get("pattern"), path + ".pattern");
+        boolean disabled = optionalBoolean(map.get("disabled"), false, path + ".disabled");
+        String rawPattern = optionalStringRaw(map.get("pattern"));
+        if (rawPattern.isBlank() && !(disabled && !name.isEmpty())) {
+            throw new IllegalArgumentException(path + ".pattern must be a non-empty string");
+        }
         Pattern compiled;
         try {
-            compiled = Pattern.compile(rawPattern, Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+            compiled = rawPattern.isBlank()
+                ? Pattern.compile("(?!)")
+                : Pattern.compile(rawPattern, Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
         } catch (PatternSyntaxException ex) {
             throw new IllegalArgumentException(path + ".pattern invalid regex: " + ex.getMessage(), ex);
         }
@@ -317,19 +407,26 @@ public final class SqlValidationRuleSet {
             );
         }
         String replacement = optionalStringRaw(map.get("replacement"));
-        boolean skipCommentsAndStrings = true;
-        Object skipObj = map.get("skipCommentsAndStrings");
-        if (skipObj instanceof Boolean b) {
-            skipCommentsAndStrings = b;
-        }
+        boolean skipCommentsAndStrings = optionalBoolean(map.get("skipCommentsAndStrings"), true, path + ".skipCommentsAndStrings");
         return new ParserRewriteRule(
             name.isEmpty() ? null : name,
             compiled,
             rawPattern,
             replacement,
             normalizedAction,
-            skipCommentsAndStrings
+            skipCommentsAndStrings,
+            disabled
         );
+    }
+
+    private static boolean optionalBoolean(@Nullable Object raw, boolean defaultValue, @NotNull String path) {
+        if (raw == null) {
+            return defaultValue;
+        }
+        if (raw instanceof Boolean b) {
+            return b;
+        }
+        throw new IllegalArgumentException(path + " must be a boolean");
     }
 
     private static @NotNull Set<String> parseLowerStringSet(@Nullable Object raw, @NotNull String path) {
@@ -400,7 +497,21 @@ public final class SqlValidationRuleSet {
     public record AstRule(@NotNull String node,
                           @NotNull String operator,
                           @NotNull String name,
-                          @NotNull String action) {
+                          @NotNull String action,
+                          boolean disabled) {
+        public AstRule(@NotNull String node,
+                       @NotNull String operator,
+                       @NotNull String name,
+                       @NotNull String action) {
+            this(node, operator, name, action, false);
+        }
+
+        boolean sameSignature(@NotNull AstRule other) {
+            return node.equals(other.node)
+                && operator.equals(other.operator)
+                && name.equals(other.name)
+                && action.equals(other.action);
+        }
     }
 
     public static final class FunctionArgTokenRule {
@@ -408,15 +519,25 @@ public final class SqlValidationRuleSet {
         private final Set<String> tokens;
         private final @Nullable Pattern tokenPattern;
         private final @Nullable String rawTokenPattern;
+        private final boolean disabled;
 
         public FunctionArgTokenRule(@NotNull Set<String> functions,
                                     @NotNull Set<String> tokens,
                                     @Nullable Pattern tokenPattern,
                                     @Nullable String rawTokenPattern) {
+            this(functions, tokens, tokenPattern, rawTokenPattern, false);
+        }
+
+        public FunctionArgTokenRule(@NotNull Set<String> functions,
+                                    @NotNull Set<String> tokens,
+                                    @Nullable Pattern tokenPattern,
+                                    @Nullable String rawTokenPattern,
+                                    boolean disabled) {
             this.functions = Collections.unmodifiableSet(new LinkedHashSet<>(functions));
             this.tokens = Collections.unmodifiableSet(new LinkedHashSet<>(tokens));
             this.tokenPattern = tokenPattern;
             this.rawTokenPattern = rawTokenPattern;
+            this.disabled = disabled;
         }
 
         public @NotNull Set<String> getFunctions() {
@@ -429,6 +550,16 @@ public final class SqlValidationRuleSet {
 
         public @Nullable String getRawTokenPattern() {
             return rawTokenPattern;
+        }
+
+        public boolean isDisabled() {
+            return disabled;
+        }
+
+        boolean sameSignature(@NotNull FunctionArgTokenRule other) {
+            return functions.equals(other.functions)
+                && tokens.equals(other.tokens)
+                && java.util.Objects.equals(rawTokenPattern, other.rawTokenPattern);
         }
 
         public boolean matches(@NotNull String methodLower, @NotNull String tokenLower) {
@@ -447,9 +578,26 @@ public final class SqlValidationRuleSet {
                                     @NotNull String rawPattern,
                                     @NotNull String replacement,
                                     @NotNull String action,
-                                    boolean skipCommentsAndStrings) {
+                                    boolean skipCommentsAndStrings,
+                                    boolean disabled) {
+        public ParserRewriteRule(@Nullable String name,
+                                 @NotNull Pattern pattern,
+                                 @NotNull String rawPattern,
+                                 @NotNull String replacement,
+                                 @NotNull String action,
+                                 boolean skipCommentsAndStrings) {
+            this(name, pattern, rawPattern, replacement, action, skipCommentsAndStrings, false);
+        }
+
         public boolean isSkipValidation() {
             return "skipvalidation".equals(action);
+        }
+
+        boolean matchesDisableTarget(@NotNull ParserRewriteRule disableRule) {
+            if (disableRule.name != null && !disableRule.name.isEmpty() && disableRule.name.equals(this.name)) {
+                return true;
+            }
+            return !disableRule.rawPattern.isEmpty() && disableRule.rawPattern.equals(this.rawPattern);
         }
     }
 }

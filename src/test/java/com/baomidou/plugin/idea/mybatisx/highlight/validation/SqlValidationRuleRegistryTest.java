@@ -1,14 +1,20 @@
 package com.baomidou.plugin.idea.mybatisx.highlight.validation;
 
+import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.DialectRegistry;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSyntaxValidator.ValidationResult;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRuleRegistry;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRuleSet;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRulesFileStore;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRulesFileStore.BasicIgnoreLists;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
 
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.Collection;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -16,6 +22,7 @@ import java.util.Locale;
 import java.util.Map;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -248,6 +255,129 @@ public class SqlValidationRuleRegistryTest {
                 result.isValid());
         } finally {
             SqlValidationRuleRegistry.setUserRulesSupplier(null);
+        }
+    }
+
+    @Test
+    public void customDialectInheritsParentValidationRulesAndDruidDbType() {
+        DialectRegistry registry = new DialectRegistry(Map.of(
+            "my_mysql", new CustomDialectConfig().setExtendsDialect("mysql"),
+            "my_mysql_child", new CustomDialectConfig().setExtendsDialect("my_mysql"),
+            "my_oracle_alias", new CustomDialectConfig().setExtendsDialect("oracle")
+        ));
+        SqlDialect child = registry.resolve("my_mysql_child");
+        assertEquals(List.of("my_mysql", "mysql"), child.getInheritanceChain());
+
+        String userJson = """
+            {
+              "dialects": {
+                "mysql": {
+                  "ignoreIdentifiers": ["PARENT_MYSQL_TOKEN"]
+                },
+                "my_mysql": {
+                  "ignoreIdentifiers": ["MID_LEVEL_TOKEN"]
+                }
+              }
+            }
+            """;
+        SqlValidationRuleSet resolved = SqlValidationRuleRegistry.resolve(child, userJson);
+        assertTrue("Should inherit built-in mysql COLLATE rule",
+            resolved.getAstRules().stream().anyMatch(r -> "collate".equals(r.operator())));
+        assertTrue("Should inherit built-in mysql convert tokenPattern rule",
+            resolved.isIgnoredFunctionArgToken("convert", "utf8mb4_0900_ai_ci"));
+        assertTrue("Should inherit user mysql identifier", resolved.isIgnoredIdentifier("parent_mysql_token"));
+        assertTrue("Should inherit user intermediate parent identifier", resolved.isIgnoredIdentifier("mid_level_token"));
+
+        String sql = "SELECT PARENT_MYSQL_TOKEN, MID_LEVEL_TOKEN FROM ftw_data_change_record dcr "
+            + "WHERE dcr.deleted = 0 AND dcr.biz_no COLLATE utf8mb4_unicode_ci = 'x'";
+        ValidationResult result = SqlSyntaxValidator.validateStatementWithSchema(sql, child, buildTraceSchema(), resolved);
+        assertTrue("Expected zero errors/issues via inherited rules & Druid DbType, got syntax="
+            + result.syntaxErrors() + ", schema=" + result.schemaIssues(), result.isValid());
+    }
+
+    @Test
+    public void excludeAndDisabledRulesOverrideInheritedRules() {
+        String userJson = """
+            {
+              "dialects": {
+                "mysql": {
+                  "excludeIdentifiers": ["dual"],
+                  "excludePropertyNames": ["rowid"],
+                  "astRules": [
+                    { "node": "binaryOp", "operator": "COLLATE", "action": "skipRight", "disabled": true }
+                  ]
+                }
+              }
+            }
+            """;
+        SqlValidationRuleSet resolved = SqlValidationRuleRegistry.resolve(MYSQL, userJson);
+        assertFalse("excludeIdentifiers must remove built-in 'dual'", resolved.isIgnoredIdentifier("dual"));
+        assertFalse("excludePropertyNames must remove built-in 'rowid'", resolved.isIgnoredPropertyName("rowid"));
+        assertTrue("disabled astRule must remove built-in COLLATE skipRight",
+            resolved.getAstRules().stream().noneMatch(r -> "collate".equals(r.operator())));
+
+        String disableDialectJson = """
+            {
+              "dialects": {
+                "mysql": {
+                  "disabled": true,
+                  "ignoreIdentifiers": ["ONLY_THIS_TOKEN"]
+                }
+              }
+            }
+            """;
+        SqlValidationRuleSet disabled = SqlValidationRuleRegistry.resolve(MYSQL, disableDialectJson);
+        assertTrue(disabled.isIgnoredIdentifier("only_this_token"));
+        assertFalse("dialect disabled=true must clear built-in rules", disabled.isIgnoredIdentifier("dual"));
+        assertTrue(disabled.getAstRules().isEmpty());
+    }
+
+    @Test
+    public void fileStoreMigratesAndPartiallyUpdatesWithoutClobberingAdvancedRules() throws Exception {
+        Path tempDir = Files.createTempDirectory("mybatisx-rules-test");
+        Path file = tempDir.resolve(SqlValidationRulesFileStore.FILE_NAME);
+        try {
+            String legacyJson = """
+                {
+                  "$schema": "https://example.com/schema.json",
+                  "dialects": {
+                    "mysql": {
+                      "astRules": [
+                        { "node": "methodInvoke", "name": "CUSTOM_FN", "action": "skipArgs" }
+                      ],
+                      "ignoreIdentifiers": ["OLD_TOKEN"],
+                      "parserRewrites": [
+                        { "name": "r1", "pattern": "\\\\bFOO\\\\b", "replacement": " ", "action": "replace" }
+                      ]
+                    },
+                    "oracle": {
+                      "ignorePropertyNames": ["ORACLE_PROP"]
+                    }
+                  }
+                }
+                """;
+            assertTrue(SqlValidationRulesFileStore.migrateLegacyIfNeeded(file, legacyJson));
+            assertFalse("Second migration call must not overwrite existing file",
+                SqlValidationRulesFileStore.migrateLegacyIfNeeded(file, "{\"dialects\":{}}"));
+
+            String migrated = SqlValidationRulesFileStore.readRaw(file);
+            assertTrue(SqlValidationRulesFileStore.hasMeaningfulRules(migrated));
+            assertNull(SqlValidationRuleRegistry.validateRulesJson(migrated));
+
+            String updated = SqlValidationRulesFileStore.applyBasicIgnoreUpdates(
+                migrated,
+                Map.of("mysql", new BasicIgnoreLists(List.of("NEW_TOKEN_1", "NEW_TOKEN_2"), List.of("NEW_PROP")))
+            );
+            assertNull(SqlValidationRuleRegistry.validateRulesJson(updated));
+            assertTrue("Must preserve $schema", updated.contains("\"$schema\""));
+            assertTrue("Must preserve astRules", updated.contains("CUSTOM_FN"));
+            assertTrue("Must preserve parserRewrites", updated.contains("\"r1\""));
+            assertTrue("Must preserve untouched oracle section", updated.contains("ORACLE_PROP"));
+            assertTrue("Must contain updated mysql ignoreIdentifiers", updated.contains("NEW_TOKEN_1"));
+            assertFalse("Must replace old mysql ignoreIdentifiers", updated.contains("OLD_TOKEN"));
+        } finally {
+            Files.deleteIfExists(file);
+            Files.deleteIfExists(tempDir);
         }
     }
 }

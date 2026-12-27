@@ -218,6 +218,14 @@ public class SettingsCascadeAndGroupingTest extends LightJavaCodeInsightFixtureT
             assertTrue(fmtPanel.toSqlFormatterConfig().getCustomDialects().containsKey("dm8"));
             assertEquals("dm8", hlPanel.getInheritedDialect());
 
+            // Verify exposed default built-in dialects are narrowed to mysql, postgresql, oracle
+            ComboBox<?> dialectCombo = extractField(langPanel, "dialectCombo", ComboBox.class);
+            List<String> comboItems = new java.util.ArrayList<>();
+            for (int i = 0; i < dialectCombo.getItemCount(); i++) {
+                comboItems.add(String.valueOf(dialectCombo.getItemAt(i)));
+            }
+            assertEquals(List.of("mysql", "postgresql", "oracle", "dm8"), comboItems);
+
             assertTrue("Only SQL Language parent should report modified when dialect changes", parent.isModified());
             assertFalse("SQL Completion child must not report modified for parent dialect change", completionChild.isModified());
             assertFalse("SQL Formatter child must not report modified for parent dialect change", formatterChild.isModified());
@@ -326,6 +334,34 @@ public class SettingsCascadeAndGroupingTest extends LightJavaCodeInsightFixtureT
                     latin1.contains("com/intellij/database/")
                 );
             }
+        }
+    }
+
+    public void testCustomDialectEditorDialogPreservesHiddenFields() {
+        CustomDialectConfig existing = new CustomDialectConfig()
+            .setExtendsDialect("postgresql")
+            .setIdentifierQuote("\"")
+            .setStringQuote("'")
+            .setExtraKeywords(List.of("DISTRIBUTE BY"))
+            .setExtraFunctions(List.of("PG_STAT_ACTIVITY"))
+            .setExtraDataTypes(List.of("JSONB"))
+            .setSupportsDollarQuotedStrings(Boolean.TRUE)
+            .setSupportsHashLineComment(Boolean.FALSE);
+
+        javax.swing.JPanel parent = new javax.swing.JPanel();
+        CustomDialectEditorDialog dialog = new CustomDialectEditorDialog(
+            parent, "gaussdb", existing, java.util.Set.of("mysql", "postgresql", "oracle")
+        );
+        try {
+            CustomDialectConfig saved = dialog.toCustomDialectConfig();
+            assertEquals("postgresql", saved.getExtendsDialect());
+            assertEquals(List.of("DISTRIBUTE BY"), saved.getExtraKeywords());
+            assertEquals(List.of("PG_STAT_ACTIVITY"), saved.getExtraFunctions());
+            assertEquals(List.of("JSONB"), saved.getExtraDataTypes());
+            assertEquals(Boolean.TRUE, saved.getSupportsDollarQuotedStrings());
+            assertEquals(Boolean.FALSE, saved.getSupportsHashLineComment());
+        } finally {
+            dialog.close(com.intellij.openapi.ui.DialogWrapper.CANCEL_EXIT_CODE);
         }
     }
 

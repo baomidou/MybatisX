@@ -10,6 +10,8 @@ import com.baomidou.plugin.idea.mybatisx.highlight.validation.druid.DruidRuntime
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.druid.DruidRuntimeMode;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.druid.ProjectDruidSettingsService;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRuleRegistry;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRulesFileStore;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRulesFileStore.BasicIgnoreLists;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.options.Configurable;
@@ -22,11 +24,14 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JComponent;
+import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 
 /**
  * Parent Settings group under {@code Settings -> Tools -> MybatisX -> SQL Language & Editing}.
@@ -102,7 +107,10 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
         }
         panel.applyTexts();
         panel.loadDialectState(sessionContext.getSqlDialectDraft(), sessionContext.getCustomDialectsDraftCopy());
-        panel.loadValidationRulesJson(settings.getSqlFormatter().getValidationRulesJson());
+        panel.loadValidationRulesState(
+            SqlLanguageResolver.getValidationRulesFilePath(),
+            settings.getSqlFormatter().getValidationRulesJson()
+        );
         loadDruidStateIntoPanel();
         return panel.getRootPanel();
     }
@@ -117,7 +125,8 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
             ? "ansi"
             : savedState.getDialect().trim();
         Map<String, CustomDialectConfig> savedCustom = extractCustomDialects(savedState);
-        String savedRules = savedState.getValidationRulesJson() == null ? "" : savedState.getValidationRulesJson().trim();
+        Map<String, BasicIgnoreLists> savedBasicRules = readSavedBasicRules(savedState);
+        boolean rulesModified = !Objects.equals(panel.getBasicRulesDraftCopy(), savedBasicRules);
         boolean druidModified = !Objects.equals(panel.getDruidGlobalConfigCopy(), settings.getDruidRuntime());
         ProjectDruidSettingsService projDruid = getProjectDruidService(panel.getDruidActiveProject());
         if (projDruid != null) {
@@ -127,7 +136,7 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
         }
         return !Objects.equals(panel.getSelectedDialect(), savedDialect)
             || !SettingsSessionContext.customDialectMapsEqual(panel.getCustomDialectsCopy(), savedCustom)
-            || !Objects.equals(panel.getValidationRulesJson(), savedRules)
+            || rulesModified
             || druidModified;
     }
 
@@ -138,17 +147,13 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
         }
         String nextDialect = panel.getSelectedDialect();
         Map<String, CustomDialectConfig> nextCustom = panel.getCustomDialectsCopy();
-        String nextRules = panel.getValidationRulesJson();
-
-        String rulesError = SqlValidationRuleRegistry.validateRulesJson(nextRules);
-        if (rulesError != null) {
-            throw new ConfigurationException(
-                MybatisXBundle.message("settings.sqlLanguage.validationRules.invalid", rulesError)
-            );
-        }
+        SqlFormatterSettingsState state = settings.getSqlFormatter();
+        Map<String, BasicIgnoreLists> prevBasicRules = readSavedBasicRules(state);
+        Map<String, BasicIgnoreLists> nextBasicRules = panel.getBasicRulesDraftCopy();
+        boolean basicRulesChanged = !Objects.equals(prevBasicRules, nextBasicRules);
 
         // Validate dialect & custom dialect inheritance chain before persisting
-        SqlFormatterConfig validator = settings.getSqlFormatter().toSqlFormatterConfig();
+        SqlFormatterConfig validator = state.toSqlFormatterConfig();
         validator.setDialect(nextDialect);
         validator.setCustomDialects(nextCustom);
         try {
@@ -178,13 +183,14 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
             validateDruidRuntimeConfig(nextProjDruid);
         }
 
-        SqlFormatterSettingsState state = settings.getSqlFormatter();
+        if (basicRulesChanged) {
+            persistBasicIgnoreUpdates(prevBasicRules, nextBasicRules, state.getValidationRulesJson());
+        }
+
         String prevDialect = state.getDialect();
         Map<String, CustomDialectConfig> prevCustom = extractCustomDialects(state);
-        String prevRules = state.getValidationRulesJson() == null ? "" : state.getValidationRulesJson().trim();
 
         state.setDialect(nextDialect);
-        state.setValidationRulesJson(nextRules.isEmpty() ? null : nextRules);
         Map<String, SqlFormatterSettingsState.CustomDialectState> persistedCustom = new LinkedHashMap<>();
         for (Map.Entry<String, CustomDialectConfig> entry : nextCustom.entrySet()) {
             persistedCustom.put(entry.getKey(), SqlFormatterSettingsState.CustomDialectState.from(entry.getValue()));
@@ -198,6 +204,10 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
         }
         sessionContext.updateSqlDialectDraft(nextDialect, nextCustom, this);
 
+        if (basicRulesChanged) {
+            panel.reloadRulesFromDisk();
+        }
+
         if (globalDruidChanged || projDruidChanged) {
             DruidEngineManager mgr = DruidEngineManager.getInstanceOrNull();
             if (mgr != null) {
@@ -207,7 +217,7 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
 
         boolean dialectChanged = !Objects.equals(prevDialect, nextDialect)
             || !SettingsSessionContext.customDialectMapsEqual(prevCustom, nextCustom)
-            || !Objects.equals(prevRules, nextRules);
+            || basicRulesChanged;
         if (dialectChanged) {
             SqlLanguageResolver.invalidateAndRefreshEditors(true);
         }
@@ -219,7 +229,10 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
         if (panel != null) {
             panel.applyTexts();
             panel.loadDialectState(sessionContext.getSqlDialectDraft(), sessionContext.getCustomDialectsDraftCopy());
-            panel.loadValidationRulesJson(settings.getSqlFormatter().getValidationRulesJson());
+            panel.loadValidationRulesState(
+                SqlLanguageResolver.getValidationRulesFilePath(),
+                settings.getSqlFormatter().getValidationRulesJson()
+            );
             loadDruidStateIntoPanel();
         }
     }
@@ -300,6 +313,61 @@ public class SqlLanguageConfigurable implements SearchableConfigurable, Configur
             throw new ConfigurationException(MybatisXBundle.message(
                 "druid.settings.error.smokeTestFailed", target.getFileName(), outcome.errorMessage()
             ));
+        }
+    }
+
+    private static @NotNull Map<String, BasicIgnoreLists> readSavedBasicRules(@Nullable SqlFormatterSettingsState state) {
+        String legacyJson = state == null ? null : state.getValidationRulesJson();
+        Path file = SqlLanguageResolver.getValidationRulesFilePath();
+        if (file != null) {
+            SqlValidationRulesFileStore.migrateLegacyIfNeeded(file, legacyJson);
+            String fromFile = SqlValidationRulesFileStore.readCached(file);
+            if (fromFile != null) {
+                return SqlValidationRulesFileStore.readAllBasicIgnoreLists(fromFile);
+            }
+            if (Files.isRegularFile(file)) {
+                return Map.of();
+            }
+        }
+        return SqlValidationRulesFileStore.readAllBasicIgnoreLists(legacyJson);
+    }
+
+    private static void persistBasicIgnoreUpdates(@NotNull Map<String, BasicIgnoreLists> previous,
+                                                  @NotNull Map<String, BasicIgnoreLists> next,
+                                                  @Nullable String legacyJson) throws ConfigurationException {
+        Path file = SqlLanguageResolver.getValidationRulesFilePath();
+        if (file == null) {
+            return;
+        }
+        try {
+            SqlValidationRulesFileStore.migrateLegacyIfNeeded(file, legacyJson);
+            String existingRaw = SqlValidationRulesFileStore.readRaw(file);
+            String baseJson = existingRaw.isBlank() ? "" : existingRaw;
+            Map<String, BasicIgnoreLists> changed = new LinkedHashMap<>();
+            Set<String> allKeys = new LinkedHashSet<>();
+            allKeys.addAll(previous.keySet());
+            allKeys.addAll(next.keySet());
+            for (String key : allKeys) {
+                BasicIgnoreLists prevVal = previous.getOrDefault(key, BasicIgnoreLists.EMPTY);
+                BasicIgnoreLists nextVal = next.getOrDefault(key, BasicIgnoreLists.EMPTY);
+                if (!Objects.equals(prevVal, nextVal)) {
+                    changed.put(key, nextVal);
+                }
+            }
+            if (changed.isEmpty()) {
+                return;
+            }
+            String updatedJson = SqlValidationRulesFileStore.applyBasicIgnoreUpdates(baseJson, changed);
+            String err = SqlValidationRuleRegistry.validateRulesJson(updatedJson);
+            if (err != null) {
+                throw new ConfigurationException(MybatisXBundle.message("settings.sqlLanguage.validationRules.invalid", err));
+            }
+            SqlValidationRulesFileStore.writeRaw(file, updatedJson);
+            SqlValidationRuleRegistry.invalidateUserRules();
+        } catch (IllegalArgumentException | IOException ex) {
+            throw new ConfigurationException(
+                MybatisXBundle.message("settings.sqlLanguage.validationRules.invalid", ex.getMessage())
+            );
         }
     }
 

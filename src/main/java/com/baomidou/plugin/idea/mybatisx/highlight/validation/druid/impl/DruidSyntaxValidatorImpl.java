@@ -314,7 +314,24 @@ public final class DruidSyntaxValidatorImpl {
         if (dialect == null || dialect.getName() == null || dialect.getName().isBlank()) {
             return DbType.other;
         }
-        String canonical = BuiltInDialects.canonicalName(dialect.getName());
+        DbType direct = resolveDbTypeByName(dialect.getName());
+        if (direct != DbType.other) {
+            return direct;
+        }
+        for (String ancestor : dialect.getInheritanceChain()) {
+            DbType parentType = resolveDbTypeByName(ancestor);
+            if (parentType != DbType.other) {
+                return parentType;
+            }
+        }
+        return DbType.other;
+    }
+
+    private static @NotNull DbType resolveDbTypeByName(@Nullable String name) {
+        if (name == null || name.isBlank()) {
+            return DbType.other;
+        }
+        String canonical = BuiltInDialects.canonicalName(name);
         return switch (canonical) {
             case "mysql" -> DbType.mysql;
             case "mariadb" -> DbType.mariadb;

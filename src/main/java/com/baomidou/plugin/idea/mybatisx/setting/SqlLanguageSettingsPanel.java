@@ -4,12 +4,19 @@ import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.druid.DruidRuntimeConfig;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRuleRegistry;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRulesFileStore;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRulesFileStore.BasicIgnoreLists;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.intellij.icons.AllIcons;
+import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.ui.ComboBox;
 import com.intellij.openapi.ui.DialogWrapper;
+import com.intellij.openapi.ui.Messages;
+import com.intellij.openapi.vfs.LocalFileSystem;
+import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.JBColor;
+import com.intellij.ui.SimpleListCellRenderer;
 import com.intellij.ui.TitledSeparator;
 import com.intellij.ui.ToolbarDecorator;
 import com.intellij.ui.components.ActionLink;
@@ -37,9 +44,12 @@ import java.awt.FlowLayout;
 import java.awt.Font;
 import java.awt.GridLayout;
 import java.awt.event.ActionListener;
+import java.io.IOException;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -72,10 +82,31 @@ public final class SqlLanguageSettingsPanel {
     private final JBTable customDialectTable = new JBTable(customDialectTableModel);
 
     private final TitledSeparator validationRulesSeparator = new TitledSeparator();
+    private final JTextArea basicRulesHintArea = createWrapHintArea();
+    private final JBLabel rulesScopeLabel = new JBLabel();
+    private final ComboBox<String> rulesScopeCombo = new ComboBox<>();
+    private final JBLabel ignoreIdentifiersLabel = new JBLabel();
+    private final JTextArea ignoreIdentifiersArea = new JTextArea(2, 36);
+    private final JBLabel ignorePropertyNamesLabel = new JBLabel();
+    private final JTextArea ignorePropertyNamesArea = new JTextArea(2, 36);
+
+    private final ActionLink advancedRulesToggle = new ActionLink("", (ActionListener) e -> toggleAdvancedRules());
+    private final JPanel advancedRulesPanel = new JPanel(new BorderLayout(0, JBUI.scale(6)));
     private final JTextArea validationRulesHintArea = createWrapHintArea();
-    private final JTextArea validationRulesArea = new JTextArea(8, 40);
+    private final JBLabel rulesFilePathLabel = new JBLabel();
+    private final JBLabel rulesStatusLabel = new JBLabel();
+    private final JButton openRulesFileButton = new JButton();
+    private final JButton reloadRulesButton = new JButton();
     private final JButton viewBuiltInRulesButton = new JButton();
     private final JButton insertSampleRulesButton = new JButton();
+    private boolean advancedRulesExpanded;
+
+    private final Map<String, BasicIgnoreLists> basicRulesDraft = new LinkedHashMap<>();
+    private String activeRulesScope = "*";
+    private @Nullable Path rulesFilePath;
+    private @Nullable String legacyRulesJson;
+    private @Nullable String currentRawRulesJson;
+    private boolean updatingRulesScope;
 
     private final DruidRuntimeSettingsSection druidRuntimeSection = new DruidRuntimeSettingsSection();
 
@@ -96,6 +127,15 @@ public final class SqlLanguageSettingsPanel {
         this.onDialectChanged = onDialectChanged;
 
         dialectCombo.setEditable(true);
+        dialectCombo.setRenderer(SimpleListCellRenderer.create((label, value, index) -> {
+            if (value == null) {
+                label.setText("");
+            } else if (isPreviewDialect(value)) {
+                label.setText(value + " " + MybatisXBundle.message("settings.sqlLanguage.dialect.previewSuffix"));
+            } else {
+                label.setText(value);
+            }
+        }));
         defaultDialectLabel.setLabelFor(dialectCombo);
         defaultDialectHintArea.setForeground(UIUtil.getContextHelpForeground());
         customDialectsDescLabel.setFont(JBUI.Fonts.smallFont());
@@ -126,25 +166,86 @@ public final class SqlLanguageSettingsPanel {
         customSection.add(customDialectsDescLabel, BorderLayout.NORTH);
         customSection.add(tablePanel, BorderLayout.CENTER);
 
+        basicRulesHintArea.setForeground(UIUtil.getContextHelpForeground());
+        rulesScopeCombo.setRenderer(SimpleListCellRenderer.create((label, value, index) -> {
+            if (value == null) {
+                label.setText("");
+            } else if ("*".equals(value)) {
+                label.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.scopeAll"));
+            } else if (isPreviewDialect(value)) {
+                label.setText(value + " " + MybatisXBundle.message("settings.sqlLanguage.dialect.previewSuffix"));
+            } else {
+                label.setText(value);
+            }
+        }));
+        rulesScopeCombo.addActionListener(e -> {
+            if (!updatingRulesScope) {
+                commitCurrentScopeEditorsToDraft();
+                Object sel = rulesScopeCombo.getSelectedItem();
+                activeRulesScope = sel == null ? "*" : String.valueOf(sel).trim().toLowerCase(Locale.ROOT);
+                if (activeRulesScope.isEmpty()) {
+                    activeRulesScope = "*";
+                }
+                loadScopeDraftIntoEditors(activeRulesScope);
+            }
+        });
+
+        ignoreIdentifiersArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, JBUI.Fonts.label().getSize()));
+        ignoreIdentifiersArea.setLineWrap(true);
+        ignoreIdentifiersArea.setWrapStyleWord(true);
+        JBScrollPane ignoreIdsScroll = new JBScrollPane(ignoreIdentifiersArea);
+        ignoreIdsScroll.setPreferredSize(new Dimension(-1, JBUI.scale(48)));
+
+        ignorePropertyNamesArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, JBUI.Fonts.label().getSize()));
+        ignorePropertyNamesArea.setLineWrap(true);
+        ignorePropertyNamesArea.setWrapStyleWord(true);
+        JBScrollPane ignorePropsScroll = new JBScrollPane(ignorePropertyNamesArea);
+        ignorePropsScroll.setPreferredSize(new Dimension(-1, JBUI.scale(48)));
+
+        JPanel basicRulesForm = FormBuilder.createFormBuilder()
+            .addComponent(basicRulesHintArea)
+            .addVerticalGap(4)
+            .addLabeledComponent(rulesScopeLabel, rulesScopeCombo)
+            .addLabeledComponent(ignoreIdentifiersLabel, ignoreIdsScroll)
+            .addLabeledComponent(ignorePropertyNamesLabel, ignorePropsScroll)
+            .getPanel();
+
         validationRulesHintArea.setForeground(UIUtil.getContextHelpForeground());
-        validationRulesArea.setFont(new Font(Font.MONOSPACED, Font.PLAIN, JBUI.Fonts.label().getSize()));
-        validationRulesArea.setLineWrap(false);
-        validationRulesArea.setTabSize(2);
-        JBScrollPane rulesScrollPane = new JBScrollPane(validationRulesArea);
-        rulesScrollPane.setPreferredSize(new Dimension(-1, JBUI.scale(150)));
-        rulesScrollPane.setMinimumSize(new Dimension(JBUI.scale(320), JBUI.scale(110)));
+        rulesFilePathLabel.setFont(JBUI.Fonts.smallFont());
+        rulesFilePathLabel.setForeground(UIUtil.getContextHelpForeground());
+        rulesStatusLabel.setFont(JBUI.Fonts.smallFont());
+
+        JPanel metaPanel = new JPanel(new GridLayout(0, 1, 0, JBUI.scale(3)));
+        metaPanel.setOpaque(false);
+        metaPanel.add(validationRulesHintArea);
+        metaPanel.add(rulesFilePathLabel);
+        metaPanel.add(rulesStatusLabel);
 
         JPanel rulesButtonsPanel = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(6), 0));
         rulesButtonsPanel.setOpaque(false);
+        openRulesFileButton.addActionListener(e -> openRulesFileInEditor());
+        reloadRulesButton.addActionListener(e -> reloadRulesFromDisk());
         viewBuiltInRulesButton.addActionListener(e -> showBuiltInRulesDialog());
-        insertSampleRulesButton.addActionListener(e -> insertSampleRules());
+        insertSampleRulesButton.addActionListener(e -> writeMySqlSampleToFile());
+        rulesButtonsPanel.add(openRulesFileButton);
+        rulesButtonsPanel.add(reloadRulesButton);
         rulesButtonsPanel.add(viewBuiltInRulesButton);
         rulesButtonsPanel.add(insertSampleRulesButton);
 
+        advancedRulesPanel.setOpaque(false);
+        advancedRulesPanel.setBorder(JBUI.Borders.empty(6, 14, 2, 0));
+        advancedRulesPanel.add(metaPanel, BorderLayout.CENTER);
+        advancedRulesPanel.add(rulesButtonsPanel, BorderLayout.SOUTH);
+        advancedRulesPanel.setVisible(false);
+
+        JPanel toggleRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 0, 0));
+        toggleRow.setOpaque(false);
+        toggleRow.add(advancedRulesToggle);
+
         JPanel rulesSection = new JPanel(new BorderLayout(0, JBUI.scale(6)));
-        rulesSection.add(validationRulesHintArea, BorderLayout.NORTH);
-        rulesSection.add(rulesScrollPane, BorderLayout.CENTER);
-        rulesSection.add(rulesButtonsPanel, BorderLayout.SOUTH);
+        rulesSection.add(basicRulesForm, BorderLayout.NORTH);
+        rulesSection.add(toggleRow, BorderLayout.CENTER);
+        rulesSection.add(advancedRulesPanel, BorderLayout.SOUTH);
 
         JPanel childrenCard = new JPanel(new GridLayout(3, 1, 0, JBUI.scale(6)));
         childrenCard.setBorder(JBUI.Borders.compound(
@@ -190,8 +291,28 @@ public final class SqlLanguageSettingsPanel {
             }
         });
 
-        refreshDialectCombo("ansi");
+        refreshDialectCombo("mysql");
+        refreshRulesScopeCombo();
         applyTexts();
+    }
+
+    private static boolean isPreviewDialect(@NotNull String dialectName) {
+        return "postgresql".equalsIgnoreCase(dialectName) || "oracle".equalsIgnoreCase(dialectName);
+    }
+
+    private void toggleAdvancedRules() {
+        advancedRulesExpanded = !advancedRulesExpanded;
+        advancedRulesPanel.setVisible(advancedRulesExpanded);
+        updateAdvancedToggleAppearance();
+        rootPanel.revalidate();
+        rootPanel.repaint();
+    }
+
+    private void updateAdvancedToggleAppearance() {
+        advancedRulesToggle.setIcon(advancedRulesExpanded ? AllIcons.General.ArrowDown : AllIcons.General.ArrowRight);
+        advancedRulesToggle.setText(MybatisXBundle.message(advancedRulesExpanded
+            ? "settings.sqlLanguage.validationRules.advancedToggleExpanded"
+            : "settings.sqlLanguage.validationRules.advancedToggleCollapsed"));
     }
 
     private static @NotNull JTextArea createWrapHintArea() {
@@ -247,14 +368,120 @@ public final class SqlLanguageSettingsPanel {
         return SettingsSessionContext.deepCopyCustomDialects(customDialects);
     }
 
-    public @NotNull String getValidationRulesJson() {
-        String text = validationRulesArea.getText();
-        return text == null ? "" : text.trim();
+    public @NotNull Map<String, BasicIgnoreLists> getBasicRulesDraftCopy() {
+        commitCurrentScopeEditorsToDraft();
+        Map<String, BasicIgnoreLists> copy = new LinkedHashMap<>();
+        for (Map.Entry<String, BasicIgnoreLists> entry : basicRulesDraft.entrySet()) {
+            BasicIgnoreLists lists = entry.getValue();
+            if (lists != null && !lists.isEmpty()) {
+                copy.put(entry.getKey(), new BasicIgnoreLists(
+                    new ArrayList<>(lists.ignoreIdentifiers()),
+                    new ArrayList<>(lists.ignorePropertyNames())
+                ));
+            }
+        }
+        return copy;
     }
 
-    public void loadValidationRulesJson(@Nullable String json) {
-        validationRulesArea.setText(json == null ? "" : json);
-        validationRulesArea.setCaretPosition(0);
+    public void loadValidationRulesState(@Nullable Path filePath, @Nullable String legacyJson) {
+        this.rulesFilePath = filePath;
+        this.legacyRulesJson = legacyJson;
+        reloadRulesFromDisk();
+    }
+
+    public void reloadRulesFromDisk() {
+        String raw = "";
+        if (rulesFilePath != null) {
+            try {
+                if (SqlValidationRulesFileStore.migrateLegacyIfNeeded(rulesFilePath, legacyRulesJson)) {
+                    SqlValidationRulesFileStore.invalidateCache();
+                    SqlValidationRuleRegistry.invalidateUserRules();
+                }
+                raw = SqlValidationRulesFileStore.readRaw(rulesFilePath);
+            } catch (IOException ignored) {
+                raw = legacyRulesJson == null ? "" : legacyRulesJson;
+            }
+        } else if (legacyRulesJson != null) {
+            raw = legacyRulesJson;
+        }
+        currentRawRulesJson = raw;
+        basicRulesDraft.clear();
+        basicRulesDraft.putAll(SqlValidationRulesFileStore.readAllBasicIgnoreLists(raw));
+        refreshRulesScopeCombo();
+        loadScopeDraftIntoEditors(activeRulesScope);
+        updateRulesFileMetadataUi(raw);
+    }
+
+    private void commitCurrentScopeEditorsToDraft() {
+        if (updatingRulesScope) {
+            return;
+        }
+        String key = (activeRulesScope == null || activeRulesScope.isBlank())
+            ? "*"
+            : activeRulesScope.trim().toLowerCase(Locale.ROOT);
+        List<String> ids = SqlValidationRulesFileStore.parseTokenInput(ignoreIdentifiersArea.getText());
+        List<String> props = SqlValidationRulesFileStore.parseTokenInput(ignorePropertyNamesArea.getText());
+        if (ids.isEmpty() && props.isEmpty()) {
+            basicRulesDraft.remove(key);
+        } else {
+            basicRulesDraft.put(key, new BasicIgnoreLists(ids, props));
+        }
+    }
+
+    private void loadScopeDraftIntoEditors(@NotNull String scopeKey) {
+        updatingRulesScope = true;
+        try {
+            BasicIgnoreLists lists = basicRulesDraft.getOrDefault(scopeKey.toLowerCase(Locale.ROOT), BasicIgnoreLists.EMPTY);
+            ignoreIdentifiersArea.setText(String.join(", ", lists.ignoreIdentifiers()));
+            ignorePropertyNamesArea.setText(String.join(", ", lists.ignorePropertyNames()));
+            ignoreIdentifiersArea.setCaretPosition(0);
+            ignorePropertyNamesArea.setCaretPosition(0);
+        } finally {
+            updatingRulesScope = false;
+        }
+    }
+
+    private void refreshRulesScopeCombo() {
+        updatingRulesScope = true;
+        try {
+            DefaultComboBoxModel<String> model = new DefaultComboBoxModel<>();
+            Set<String> scopes = new LinkedHashSet<>();
+            scopes.add("*");
+            scopes.addAll(BuiltInDialects.EXPOSED_DIALECTS);
+            for (String custom : customDialects.keySet()) {
+                scopes.add(custom.toLowerCase(Locale.ROOT));
+            }
+            scopes.addAll(basicRulesDraft.keySet());
+            for (String scope : scopes) {
+                model.addElement(scope);
+            }
+            rulesScopeCombo.setModel(model);
+            String target = (activeRulesScope == null || !scopes.contains(activeRulesScope)) ? "*" : activeRulesScope;
+            activeRulesScope = target;
+            rulesScopeCombo.setSelectedItem(target);
+        } finally {
+            updatingRulesScope = false;
+        }
+    }
+
+    private void updateRulesFileMetadataUi(@Nullable String rawJson) {
+        String pathDisplay = rulesFilePath != null
+            ? rulesFilePath.toString()
+            : "$APP_CONFIG$/" + SqlValidationRulesFileStore.FILE_NAME;
+        rulesFilePathLabel.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.filePath", pathDisplay));
+        if (rawJson == null || rawJson.isBlank()) {
+            rulesStatusLabel.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.statusEmpty"));
+            rulesStatusLabel.setForeground(UIUtil.getContextHelpForeground());
+            return;
+        }
+        String err = SqlValidationRuleRegistry.validateRulesJson(rawJson);
+        if (err == null) {
+            rulesStatusLabel.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.statusValid"));
+            rulesStatusLabel.setForeground(JBColor.namedColor("Label.successForeground", new JBColor(0x2E7D32, 0x6AAB73)));
+        } else {
+            rulesStatusLabel.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.statusInvalid", err));
+            rulesStatusLabel.setForeground(JBColor.RED);
+        }
     }
 
     public void loadDruidRuntimeState(@Nullable Project project,
@@ -294,9 +521,17 @@ public final class SqlLanguageSettingsPanel {
         customDialectTableModel.fireTableStructureChanged();
 
         validationRulesSeparator.setText(MybatisXBundle.message("settings.sqlLanguage.section.validationRules"));
+        basicRulesHintArea.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.basicHint"));
+        rulesScopeLabel.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.scope"));
+        ignoreIdentifiersLabel.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.ignoreIdentifiers"));
+        ignorePropertyNamesLabel.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.ignorePropertyNames"));
+        updateAdvancedToggleAppearance();
         validationRulesHintArea.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.hint"));
+        openRulesFileButton.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.openFile"));
+        reloadRulesButton.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.reload"));
         viewBuiltInRulesButton.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.viewBuiltIn"));
         insertSampleRulesButton.setText(MybatisXBundle.message("settings.sqlLanguage.validationRules.insertSample"));
+        updateRulesFileMetadataUi(currentRawRulesJson);
 
         druidRuntimeSection.applyTexts();
 
@@ -334,37 +569,69 @@ public final class SqlLanguageSettingsPanel {
         dialog.show();
     }
 
-    private void insertSampleRules() {
-        String sample = """
-            {
-              "dialects": {
-                "mysql": {
-                  "astRules": [
-                    { "node": "binaryOp", "operator": "COLLATE", "action": "skipRight" }
-                  ],
-                  "ignoreIdentifiers": [],
-                  "ignorePropertyNames": [],
-                  "functionArgTokenRules": [
-                    {
-                      "functions": ["CONVERT"],
-                      "tokenPattern": "^(?:utf8mb4|utf8|latin1)(?:_[a-z0-9]+)*$"
-                    }
-                  ],
-                  "parserRewrites": [
-                    {
-                      "name": "strip-example-hint",
-                      "pattern": "/\\\\*\\\\+[^*]*\\\\*/",
-                      "replacement": " ",
-                      "action": "replace",
-                      "skipCommentsAndStrings": false
-                    }
-                  ]
+    private void openRulesFileInEditor() {
+        if (rulesFilePath == null) {
+            Messages.showInfoMessage(
+                rootPanel,
+                MybatisXBundle.message("settings.sqlLanguage.validationRules.noProject", SqlValidationRulesFileStore.FILE_NAME),
+                MybatisXBundle.message("settings.sqlLanguage.section.validationRules")
+            );
+            return;
+        }
+        try {
+            SqlValidationRulesFileStore.ensureFileExists(rulesFilePath, legacyRulesJson);
+        } catch (IOException ex) {
+            Messages.showErrorDialog(
+                rootPanel,
+                MybatisXBundle.message("settings.sqlLanguage.validationRules.openFailed", ex.getMessage()),
+                MybatisXBundle.message("settings.sqlLanguage.section.validationRules")
+            );
+            return;
+        }
+        Project project = getDruidActiveProject();
+        if (project == null || project.isDisposed()) {
+            Messages.showInfoMessage(
+                rootPanel,
+                MybatisXBundle.message("settings.sqlLanguage.validationRules.noProject", rulesFilePath.toString()),
+                MybatisXBundle.message("settings.sqlLanguage.section.validationRules")
+            );
+            return;
+        }
+        VirtualFile vf = LocalFileSystem.getInstance().refreshAndFindFileByNioFile(rulesFilePath);
+        if (vf != null) {
+            vf.refresh(false, false);
+            FileEditorManager.getInstance(project).openFile(vf, true);
+        }
+        reloadRulesFromDisk();
+    }
+
+    private void writeMySqlSampleToFile() {
+        if (rulesFilePath == null) {
+            return;
+        }
+        try {
+            String existing = SqlValidationRulesFileStore.readRaw(rulesFilePath);
+            if (SqlValidationRulesFileStore.hasMeaningfulRules(existing)) {
+                int answer = Messages.showYesNoDialog(
+                    rootPanel,
+                    MybatisXBundle.message("settings.sqlLanguage.validationRules.overwriteConfirmMessage"),
+                    MybatisXBundle.message("settings.sqlLanguage.validationRules.overwriteConfirmTitle"),
+                    Messages.getWarningIcon()
+                );
+                if (answer != Messages.YES) {
+                    return;
                 }
-              }
             }
-            """;
-        validationRulesArea.setText(sample);
-        validationRulesArea.setCaretPosition(0);
+            SqlValidationRulesFileStore.writeRaw(rulesFilePath, SqlValidationRulesFileStore.SAMPLE_MYSQL_JSON);
+            SqlValidationRuleRegistry.invalidateUserRules();
+            reloadRulesFromDisk();
+        } catch (IOException ex) {
+            Messages.showErrorDialog(
+                rootPanel,
+                MybatisXBundle.message("settings.sqlLanguage.validationRules.openFailed", ex.getMessage()),
+                MybatisXBundle.message("settings.sqlLanguage.section.validationRules")
+            );
+        }
     }
 
     private void addCustomDialect() {
@@ -376,6 +643,7 @@ public final class SqlLanguageSettingsPanel {
             customDialects.put(name, dialog.toCustomDialectConfig());
             customDialectTableModel.fireTableDataChanged();
             refreshDialectCombo(getSelectedDialect());
+            refreshRulesScopeCombo();
             notifyDialectDraftChanged();
         }
     }
@@ -398,6 +666,7 @@ public final class SqlLanguageSettingsPanel {
             customDialects.put(newName, dialog.toCustomDialectConfig());
             customDialectTableModel.fireTableDataChanged();
             refreshDialectCombo(getSelectedDialect());
+            refreshRulesScopeCombo();
             notifyDialectDraftChanged();
         }
     }
@@ -411,6 +680,7 @@ public final class SqlLanguageSettingsPanel {
         customDialects.remove(key);
         customDialectTableModel.fireTableDataChanged();
         refreshDialectCombo(getSelectedDialect());
+        refreshRulesScopeCombo();
         notifyDialectDraftChanged();
     }
 
@@ -429,16 +699,20 @@ public final class SqlLanguageSettingsPanel {
         updatingUi = true;
         try {
             DefaultComboBoxModel<String> model = new DefaultComboBoxModel<>();
-            for (String builtIn : BuiltInDialects.all().keySet()) {
-                model.addElement(builtIn);
+            for (String exposed : BuiltInDialects.EXPOSED_DIALECTS) {
+                model.addElement(exposed);
             }
             for (String custom : customDialects.keySet()) {
                 if (model.getIndexOf(custom) < 0) {
                     model.addElement(custom);
                 }
             }
+            String target = (selected == null || selected.isBlank()) ? "mysql" : selected.trim();
+            if (model.getIndexOf(target) < 0) {
+                // Keep legacy saved dialect visible without expanding default dropdown options
+                model.addElement(target);
+            }
             dialectCombo.setModel(model);
-            String target = (selected == null || selected.isBlank()) ? "ansi" : selected.trim();
             dialectCombo.setSelectedItem(target);
         } finally {
             updatingUi = prevUpdating;

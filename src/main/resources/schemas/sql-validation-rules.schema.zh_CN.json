@@ -1,0 +1,159 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "MyBatisX SQL 校验规则配置",
+  "description": "存储在 $APP_CONFIG$/mybatisx-sql-validation-rules.json 中的声明式 SQL 解析与语义校验规则覆盖配置。",
+  "type": "object",
+  "additionalProperties": false,
+  "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "可选的 JSON Schema 地址。"
+    },
+    "dialects": {
+      "type": "object",
+      "description": "按方言名称组织的规则覆盖（\"*\" 表示通用全部方言；内置主推 \"mysql\"、\"postgresql\"、\"oracle\"，也支持自定义方言名）。",
+      "additionalProperties": {
+        "$ref": "#/definitions/dialectRuleSet"
+      }
+    }
+  },
+  "definitions": {
+    "dialectRuleSet": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "disabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "为 true 时，先清空该方言继承自内置或父方言的所有规则，再应用此处声明的新规则。"
+        },
+        "ignoreIdentifiers": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "语义校验时忽略的非限定标识符列表（不区分大小写）。"
+        },
+        "ignorePropertyNames": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "语义校验时忽略的限定属性名/伪列列表，如 table.rowid（不区分大小写）。"
+        },
+        "excludeIdentifiers": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "从内置或父方言的 ignoreIdentifiers 中移除的标识符。"
+        },
+        "excludePropertyNames": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "从内置或父方言的 ignorePropertyNames 中移除的属性名。"
+        },
+        "astRules": {
+          "type": "array",
+          "description": "Druid AST 遍历跳过规则，用于跳过特定运算符、函数调用或 AST 节点类。",
+          "items": { "$ref": "#/definitions/astRule" }
+        },
+        "functionArgTokenRules": {
+          "type": "array",
+          "description": "允许特定 SQL 函数参数中出现的关键字型 token 或正则模式。",
+          "items": { "$ref": "#/definitions/functionArgTokenRule" }
+        },
+        "parserRewrites": {
+          "type": "array",
+          "description": "送入 Druid 解析器前执行的正则改写或 skipValidation 跳过校验规则。",
+          "items": { "$ref": "#/definitions/parserRewriteRule" }
+        }
+      }
+    },
+    "astRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["node", "action"],
+      "properties": {
+        "node": {
+          "type": "string",
+          "enum": ["binaryOp", "unaryOp", "methodInvoke", "astClass"],
+          "description": "匹配的 AST 节点类型。"
+        },
+        "operator": {
+          "type": "string",
+          "description": "当 node 为 binaryOp 或 unaryOp 时必填（例如 COLLATE）。"
+        },
+        "name": {
+          "type": "string",
+          "description": "当 node 为 methodInvoke 或 astClass 时必填（支持 * 通配符）。"
+        },
+        "action": {
+          "type": "string",
+          "enum": ["skipRight", "skipLeft", "skipNode", "skipArgs"],
+          "description": "命中规则后执行的跳过动作。"
+        },
+        "disabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "为 true 时，移除继承或内置的同签名 AST 规则。"
+        }
+      }
+    },
+    "functionArgTokenRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["functions"],
+      "properties": {
+        "functions": {
+          "type": "array",
+          "minItems": 1,
+          "items": { "type": "string" },
+          "description": "适用的 SQL 函数名列表（\"*\" 表示任意函数）。"
+        },
+        "tokens": {
+          "type": "array",
+          "items": { "type": "string" },
+          "description": "直接放行的参数标识符列表（不区分大小写）。"
+        },
+        "tokenPattern": {
+          "type": "string",
+          "description": "匹配允许的参数标识符的正则表达式（不区分大小写）。"
+        },
+        "disabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "为 true 时，移除继承或内置的同签名函数参数规则。"
+        }
+      }
+    },
+    "parserRewriteRule": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "可选的规则名称（便于阅读及按名称禁用继承规则）。"
+        },
+        "pattern": {
+          "type": "string",
+          "description": "解析前匹配的 Java 正则表达式（CASE_INSENSITIVE | DOTALL）。"
+        },
+        "replacement": {
+          "type": "string",
+          "description": "当 action 为 replace 时的替换文本。"
+        },
+        "action": {
+          "type": "string",
+          "enum": ["replace", "skipValidation"],
+          "default": "replace",
+          "description": "replace 改写匹配文本；skipValidation 跳过整条语句的 Druid 校验。"
+        },
+        "skipCommentsAndStrings": {
+          "type": "boolean",
+          "default": true,
+          "description": "是否跳过 SQL 注释与字符串字面量内的匹配。"
+        },
+        "disabled": {
+          "type": "boolean",
+          "default": false,
+          "description": "为 true 时，按名称或 pattern 移除继承或内置的改写规则。"
+        }
+      }
+    }
+  }
+}

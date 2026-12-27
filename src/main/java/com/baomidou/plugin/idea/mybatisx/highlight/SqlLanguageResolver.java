@@ -10,6 +10,7 @@ import com.baomidou.plugin.idea.mybatisx.format.dialect.DialectRegistry;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlKeywordVersionRegistry;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRuleRegistry;
+import com.baomidou.plugin.idea.mybatisx.highlight.validation.rules.SqlValidationRulesFileStore;
 import com.baomidou.plugin.idea.mybatisx.injection.IdeaBuiltInSqlInjectionManager;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.setting.SqlFormatterSettingsState;
@@ -18,17 +19,24 @@ import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
 import com.intellij.injected.editor.VirtualFileWindow;
 import com.intellij.lang.Language;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.application.PathManager;
 import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.fileEditor.FileEditorManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.openapi.vfs.VirtualFileManager;
+import com.intellij.openapi.vfs.newvfs.BulkFileListener;
+import com.intellij.openapi.vfs.newvfs.events.VFileEvent;
 import com.intellij.util.FileContentUtilCore;
+import com.intellij.util.messages.MessageBusConnection;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -40,34 +48,88 @@ public final class SqlLanguageResolver {
 
     private static volatile DialectSnapshot cachedDialect;
     private static volatile boolean rulesSupplierRegistered;
+    private static volatile boolean rulesFileListenerRegistered;
     private static volatile boolean keywordVersionSupplierRegistered;
 
     private SqlLanguageResolver() {
     }
 
     /**
-     * Ensures {@link SqlValidationRuleRegistry} reads user-configured JSON validation/rewrite rules
-     * from {@link MybatisXSettings}. Safe to call in unit tests without an IntelliJ application.
+     * Resolves the standalone global SQL validation rules JSON file path
+     * ({@code $APP_CONFIG$/mybatisx-sql-validation-rules.json}), or {@code null} when no
+     * IntelliJ application is active (e.g. pure unit tests).
+     */
+    public static @Nullable Path getValidationRulesFilePath() {
+        if (ApplicationManager.getApplication() == null) {
+            return null;
+        }
+        try {
+            return PathManager.getOptionsDir().resolve(SqlValidationRulesFileStore.FILE_NAME);
+        } catch (RuntimeException ignored) {
+            return null;
+        }
+    }
+
+    /**
+     * Ensures {@link SqlValidationRuleRegistry} reads user-configured validation/rewrite rules from
+     * {@code $APP_CONFIG$/mybatisx-sql-validation-rules.json}, migrating legacy
+     * {@code mybatisx.xml} {@code validationRulesJson} safely on first access without deleting the
+     * backup field. Also subscribes to VFS saves for live hot-reload.
      */
     public static void ensureValidationRulesProviderRegistered() {
-        if (rulesSupplierRegistered) {
-            return;
-        }
         if (ApplicationManager.getApplication() == null) {
             return;
         }
-        rulesSupplierRegistered = true;
-        SqlValidationRuleRegistry.setUserRulesSupplier(() -> {
-            if (ApplicationManager.getApplication() == null) {
-                return null;
-            }
+        if (!rulesSupplierRegistered) {
+            rulesSupplierRegistered = true;
+            SqlValidationRuleRegistry.setUserRulesSupplier(() -> {
+                if (ApplicationManager.getApplication() == null) {
+                    return null;
+                }
+                try {
+                    Path rulesFile = getValidationRulesFilePath();
+                    SqlFormatterSettingsState state = MybatisXSettings.getInstance().getSqlFormatter();
+                    String legacyJson = state == null ? null : state.getValidationRulesJson();
+                    if (rulesFile != null) {
+                        SqlValidationRulesFileStore.migrateLegacyIfNeeded(rulesFile, legacyJson);
+                        String fromFile = SqlValidationRulesFileStore.readCached(rulesFile);
+                        if (fromFile != null) {
+                            return fromFile;
+                        }
+                    }
+                    return legacyJson;
+                } catch (RuntimeException ignored) {
+                    return null;
+                }
+            });
+        }
+        if (!rulesFileListenerRegistered) {
+            rulesFileListenerRegistered = true;
             try {
-                SqlFormatterSettingsState state = MybatisXSettings.getInstance().getSqlFormatter();
-                return state == null ? null : state.getValidationRulesJson();
+                MessageBusConnection conn = ApplicationManager.getApplication().getMessageBus().connect();
+                conn.subscribe(VirtualFileManager.VFS_CHANGES, new BulkFileListener() {
+                    @Override
+                    public void after(@NotNull List<? extends @NotNull VFileEvent> events) {
+                        boolean relevant = false;
+                        for (VFileEvent event : events) {
+                            String path = event.getPath();
+                            if (path.endsWith("/" + SqlValidationRulesFileStore.FILE_NAME)
+                                || path.endsWith("\\" + SqlValidationRulesFileStore.FILE_NAME)
+                                || path.equals(SqlValidationRulesFileStore.FILE_NAME)) {
+                                relevant = true;
+                                break;
+                            }
+                        }
+                        if (relevant) {
+                            SqlValidationRulesFileStore.invalidateCache();
+                            SqlValidationRuleRegistry.invalidateUserRules();
+                            ApplicationManager.getApplication().invokeLater(() -> invalidateAndRefreshEditors(false));
+                        }
+                    }
+                });
             } catch (RuntimeException ignored) {
-                return null;
             }
-        });
+        }
     }
 
     /**

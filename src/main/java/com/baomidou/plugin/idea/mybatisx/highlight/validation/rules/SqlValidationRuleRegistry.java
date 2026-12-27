@@ -8,9 +8,14 @@ import org.jetbrains.annotations.Nullable;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
@@ -18,13 +23,14 @@ import java.util.function.Supplier;
  * Resolves effective {@link SqlValidationRuleSet} instances by merging built-in JSON rules
  * ({@code /dialects/validation-rules.json}) with optional user-configured JSON overrides.
  * <p>
- * Resolution precedence (later entries extend/augment earlier ones):
+ * Resolution precedence (later entries extend, exclude, or disable earlier ones):
  * <ol>
  *   <li>Built-in {@code "*"}</li>
- *   <li>Built-in {@code <canonicalDialect>} (e.g. {@code mysql} for {@code mariadb}/{@code tidb})</li>
+ *   <li>Built-in ancestor chain from {@link SqlDialect#getInheritanceChain()} (root to nearest parent)</li>
+ *   <li>Built-in {@code <canonicalDialect>} (and {@code <exactDialectName>} when different)</li>
  *   <li>User {@code "*"}</li>
- *   <li>User {@code <canonicalDialect>}</li>
- *   <li>User {@code <exactDialectName>} (when different from canonical name)</li>
+ *   <li>User ancestor chain (root to nearest parent)</li>
+ *   <li>User {@code <canonicalDialect>} (and {@code <exactDialectName>} when different)</li>
  * </ol>
  */
 public final class SqlValidationRuleRegistry {
@@ -129,8 +135,9 @@ public final class SqlValidationRuleRegistry {
             }
         }
 
-        String cacheKey = dialectName + "|" + canonical;
-        return RESOLVED_CACHE.computeIfAbsent(cacheKey, k -> mergeFor(dialectName, canonical, cachedUserCatalog));
+        List<String> chain = (dialect == null) ? List.of() : dialect.getInheritanceChain();
+        String cacheKey = dialectName + "|" + canonical + "|" + String.join(",", chain);
+        return RESOLVED_CACHE.computeIfAbsent(cacheKey, k -> mergeFor(dialectName, canonical, chain, cachedUserCatalog));
     }
 
     /**
@@ -143,27 +150,54 @@ public final class SqlValidationRuleRegistry {
             ? "ansi"
             : dialect.getName().trim().toLowerCase(Locale.ROOT);
         String canonical = BuiltInDialects.canonicalName(dialectName);
+        List<String> chain = (dialect == null) ? List.of() : dialect.getInheritanceChain();
         Map<String, SqlValidationRuleSet> userCatalog = (customRulesJson == null || customRulesJson.isBlank())
             ? Map.of()
             : SqlValidationRuleSet.parseCatalogJson(customRulesJson);
-        return mergeFor(dialectName, canonical, userCatalog);
+        return mergeFor(dialectName, canonical, chain, userCatalog);
     }
 
     private static @NotNull SqlValidationRuleSet mergeFor(@NotNull String dialectName,
                                                           @NotNull String canonical,
+                                                          @NotNull List<String> inheritanceChain,
                                                           @NotNull Map<String, SqlValidationRuleSet> userCatalog) {
+        List<String> orderedKeys = collectLookupOrder(dialectName, canonical, inheritanceChain);
         SqlValidationRuleSet merged = SqlValidationRuleSet.EMPTY;
         merged = merged.mergeWith(BUILTIN_CATALOG.get("*"));
-        merged = merged.mergeWith(BUILTIN_CATALOG.get(canonical));
-        if (!dialectName.equals(canonical)) {
-            merged = merged.mergeWith(BUILTIN_CATALOG.get(dialectName));
+        for (String key : orderedKeys) {
+            merged = merged.mergeWith(BUILTIN_CATALOG.get(key));
         }
         merged = merged.mergeWith(userCatalog.get("*"));
-        merged = merged.mergeWith(userCatalog.get(canonical));
-        if (!dialectName.equals(canonical)) {
-            merged = merged.mergeWith(userCatalog.get(dialectName));
+        for (String key : orderedKeys) {
+            merged = merged.mergeWith(userCatalog.get(key));
         }
         return merged;
+    }
+
+    private static @NotNull List<String> collectLookupOrder(@NotNull String dialectName,
+                                                            @NotNull String canonical,
+                                                            @NotNull List<String> inheritanceChain) {
+        // Order from farthest ancestor -> nearest parent -> canonical dialect -> exact dialect name
+        Set<String> seen = new LinkedHashSet<>();
+        List<String> reversedAncestors = new ArrayList<>(inheritanceChain);
+        Collections.reverse(reversedAncestors);
+        for (String ancestor : reversedAncestors) {
+            if (ancestor == null || ancestor.isBlank()) {
+                continue;
+            }
+            String norm = ancestor.trim().toLowerCase(Locale.ROOT);
+            String ancestorCanonical = BuiltInDialects.canonicalName(norm);
+            seen.add(ancestorCanonical);
+            if (!norm.equals(ancestorCanonical)) {
+                seen.add(norm);
+            }
+        }
+        seen.add(canonical);
+        if (!dialectName.equals(canonical)) {
+            seen.add(dialectName);
+        }
+        seen.remove("*");
+        return new ArrayList<>(seen);
     }
 
     private static @NotNull String loadBuiltInJson() {

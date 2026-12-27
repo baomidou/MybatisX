@@ -351,7 +351,8 @@ public final class SqlKeywordVersionRegistry {
             resolvedBase.getRecognizedIdentifierQuotes(),
             resolvedBase.getStringQuotes(),
             resolvedBase.isSupportsDollarQuotedStrings(),
-            resolvedBase.isSupportsHashLineComment()
+            resolvedBase.isSupportsHashLineComment(),
+            resolvedBase.getInheritanceChain()
         );
     }
 

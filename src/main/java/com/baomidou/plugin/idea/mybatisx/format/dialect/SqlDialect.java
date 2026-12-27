@@ -1,7 +1,9 @@
 package com.baomidou.plugin.idea.mybatisx.format.dialect;
 
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 
@@ -24,6 +26,7 @@ public final class SqlDialect {
     private final Set<Character> stringQuotes;
     private final boolean supportsDollarQuotedStrings;
     private final boolean supportsHashLineComment;
+    private final List<String> inheritanceChain;
 
     public SqlDialect(String name,
                       String requestedName,
@@ -70,6 +73,40 @@ public final class SqlDialect {
                       Set<Character> stringQuotes,
                       boolean supportsDollarQuotedStrings,
                       boolean supportsHashLineComment) {
+        this(
+            name,
+            requestedName,
+            fallbackUsed,
+            fallbackWarning,
+            keywords,
+            compoundKeywords,
+            functions,
+            disabledFunctions,
+            dataTypes,
+            primaryIdentifierQuote,
+            recognizedIdentifierQuotes,
+            stringQuotes,
+            supportsDollarQuotedStrings,
+            supportsHashLineComment,
+            Collections.emptyList()
+        );
+    }
+
+    public SqlDialect(String name,
+                      String requestedName,
+                      boolean fallbackUsed,
+                      String fallbackWarning,
+                      Set<String> keywords,
+                      Set<String> compoundKeywords,
+                      Set<String> functions,
+                      Set<String> disabledFunctions,
+                      Set<String> dataTypes,
+                      QuotePair primaryIdentifierQuote,
+                      Set<QuotePair> recognizedIdentifierQuotes,
+                      Set<Character> stringQuotes,
+                      boolean supportsDollarQuotedStrings,
+                      boolean supportsHashLineComment,
+                      List<String> inheritanceChain) {
         this.name = name;
         this.requestedName = requestedName;
         this.fallbackUsed = fallbackUsed;
@@ -86,6 +123,9 @@ public final class SqlDialect {
         this.stringQuotes = Collections.unmodifiableSet(new LinkedHashSet<>(stringQuotes));
         this.supportsDollarQuotedStrings = supportsDollarQuotedStrings;
         this.supportsHashLineComment = supportsHashLineComment;
+        this.inheritanceChain = inheritanceChain == null || inheritanceChain.isEmpty()
+            ? Collections.emptyList()
+            : Collections.unmodifiableList(new ArrayList<>(inheritanceChain));
     }
 
     public String getName() {
@@ -142,6 +182,13 @@ public final class SqlDialect {
 
     public boolean isSupportsHashLineComment() {
         return supportsHashLineComment;
+    }
+
+    /**
+     * Ancestor dialect names ordered from nearest parent to root (empty for built-in dialects).
+     */
+    public List<String> getInheritanceChain() {
+        return inheritanceChain;
     }
 
     public boolean isKeyword(String word) {
@@ -205,7 +252,8 @@ public final class SqlDialect {
             this.recognizedIdentifierQuotes,
             this.stringQuotes,
             this.supportsDollarQuotedStrings,
-            this.supportsHashLineComment
+            this.supportsHashLineComment,
+            this.inheritanceChain
         );
     }
 
@@ -237,6 +285,7 @@ public final class SqlDialect {
         private final Set<Character> stringQuotes = new LinkedHashSet<>();
         private boolean supportsDollarQuotedStrings;
         private boolean supportsHashLineComment;
+        private final List<String> inheritanceChain = new ArrayList<>();
 
         public Builder(String name) {
             this.name = name;
@@ -394,6 +443,18 @@ public final class SqlDialect {
             return this;
         }
 
+        public Builder inheritanceChain(List<String> chain) {
+            this.inheritanceChain.clear();
+            if (chain != null) {
+                for (String item : chain) {
+                    if (item != null && !item.isBlank()) {
+                        this.inheritanceChain.add(item.trim());
+                    }
+                }
+            }
+            return this;
+        }
+
         public SqlDialect build() {
             if (recognizedIdentifierQuotes.isEmpty()) {
                 recognizedIdentifierQuotes.add(primaryIdentifierQuote);
@@ -409,12 +470,14 @@ public final class SqlDialect {
                 keywords,
                 compoundKeywords,
                 functions,
+                Collections.emptySet(),
                 dataTypes,
                 primaryIdentifierQuote,
                 recognizedIdentifierQuotes,
                 stringQuotes,
                 supportsDollarQuotedStrings,
-                supportsHashLineComment
+                supportsHashLineComment,
+                inheritanceChain
             );
         }
 

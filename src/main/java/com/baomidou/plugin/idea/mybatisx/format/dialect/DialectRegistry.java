@@ -2,8 +2,10 @@ package com.baomidou.plugin.idea.mybatisx.format.dialect;
 
 import com.baomidou.plugin.idea.mybatisx.format.config.CustomDialectConfig;
 
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
@@ -93,6 +95,20 @@ public final class DialectRegistry {
             }
 
             SqlDialect.Builder builder = baseDialect.toBuilder(displayName);
+            List<String> chain = new ArrayList<>();
+            String baseDisplay = baseDialect.getName();
+            if (baseDisplay != null && !baseDisplay.isBlank() && !baseDisplay.equalsIgnoreCase(displayName)) {
+                chain.add(baseDisplay.trim().toLowerCase(Locale.ROOT));
+            }
+            for (String ancestor : baseDialect.getInheritanceChain()) {
+                if (ancestor != null && !ancestor.isBlank()) {
+                    String norm = ancestor.trim().toLowerCase(Locale.ROOT);
+                    if (!norm.equalsIgnoreCase(displayName) && !chain.contains(norm)) {
+                        chain.add(norm);
+                    }
+                }
+            }
+            builder.inheritanceChain(chain);
             builder.addKeywords(cfg.getExtraKeywords());
             builder.addFunctions(cfg.getExtraFunctions());
             builder.addDataTypes(cfg.getExtraDataTypes());
@@ -127,7 +143,8 @@ public final class DialectRegistry {
                     built.getRecognizedIdentifierQuotes(),
                     built.getStringQuotes(),
                     built.isSupportsDollarQuotedStrings(),
-                    built.isSupportsHashLineComment()
+                    built.isSupportsHashLineComment(),
+                    built.getInheritanceChain()
                 );
             }
             return built;
