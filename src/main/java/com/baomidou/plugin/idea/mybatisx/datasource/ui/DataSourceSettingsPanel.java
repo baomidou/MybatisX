@@ -4,6 +4,9 @@ import com.baomidou.plugin.idea.mybatisx.datasource.driver.JdbcDriverManager;
 import com.baomidou.plugin.idea.mybatisx.datasource.driver.JdbcDriverManager.DriverResolution;
 import com.baomidou.plugin.idea.mybatisx.datasource.exec.StandaloneConnectionManager;
 import com.baomidou.plugin.idea.mybatisx.datasource.exec.StandaloneConnectionManager.ConnectionTestResult;
+import com.baomidou.plugin.idea.mybatisx.datasource.exporter.DBeaverDataSourceExporter;
+import com.baomidou.plugin.idea.mybatisx.datasource.exporter.NavicatNcxExporter;
+import com.baomidou.plugin.idea.mybatisx.datasource.exporter.NavicatNcxExporter.ExportCredentials;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.AuthType;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DbmsType;
@@ -21,6 +24,7 @@ import com.baomidou.plugin.idea.mybatisx.datasource.storage.DataSourceSecretStor
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.DataSourceSecretStore.SecretKind;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.DataSourceSecretStore.TransientSecrets;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
+import com.baomidou.plugin.idea.mybatisx.datasource.ui.DBeaverImportDataSourceDialog.ImportedDBeaverDataSource;
 import com.baomidou.plugin.idea.mybatisx.datasource.ui.NavicatImportDataSourceDialog.ImportedNavicatDataSource;
 import com.baomidou.plugin.idea.mybatisx.datasource.ui.SpringImportDataSourceDialog.ImportedDataSource;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
@@ -35,10 +39,12 @@ import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
 import com.intellij.openapi.fileChooser.FileChooser;
 import com.intellij.openapi.fileChooser.FileChooserDescriptor;
+import com.intellij.openapi.progress.ProgressManager;
 import com.intellij.openapi.project.DumbAwareAction;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
 import com.intellij.openapi.ui.ComboBox;
+import com.intellij.openapi.ui.Messages;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.ui.ColoredListCellRenderer;
 import com.intellij.ui.DocumentAdapter;
@@ -204,7 +210,6 @@ public final class DataSourceSettingsPanel {
     }
 
     private final @Nullable Project contextProject;
-    private final @Nullable Runnable popOutHandler;
     private final boolean databasePluginAvailable = DataGripExtractorPaths.isDatabasePluginAvailable();
 
     // Working copies (never mutate persisted state until apply())
@@ -230,7 +235,6 @@ public final class DataSourceSettingsPanel {
     private boolean cascadeEnabled = true;
     private final JBLabel envBannerIconLabel = new JBLabel(AllIcons.General.Information);
     private final WrappingHintArea envBannerArea = new WrappingHintArea();
-    private final JButton openStandaloneButton = new JButton(AllIcons.Nodes.DataTables);
     private final HelpTutorialButton overviewHelpButton =
         new HelpTutorialButton("tutorial.dataSource.overview.title", "tutorial.dataSource.overview.body");
     private final JBLabel providerModeLabel = new JBLabel();
@@ -420,7 +424,6 @@ public final class DataSourceSettingsPanel {
                             @Nullable Runnable popOutHandler,
                             @Nullable WorkingSnapshot initialSnapshot) {
         this.contextProject = project;
-        this.popOutHandler = popOutHandler;
         this.defaultPasswordEchoChar = dbPasswordField.getEchoChar() == 0 ? '\u2022' : dbPasswordField.getEchoChar();
 
         configureRenderers();
@@ -784,12 +787,6 @@ public final class DataSourceSettingsPanel {
 
         JPanel bannerActions = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(4), 0));
         bannerActions.setOpaque(false);
-        if (popOutHandler != null) {
-            openStandaloneButton.setFocusable(false);
-            openStandaloneButton.setMargin(JBUI.insets(2, 8));
-            openStandaloneButton.addActionListener(e -> popOutHandler.run());
-            bannerActions.add(openStandaloneButton);
-        }
         bannerActions.add(overviewHelpButton);
         banner.add(bannerActions, BorderLayout.EAST);
         return banner;
@@ -881,6 +878,44 @@ public final class DataSourceSettingsPanel {
                 @Override
                 public void update(@NotNull AnActionEvent e) {
                     e.getPresentation().setEnabled(cascadeEnabled);
+                }
+
+                @Override
+                public @NotNull ActionUpdateThread getActionUpdateThread() {
+                    return ActionUpdateThread.EDT;
+                }
+            })
+            .addExtraAction(new DumbAwareAction(
+                () -> MybatisXBundle.message("dataSource.action.importDBeaver"),
+                AllIcons.Nodes.DataTables
+            ) {
+                @Override
+                public void actionPerformed(@NotNull AnActionEvent e) {
+                    importFromDBeaver();
+                }
+
+                @Override
+                public void update(@NotNull AnActionEvent e) {
+                    e.getPresentation().setEnabled(cascadeEnabled);
+                }
+
+                @Override
+                public @NotNull ActionUpdateThread getActionUpdateThread() {
+                    return ActionUpdateThread.EDT;
+                }
+            })
+            .addExtraAction(new DumbAwareAction(
+                () -> MybatisXBundle.message("dataSource.action.export"),
+                AllIcons.ToolbarDecorator.Export
+            ) {
+                @Override
+                public void actionPerformed(@NotNull AnActionEvent e) {
+                    exportDataSources();
+                }
+
+                @Override
+                public void update(@NotNull AnActionEvent e) {
+                    e.getPresentation().setEnabled(cascadeEnabled && !workingDataSources.isEmpty());
                 }
 
                 @Override
@@ -1508,8 +1543,6 @@ public final class DataSourceSettingsPanel {
         envBannerArea.setText(MybatisXBundle.message(
             databasePluginAvailable ? "dataSource.env.ultimateMode" : "dataSource.env.communityMode"
         ));
-        openStandaloneButton.setText(MybatisXBundle.message("dataSource.button.openStandalone"));
-        openStandaloneButton.setToolTipText(MybatisXBundle.message("dataSource.tooltip.openStandalone"));
         overviewHelpButton.applyTexts();
 
         providerModeLabel.setText(MybatisXBundle.message("dataSource.providerMode.label"));
@@ -1658,7 +1691,6 @@ public final class DataSourceSettingsPanel {
             MybatisXBundle.message(msgKey),
             MybatisXBundle.message("settings.cascade.switchProviderLink")
         );
-        openStandaloneButton.setEnabled(cascadeEnabled);
         SettingsSessionContext.setComponentTreeEnabled(mainTabs, cascadeEnabled);
         if (cascadeEnabled) {
             updateEditorFieldStates();
@@ -1968,15 +2000,7 @@ public final class DataSourceSettingsPanel {
                     cfg.setName(generateUniqueName(cfg.getName()));
                     workingDataSources.add(cfg);
                     dsListModel.addElement(cfg);
-                    char[] pwd = item.takePassword();
-                    if (pwd != null && pwd.length > 0) {
-                        try {
-                            TransientSecrets ts = pendingSecretsByDsId.computeIfAbsent(cfg.getId(), k -> new TransientSecrets());
-                            ts.put(SecretKind.DB_PASSWORD, pwd);
-                        } finally {
-                            Arrays.fill(pwd, '\0');
-                        }
-                    }
+                    putPendingSecret(cfg.getId(), SecretKind.DB_PASSWORD, item.takePassword());
                     item.wipe();
                     lastAdded = cfg;
                 }
@@ -2016,24 +2040,8 @@ public final class DataSourceSettingsPanel {
                     cfg.setName(generateUniqueName(cfg.getName()));
                     workingDataSources.add(cfg);
                     dsListModel.addElement(cfg);
-                    char[] dbPwd = item.takeDbPassword();
-                    if (dbPwd != null && dbPwd.length > 0) {
-                        try {
-                            TransientSecrets ts = pendingSecretsByDsId.computeIfAbsent(cfg.getId(), k -> new TransientSecrets());
-                            ts.put(SecretKind.DB_PASSWORD, dbPwd);
-                        } finally {
-                            Arrays.fill(dbPwd, '\0');
-                        }
-                    }
-                    char[] sshPwd = item.takeSshPassword();
-                    if (sshPwd != null && sshPwd.length > 0) {
-                        try {
-                            TransientSecrets ts = pendingSecretsByDsId.computeIfAbsent(cfg.getId(), k -> new TransientSecrets());
-                            ts.put(SecretKind.SSH_PASSWORD, sshPwd);
-                        } finally {
-                            Arrays.fill(sshPwd, '\0');
-                        }
-                    }
+                    putPendingSecret(cfg.getId(), SecretKind.DB_PASSWORD, item.takeDbPassword());
+                    putPendingSecret(cfg.getId(), SecretKind.SSH_PASSWORD, item.takeSshPassword());
                     item.wipe();
                     lastAdded = cfg;
                 }
@@ -2051,6 +2059,191 @@ public final class DataSourceSettingsPanel {
             }
         } finally {
             dialog.wipeSecrets();
+        }
+    }
+
+    private void importFromDBeaver() {
+        commitCurrentDsEditorToModel();
+        DBeaverImportDataSourceDialog dialog = new DBeaverImportDataSourceDialog(resolveActiveProject());
+        try {
+            if (!dialog.showAndGet()) {
+                return;
+            }
+            List<ImportedDBeaverDataSource> imported = dialog.buildImportedDataSources();
+            if (imported.isEmpty()) {
+                return;
+            }
+            MybatisXDataSourceConfig lastAdded = null;
+            loadingUi = true;
+            try {
+                for (ImportedDBeaverDataSource item : imported) {
+                    MybatisXDataSourceConfig cfg = item.config();
+                    cfg.setName(generateUniqueName(cfg.getName()));
+                    workingDataSources.add(cfg);
+                    dsListModel.addElement(cfg);
+                    putPendingSecret(cfg.getId(), SecretKind.DB_PASSWORD, item.takeDbPassword());
+                    putPendingSecret(cfg.getId(), SecretKind.SSH_PASSWORD, item.takeSshPassword());
+                    putPendingSecret(cfg.getId(), SecretKind.SSH_PASSPHRASE, item.takeSshPassphrase());
+                    item.wipe();
+                    lastAdded = cfg;
+                }
+                if (lastAdded != null) {
+                    dsList.setSelectedValue(lastAdded, true);
+                }
+            } finally {
+                loadingUi = false;
+                for (ImportedDBeaverDataSource item : imported) {
+                    item.wipe();
+                }
+            }
+            if (lastAdded != null) {
+                loadSelectedDsIntoEditor();
+            }
+        } finally {
+            dialog.wipeSecrets();
+        }
+    }
+
+    private void exportDataSources() {
+        commitCurrentDsEditorToModel();
+        if (workingDataSources.isEmpty()) {
+            return;
+        }
+        Project project = resolveActiveProject();
+        ExportDataSourcesDialog dialog = new ExportDataSourcesDialog(
+            project,
+            workingDataSources,
+            ExportDataSourcesDialog.ExportFormat.NAVICAT_NCX
+        );
+        if (!dialog.showAndGet()) {
+            return;
+        }
+        List<MybatisXDataSourceConfig> selectedConfigs = dialog.getSelectedConfigs();
+        if (selectedConfigs.isEmpty()) {
+            return;
+        }
+        ExportDataSourcesDialog.ExportFormat format = dialog.getSelectedFormat();
+        boolean includePasswords = dialog.isIncludePasswords();
+        java.nio.file.Path targetPath = dialog.getTargetPath();
+        Map<DbmsType, List<UrlParamEntry>> defaultsSnapshot = new EnumMap<>(DbmsType.class);
+        for (Map.Entry<DbmsType, List<UrlParamEntry>> e : workingDefaultsByDbms.entrySet()) {
+            defaultsSnapshot.put(e.getKey(), copyParams(e.getValue()));
+        }
+        Map<String, TransientSecrets> pendingSnapshot = new LinkedHashMap<>();
+        if (includePasswords) {
+            for (MybatisXDataSourceConfig cfg : selectedConfigs) {
+                TransientSecrets ts = pendingSecretsByDsId.get(cfg.getId());
+                if (ts != null) {
+                    pendingSnapshot.put(cfg.getId(), ts.copy());
+                }
+            }
+        }
+
+        final String[] errorHolder = new String[1];
+        final int[] exportedHolder = new int[1];
+        final int[] skippedHolder = new int[1];
+        final boolean[] wroteCredsHolder = new boolean[1];
+
+        Runnable task = () -> {
+            Map<String, ExportCredentials> credsMap = new LinkedHashMap<>();
+            try {
+                if (includePasswords) {
+                    DataSourceSecretStore secretStore = DataSourceSecretStore.getInstance();
+                    for (MybatisXDataSourceConfig cfg : selectedConfigs) {
+                        TransientSecrets pending = pendingSnapshot.get(cfg.getId());
+                        char[] dbPwd = resolveSecretForExport(secretStore, pending, cfg.getId(), SecretKind.DB_PASSWORD, cfg.getPasswordStoragePolicyOption());
+                        char[] sshPwd = resolveSecretForExport(secretStore, pending, cfg.getId(), SecretKind.SSH_PASSWORD, cfg.getSsh().getPasswordStoragePolicyOption());
+                        char[] sshPass = resolveSecretForExport(secretStore, pending, cfg.getId(), SecretKind.SSH_PASSPHRASE, cfg.getSsh().getPasswordStoragePolicyOption());
+                        credsMap.put(cfg.getId(), new ExportCredentials(dbPwd, sshPwd, sshPass));
+                        if (dbPwd != null) Arrays.fill(dbPwd, '\0');
+                        if (sshPwd != null) Arrays.fill(sshPwd, '\0');
+                        if (sshPass != null) Arrays.fill(sshPass, '\0');
+                    }
+                }
+                if (format == ExportDataSourcesDialog.ExportFormat.NAVICAT_NCX) {
+                    NavicatNcxExporter.ExportResult res = NavicatNcxExporter.exportToFile(
+                        selectedConfigs, credsMap, includePasswords, targetPath
+                    );
+                    exportedHolder[0] = res.exportedCount();
+                    skippedHolder[0] = res.skippedConnections().size();
+                } else {
+                    DBeaverDataSourceExporter.ExportBundle res = DBeaverDataSourceExporter.exportToDirectory(
+                        selectedConfigs, defaultsSnapshot, credsMap, includePasswords, targetPath
+                    );
+                    exportedHolder[0] = res.exportedCount();
+                    wroteCredsHolder[0] = res.hasCredentialsFile();
+                }
+            } catch (Exception ex) {
+                errorHolder[0] = ex.getMessage() != null ? ex.getMessage() : ex.getClass().getSimpleName();
+            } finally {
+                for (ExportCredentials c : credsMap.values()) {
+                    c.wipe();
+                }
+                for (TransientSecrets ts : pendingSnapshot.values()) {
+                    ts.wipe();
+                }
+            }
+        };
+
+        boolean finished = ProgressManager.getInstance().runProcessWithProgressSynchronously(
+            task,
+            MybatisXBundle.message("dataSource.export.progressTitle"),
+            false,
+            project
+        );
+        if (!finished) {
+            return;
+        }
+        if (errorHolder[0] != null) {
+            Messages.showErrorDialog(
+                rootPanel,
+                MybatisXBundle.message("dataSource.export.error.failed", errorHolder[0]),
+                MybatisXBundle.message("dataSource.export.title")
+            );
+            return;
+        }
+        String summary;
+        if (format == ExportDataSourcesDialog.ExportFormat.NAVICAT_NCX) {
+            summary = skippedHolder[0] > 0
+                ? MybatisXBundle.message("dataSource.export.success.navicatWithSkip", exportedHolder[0], skippedHolder[0], targetPath.toString())
+                : MybatisXBundle.message("dataSource.export.success.navicat", exportedHolder[0], targetPath.toString());
+        } else {
+            summary = wroteCredsHolder[0]
+                ? MybatisXBundle.message("dataSource.export.success.dbeaverWithCreds", exportedHolder[0], targetPath.toString())
+                : MybatisXBundle.message("dataSource.export.success.dbeaver", exportedHolder[0], targetPath.toString());
+        }
+        Messages.showInfoMessage(rootPanel, summary, MybatisXBundle.message("dataSource.export.title"));
+    }
+
+    private static char @Nullable [] resolveSecretForExport(@NotNull DataSourceSecretStore store,
+                                                            @Nullable TransientSecrets pending,
+                                                            @NotNull String dsId,
+                                                            @NotNull SecretKind kind,
+                                                            @NotNull PasswordStoragePolicy policy) {
+        if (pending != null) {
+            if (pending.isMarkedCleared(kind)) {
+                return null;
+            }
+            char[] pendingVal = pending.getCopy(kind);
+            if (pendingVal != null && pendingVal.length > 0) {
+                return pendingVal;
+            }
+        }
+        String stored = store.getStoredSecret(dsId, kind, policy);
+        return (stored != null && !stored.isEmpty()) ? stored.toCharArray() : null;
+    }
+
+    private void putPendingSecret(@NotNull String dataSourceId,
+                                  @NotNull SecretKind kind,
+                                  char @Nullable [] secret) {
+        if (secret == null || secret.length == 0) {
+            return;
+        }
+        try {
+            TransientSecrets ts = pendingSecretsByDsId.computeIfAbsent(dataSourceId, k -> new TransientSecrets());
+            ts.put(kind, secret);
+        } finally {
+            Arrays.fill(secret, '\0');
         }
     }
 
