@@ -64,6 +64,13 @@ import java.util.function.BiConsumer;
  */
 public final class SqlLanguageSettingsPanel {
 
+    /**
+     * Temporarily hides the Custom SQL Dialects table and SQL Validation Rules UI sections
+     * before release until the configuration UX is finalized. All underlying storage, file loading,
+     * inheritance, and schema validation remain active.
+     */
+    private static final boolean SHOW_CUSTOM_DIALECT_AND_RULES_UI = false;
+
     private final @Nullable BiConsumer<String, Map<String, CustomDialectConfig>> onDialectChanged;
     private final JPanel rootPanel;
 
@@ -265,24 +272,31 @@ public final class SqlLanguageSettingsPanel {
         dialectHintWrapper.setBorder(JBUI.Borders.empty(4, 4, 0, 0));
         dialectHintWrapper.add(defaultDialectHintArea, BorderLayout.CENTER);
 
-        rootPanel = FormBuilder.createFormBuilder()
+        FormBuilder builder = FormBuilder.createFormBuilder()
             .addComponent(introBanner)
             .addVerticalGap(8)
             .addComponent(dialectSeparator)
             .addLabeledComponent(defaultDialectLabel, dialectCombo)
             .addComponent(dialectHintWrapper)
-            .addVerticalGap(10)
-            .addComponent(customDialectsSeparator)
-            .addComponentFillVertically(customSection, 4)
-            .addVerticalGap(10)
-            .addComponent(validationRulesSeparator)
-            .addComponent(rulesSection)
-            .addVerticalGap(10)
+            .addVerticalGap(10);
+        if (SHOW_CUSTOM_DIALECT_AND_RULES_UI) {
+            builder
+                .addComponent(customDialectsSeparator)
+                .addComponentFillVertically(customSection, 4)
+                .addVerticalGap(10)
+                .addComponent(validationRulesSeparator)
+                .addComponent(rulesSection)
+                .addVerticalGap(10);
+        }
+        builder
             .addComponent(druidRuntimeSection.getComponent())
             .addVerticalGap(10)
             .addComponent(childrenSeparator)
-            .addComponent(childrenCard)
-            .getPanel();
+            .addComponent(childrenCard);
+        if (!SHOW_CUSTOM_DIALECT_AND_RULES_UI) {
+            builder.addComponentFillVertically(new JPanel(), 0);
+        }
+        rootPanel = builder.getPanel();
         rootPanel.setBorder(JBUI.Borders.empty(6, 10));
 
         dialectCombo.addActionListener(e -> {
