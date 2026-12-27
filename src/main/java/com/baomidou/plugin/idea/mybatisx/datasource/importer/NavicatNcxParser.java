@@ -687,9 +687,9 @@ public final class NavicatNcxParser {
     }
 
     /**
-     * Encrypts plaintext using Navicat 12+ (AES-128-CBC / PKCS5Padding). Used for round-trip tests.
+     * Encrypts plaintext using Navicat 12+ (AES-128-CBC / PKCS5Padding). Used for export and round-trip tests.
      */
-    static @NotNull String encryptNavicat12(char @NotNull [] plaintext) {
+    public static @NotNull String encryptNavicat12(char @NotNull [] plaintext) {
         byte[] plainBytes = encodeUtf8Bytes(plaintext);
         byte[] cipherBytes = null;
         try {

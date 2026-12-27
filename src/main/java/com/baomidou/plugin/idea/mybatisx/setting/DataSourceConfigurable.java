@@ -1,13 +1,10 @@
 package com.baomidou.plugin.idea.mybatisx.setting;
 
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
-import com.baomidou.plugin.idea.mybatisx.datasource.ui.DataSourceManagerDialog;
 import com.baomidou.plugin.idea.mybatisx.datasource.ui.DataSourceSettingsPanel;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.DataGripExtractorPaths;
 import com.intellij.openapi.options.SearchableConfigurable;
-import com.intellij.openapi.project.Project;
-import com.intellij.openapi.project.ProjectManager;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -52,7 +49,7 @@ public class DataSourceConfigurable implements SearchableConfigurable {
     @Override
     public @Nullable JComponent createComponent() {
         if (panel == null) {
-            panel = new DataSourceSettingsPanel(null, this::openInStandaloneDialog);
+            panel = new DataSourceSettingsPanel(null, null);
         }
         if (languageChangeListener == null) {
             languageChangeListener = () -> {
@@ -82,36 +79,6 @@ public class DataSourceConfigurable implements SearchableConfigurable {
         return SettingsSessionContext.resolvePersistedProviderMode(
             DataGripExtractorPaths.isDatabasePluginAvailable()
         );
-    }
-
-    private void openInStandaloneDialog() {
-        if (panel == null) {
-            return;
-        }
-        Project project = resolveActiveProject();
-        try (DataSourceSettingsPanel.WorkingSnapshot snapshot = panel.captureWorkingSnapshot()) {
-            DataSourceManagerDialog dialog = DataSourceManagerDialog.forSnapshot(project, snapshot);
-            if (dialog.showAndGet()) {
-                try (DataSourceSettingsPanel.WorkingSnapshot updated = dialog.takeResultSnapshot()) {
-                    if (updated != null && panel != null) {
-                        panel.restoreWorkingSnapshot(updated);
-                    }
-                }
-            }
-        }
-    }
-
-    private static @Nullable Project resolveActiveProject() {
-        try {
-            Project[] open = ProjectManager.getInstance().getOpenProjects();
-            for (Project p : open) {
-                if (p != null && !p.isDisposed()) {
-                    return p;
-                }
-            }
-        } catch (Throwable ignored) {
-        }
-        return null;
     }
 
     @Override
