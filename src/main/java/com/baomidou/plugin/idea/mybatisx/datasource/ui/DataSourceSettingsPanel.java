@@ -21,6 +21,7 @@ import com.baomidou.plugin.idea.mybatisx.datasource.storage.DataSourceSecretStor
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.DataSourceSecretStore.SecretKind;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.DataSourceSecretStore.TransientSecrets;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
+import com.baomidou.plugin.idea.mybatisx.datasource.ui.NavicatImportDataSourceDialog.ImportedNavicatDataSource;
 import com.baomidou.plugin.idea.mybatisx.datasource.ui.SpringImportDataSourceDialog.ImportedDataSource;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.setting.DataSourceQueryConfigurable;
@@ -861,6 +862,25 @@ public final class DataSourceSettingsPanel {
                 @Override
                 public void update(@NotNull AnActionEvent e) {
                     e.getPresentation().setEnabled(cascadeEnabled && resolveActiveProject() != null);
+                }
+
+                @Override
+                public @NotNull ActionUpdateThread getActionUpdateThread() {
+                    return ActionUpdateThread.EDT;
+                }
+            })
+            .addExtraAction(new DumbAwareAction(
+                () -> MybatisXBundle.message("dataSource.action.importNavicat"),
+                AllIcons.ToolbarDecorator.Import
+            ) {
+                @Override
+                public void actionPerformed(@NotNull AnActionEvent e) {
+                    importFromNavicat();
+                }
+
+                @Override
+                public void update(@NotNull AnActionEvent e) {
+                    e.getPresentation().setEnabled(cascadeEnabled);
                 }
 
                 @Override
@@ -1966,6 +1986,63 @@ public final class DataSourceSettingsPanel {
             } finally {
                 loadingUi = false;
                 for (ImportedDataSource item : imported) {
+                    item.wipe();
+                }
+            }
+            if (lastAdded != null) {
+                loadSelectedDsIntoEditor();
+            }
+        } finally {
+            dialog.wipeSecrets();
+        }
+    }
+
+    private void importFromNavicat() {
+        commitCurrentDsEditorToModel();
+        NavicatImportDataSourceDialog dialog = new NavicatImportDataSourceDialog(resolveActiveProject());
+        try {
+            if (!dialog.showAndGet()) {
+                return;
+            }
+            List<ImportedNavicatDataSource> imported = dialog.buildImportedDataSources();
+            if (imported.isEmpty()) {
+                return;
+            }
+            MybatisXDataSourceConfig lastAdded = null;
+            loadingUi = true;
+            try {
+                for (ImportedNavicatDataSource item : imported) {
+                    MybatisXDataSourceConfig cfg = item.config();
+                    cfg.setName(generateUniqueName(cfg.getName()));
+                    workingDataSources.add(cfg);
+                    dsListModel.addElement(cfg);
+                    char[] dbPwd = item.takeDbPassword();
+                    if (dbPwd != null && dbPwd.length > 0) {
+                        try {
+                            TransientSecrets ts = pendingSecretsByDsId.computeIfAbsent(cfg.getId(), k -> new TransientSecrets());
+                            ts.put(SecretKind.DB_PASSWORD, dbPwd);
+                        } finally {
+                            Arrays.fill(dbPwd, '\0');
+                        }
+                    }
+                    char[] sshPwd = item.takeSshPassword();
+                    if (sshPwd != null && sshPwd.length > 0) {
+                        try {
+                            TransientSecrets ts = pendingSecretsByDsId.computeIfAbsent(cfg.getId(), k -> new TransientSecrets());
+                            ts.put(SecretKind.SSH_PASSWORD, sshPwd);
+                        } finally {
+                            Arrays.fill(sshPwd, '\0');
+                        }
+                    }
+                    item.wipe();
+                    lastAdded = cfg;
+                }
+                if (lastAdded != null) {
+                    dsList.setSelectedValue(lastAdded, true);
+                }
+            } finally {
+                loadingUi = false;
+                for (ImportedNavicatDataSource item : imported) {
                     item.wipe();
                 }
             }
