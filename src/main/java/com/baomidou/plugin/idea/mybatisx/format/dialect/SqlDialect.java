@@ -17,6 +17,7 @@ public final class SqlDialect {
     private final Set<String> keywords;
     private final Set<String> compoundKeywords;
     private final Set<String> functions;
+    private final Set<String> disabledFunctions;
     private final Set<String> dataTypes;
     private final QuotePair primaryIdentifierQuote;
     private final Set<QuotePair> recognizedIdentifierQuotes;
@@ -37,6 +38,38 @@ public final class SqlDialect {
                       Set<Character> stringQuotes,
                       boolean supportsDollarQuotedStrings,
                       boolean supportsHashLineComment) {
+        this(
+            name,
+            requestedName,
+            fallbackUsed,
+            fallbackWarning,
+            keywords,
+            compoundKeywords,
+            functions,
+            Collections.emptySet(),
+            dataTypes,
+            primaryIdentifierQuote,
+            recognizedIdentifierQuotes,
+            stringQuotes,
+            supportsDollarQuotedStrings,
+            supportsHashLineComment
+        );
+    }
+
+    public SqlDialect(String name,
+                      String requestedName,
+                      boolean fallbackUsed,
+                      String fallbackWarning,
+                      Set<String> keywords,
+                      Set<String> compoundKeywords,
+                      Set<String> functions,
+                      Set<String> disabledFunctions,
+                      Set<String> dataTypes,
+                      QuotePair primaryIdentifierQuote,
+                      Set<QuotePair> recognizedIdentifierQuotes,
+                      Set<Character> stringQuotes,
+                      boolean supportsDollarQuotedStrings,
+                      boolean supportsHashLineComment) {
         this.name = name;
         this.requestedName = requestedName;
         this.fallbackUsed = fallbackUsed;
@@ -44,6 +77,9 @@ public final class SqlDialect {
         this.keywords = Collections.unmodifiableSet(new LinkedHashSet<>(keywords));
         this.compoundKeywords = Collections.unmodifiableSet(new LinkedHashSet<>(compoundKeywords));
         this.functions = Collections.unmodifiableSet(new LinkedHashSet<>(functions));
+        this.disabledFunctions = disabledFunctions == null || disabledFunctions.isEmpty()
+            ? Collections.emptySet()
+            : Collections.unmodifiableSet(new LinkedHashSet<>(disabledFunctions));
         this.dataTypes = Collections.unmodifiableSet(new LinkedHashSet<>(dataTypes));
         this.primaryIdentifierQuote = primaryIdentifierQuote;
         this.recognizedIdentifierQuotes = Collections.unmodifiableSet(new LinkedHashSet<>(recognizedIdentifierQuotes));
@@ -78,6 +114,10 @@ public final class SqlDialect {
 
     public Set<String> getFunctions() {
         return functions;
+    }
+
+    public Set<String> getDisabledFunctions() {
+        return disabledFunctions;
     }
 
     public Set<String> getDataTypes() {
@@ -116,6 +156,14 @@ public final class SqlDialect {
         return word != null && functions.contains(word.toUpperCase(Locale.ROOT));
     }
 
+    /**
+     * Returns {@code true} when {@code word} was explicitly gated off or disabled for this dialect
+     * (for example, a MySQL 5.7+ / 8.0+ function when highlighting against MySQL 5.6).
+     */
+    public boolean isDisabledFunction(String word) {
+        return word != null && !disabledFunctions.isEmpty() && disabledFunctions.contains(word.toUpperCase(Locale.ROOT));
+    }
+
     public boolean isDataType(String word) {
         return word != null && dataTypes.contains(word.toUpperCase(Locale.ROOT));
     }
@@ -151,6 +199,7 @@ public final class SqlDialect {
             this.keywords,
             this.compoundKeywords,
             this.functions,
+            this.disabledFunctions,
             this.dataTypes,
             this.primaryIdentifierQuote,
             this.recognizedIdentifierQuotes,

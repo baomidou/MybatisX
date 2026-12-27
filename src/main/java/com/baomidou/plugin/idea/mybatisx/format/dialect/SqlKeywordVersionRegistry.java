@@ -268,6 +268,7 @@ public final class SqlKeywordVersionRegistry {
         Set<String> keywords = new LinkedHashSet<>(resolvedBase.getKeywords());
         Set<String> compoundKeywords = new LinkedHashSet<>(resolvedBase.getCompoundKeywords());
         Set<String> functions = new LinkedHashSet<>(resolvedBase.getFunctions());
+        Set<String> disabledFunctions = new LinkedHashSet<>(resolvedBase.getDisabledFunctions());
         Set<String> dataTypes = new LinkedHashSet<>(resolvedBase.getDataTypes());
 
         // Track tokens explicitly enabled by active rules so inactive rules never remove an active token.
@@ -297,6 +298,7 @@ public final class SqlKeywordVersionRegistry {
                     }
                     case FUNCTION -> {
                         functions.add(token);
+                        disabledFunctions.remove(token);
                         enabledFunctions.add(token);
                     }
                     case DATA_TYPE -> {
@@ -324,6 +326,7 @@ public final class SqlKeywordVersionRegistry {
                 case FUNCTION -> {
                     if (!enabledFunctions.contains(token)) {
                         functions.remove(token);
+                        disabledFunctions.add(token);
                     }
                 }
                 case DATA_TYPE -> {
@@ -342,6 +345,7 @@ public final class SqlKeywordVersionRegistry {
             keywords,
             compoundKeywords,
             functions,
+            disabledFunctions,
             dataTypes,
             resolvedBase.getPrimaryIdentifierQuote(),
             resolvedBase.getRecognizedIdentifierQuotes(),

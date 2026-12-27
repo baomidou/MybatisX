@@ -16,6 +16,8 @@ import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 import org.jetbrains.annotations.NotNull;
 import org.junit.Test;
 
+import static org.junit.Assert.assertNotEquals;
+
 import java.util.List;
 import java.util.Optional;
 

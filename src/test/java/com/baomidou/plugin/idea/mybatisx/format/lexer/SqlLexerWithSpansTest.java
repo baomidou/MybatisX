@@ -135,6 +135,77 @@ public class SqlLexerWithSpansTest {
         assertEquals(SqlTokenType.KEYWORD, findSpan(sql, spans, "END").type());
     }
 
+    @Test
+    public void recognizesJsonQuoteJsonArrayAndGenericFunctionCallsInHighlightMode() {
+        String sql = """
+            SELECT
+                json_quote('hello'),
+                json_array(1, 2),
+                JSON_CONTAINS(tags, JSON_ARRAY(JSON_QUOTE(#{tag}))),
+                my_custom_fn(a),
+                schema1.my_udf(b)
+            FROM t_user
+            """;
+
+        // Even under default ANSI dialect, function calls are distinguished as FUNCTION in highlight mode
+        List<TokenSpan> ansiSpans = lexer.tokenizeWithSpans(sql, BuiltInDialects.ansi());
+        assertContiguousAndExact(sql, ansiSpans);
+        assertEquals(SqlTokenType.FUNCTION, findSpan(sql, ansiSpans, "json_quote").type());
+        assertEquals(SqlTokenType.FUNCTION, findSpan(sql, ansiSpans, "json_array").type());
+        assertEquals(SqlTokenType.FUNCTION, findSpan(sql, ansiSpans, "JSON_CONTAINS").type());
+        assertEquals(SqlTokenType.FUNCTION, findSpan(sql, ansiSpans, "JSON_ARRAY").type());
+        assertEquals(SqlTokenType.FUNCTION, findSpan(sql, ansiSpans, "JSON_QUOTE").type());
+        assertEquals(SqlTokenType.FUNCTION, findSpan(sql, ansiSpans, "my_custom_fn").type());
+        assertEquals(SqlTokenType.FUNCTION, findSpan(sql, ansiSpans, "my_udf").type());
+        assertEquals(SqlTokenType.IDENTIFIER, findSpan(sql, ansiSpans, "schema1").type());
+        assertEquals(SqlTokenType.IDENTIFIER, findSpan(sql, ansiSpans, "t_user").type());
+
+        // Formatter tokenize() keeps built-in MySQL JSON_QUOTE/JSON_ARRAY as FUNCTION while preserving unknown UDFs as IDENTIFIER
+        SqlDialect mysql = BuiltInDialects.find("mysql");
+        assertTrue(mysql.isFunction("JSON_QUOTE"));
+        assertTrue(mysql.isFunction("JSON_ARRAY"));
+        SqlLexer.LexResult fmtResult = lexer.tokenize("SELECT json_quote(a), json_array(b), my_custom_fn(c) FROM t", mysql, true);
+        assertEquals(SqlTokenType.FUNCTION, findToken(fmtResult.getTokens(), "json_quote").getType());
+        assertEquals(SqlTokenType.FUNCTION, findToken(fmtResult.getTokens(), "json_array").getType());
+        assertEquals(SqlTokenType.IDENTIFIER, findToken(fmtResult.getTokens(), "my_custom_fn").getType());
+    }
+
+    @Test
+    public void keepsTableDdlAndCteHeadersAsIdentifiersBeforeParentheses() {
+        String insertSql = "INSERT INTO db.t_user(id, name) VALUES (1, json_quote('a'))";
+        List<TokenSpan> insertSpans = lexer.tokenizeWithSpans(insertSql, BuiltInDialects.ansi());
+        assertContiguousAndExact(insertSql, insertSpans);
+        assertEquals(SqlTokenType.IDENTIFIER, findSpan(insertSql, insertSpans, "db").type());
+        assertEquals(SqlTokenType.IDENTIFIER, findSpan(insertSql, insertSpans, "t_user").type());
+        assertEquals(SqlTokenType.KEYWORD, findSpan(insertSql, insertSpans, "VALUES").type());
+        assertEquals(SqlTokenType.FUNCTION, findSpan(insertSql, insertSpans, "json_quote").type());
+
+        String ddlSql = "CREATE TABLE t_order(id BIGINT, name VARCHAR(64), PRIMARY KEY (id), INDEX idx_name (name))";
+        List<TokenSpan> ddlSpans = lexer.tokenizeWithSpans(ddlSql, BuiltInDialects.ansi());
+        assertContiguousAndExact(ddlSql, ddlSpans);
+        assertEquals(SqlTokenType.IDENTIFIER, findSpan(ddlSql, ddlSpans, "t_order").type());
+        assertEquals(SqlTokenType.DATA_TYPE, findSpan(ddlSql, ddlSpans, "VARCHAR").type());
+        assertEquals(SqlTokenType.KEYWORD, findSpan(ddlSql, ddlSpans, "KEY").type());
+        assertEquals(SqlTokenType.IDENTIFIER, findSpan(ddlSql, ddlSpans, "idx_name").type());
+
+        String cteSql = "WITH cte1(id, name) AS (SELECT 1, 'a'), cte2(x) AS (SELECT 2) SELECT json_array(name) FROM cte1";
+        List<TokenSpan> cteSpans = lexer.tokenizeWithSpans(cteSql, BuiltInDialects.ansi());
+        assertContiguousAndExact(cteSql, cteSpans);
+        assertEquals(SqlTokenType.IDENTIFIER, findSpan(cteSql, cteSpans, "cte1").type());
+        assertEquals(SqlTokenType.IDENTIFIER, findSpan(cteSql, cteSpans, "cte2").type());
+        assertEquals(SqlTokenType.FUNCTION, findSpan(cteSql, cteSpans, "json_array").type());
+    }
+
+    private static SqlToken findToken(List<SqlToken> tokens, String text) {
+        for (SqlToken token : tokens) {
+            if (text.equals(token.getText())) {
+                return token;
+            }
+        }
+        assertNotNull("Expected token not found: " + text, null);
+        throw new AssertionError("Unreachable");
+    }
+
     private static void assertContiguousAndExact(String sql, List<TokenSpan> spans) {
         int cursor = 0;
         StringBuilder rebuilt = new StringBuilder(sql.length());

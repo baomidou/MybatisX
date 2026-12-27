@@ -1,5 +1,9 @@
 package com.baomidou.plugin.idea.mybatisx.highlight;
 
+import com.baomidou.plugin.idea.mybatisx.format.dialect.BuiltInDialects;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.DbVersion;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
+import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlKeywordVersionRegistry;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.intellij.icons.AllIcons;
 import com.intellij.openapi.editor.colors.TextAttributesKey;
@@ -11,6 +15,7 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.Icon;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -18,6 +23,12 @@ import java.util.Map;
  * {@code Settings → Editor → Color Scheme → MyBatisX SQL}.
  */
 public class MyBatisXSqlColorSettingsPage implements ColorSettingsPage {
+
+    private static final SqlDialect DEMO_DIALECT = SqlKeywordVersionRegistry.applyVersion(
+        BuiltInDialects.find("mysql"),
+        DbVersion.parse("8.0"),
+        List.of()
+    );
 
     private static final String DEMO_TEXT = """
         -- Single-line SQL comment
@@ -27,6 +38,7 @@ public class MyBatisXSqlColorSettingsPage implements ColorSettingsPage {
             u.id,
             `user_name` AS userName,
             COALESCE(u.nick_name, 'guest') AS display_name,
+            JSON_ARRAY(JSON_QUOTE(u.nick_name)) AS nick_json,
             CAST(u.age AS VARCHAR) AS age_text
         FROM t_user u
             LEFT JOIN t_dept d ON u.dept_id = d.id
@@ -44,7 +56,7 @@ public class MyBatisXSqlColorSettingsPage implements ColorSettingsPage {
 
     @Override
     public @NotNull SyntaxHighlighter getHighlighter() {
-        return new MyBatisXSqlSyntaxHighlighter();
+        return new MyBatisXSqlSyntaxHighlighter(() -> DEMO_DIALECT);
     }
 
     @Override

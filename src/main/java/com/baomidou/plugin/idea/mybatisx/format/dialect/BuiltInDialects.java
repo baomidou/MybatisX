@@ -41,6 +41,10 @@ public final class BuiltInDialects {
         return DIALECTS.get("ansi");
     }
 
+    public static SqlDialect mysql() {
+        return DIALECTS.get("mysql");
+    }
+
     public static SqlDialect find(String name) {
         if (name == null || name.isBlank()) {
             return null;
@@ -123,7 +127,12 @@ public final class BuiltInDialects {
             .addFunctions(
                 "IF", "IFNULL", "NULLIF", "GROUP_CONCAT", "FIND_IN_SET", "CONCAT_WS",
                 "DATE_FORMAT", "STR_TO_DATE", "NOW", "SYSDATE", "CURDATE", "DATEDIFF", "DATE_ADD", "DATE_SUB",
-                "JSON_EXTRACT", "JSON_UNQUOTE", "JSON_OBJECT", "JSON_ARRAY", "JSON_CONTAINS",
+                "JSON_EXTRACT", "JSON_UNQUOTE", "JSON_OBJECT", "JSON_ARRAY", "JSON_CONTAINS", "JSON_CONTAINS_PATH",
+                "JSON_QUOTE", "JSON_SET", "JSON_INSERT", "JSON_REPLACE", "JSON_REMOVE", "JSON_MERGE",
+                "JSON_MERGE_PRESERVE", "JSON_MERGE_PATCH", "JSON_APPEND", "JSON_ARRAY_APPEND", "JSON_ARRAY_INSERT",
+                "JSON_KEYS", "JSON_LENGTH", "JSON_DEPTH", "JSON_TYPE", "JSON_VALID", "JSON_SEARCH",
+                "JSON_PRETTY", "JSON_STORAGE_SIZE", "JSON_STORAGE_FREE", "JSON_ARRAYAGG", "JSON_OBJECTAGG",
+                "JSON_TABLE", "JSON_VALUE", "JSON_OVERLAPS", "JSON_SCHEMA_VALID", "JSON_SCHEMA_VALIDATION_REPORT",
                 "LAST_INSERT_ID", "UUID", "MD5", "SHA2", "LOCATE", "INSTR", "CONVERT"
             )
             .addDataTypes(
@@ -211,7 +220,10 @@ public final class BuiltInDialects {
             )
             .addFunctions(
                 "IFNULL", "IIF", "PRINTF", "STRFTIME", "DATETIME", "JULIANDAY", "UNIXEPOCH",
-                "JSON_EXTRACT", "JSON_EACH", "JSON_TREE", "GROUP_CONCAT", "TYPEOF", "TOTAL", "CHANGES", "LAST_INSERT_ROWID"
+                "JSON_EXTRACT", "JSON_EACH", "JSON_TREE", "JSON_QUOTE", "JSON_ARRAY", "JSON_OBJECT",
+                "JSON_SET", "JSON_INSERT", "JSON_REPLACE", "JSON_REMOVE", "JSON_TYPE", "JSON_VALID",
+                "JSON_PATCH", "JSON_ARRAY_LENGTH", "JSON_GROUP_ARRAY", "JSON_GROUP_OBJECT",
+                "GROUP_CONCAT", "TYPEOF", "TOTAL", "CHANGES", "LAST_INSERT_ROWID"
             )
             .addDataTypes("INTEGER", "REAL", "TEXT", "BLOB", "NUMERIC")
             .build();

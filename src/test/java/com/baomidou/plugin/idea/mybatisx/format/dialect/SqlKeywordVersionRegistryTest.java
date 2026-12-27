@@ -200,19 +200,23 @@ public class SqlKeywordVersionRegistryTest {
 
     @Test
     public void sqlLexerTokenizesJsonUnquoteAndJsonExtractBasedOnResolvedVersion() {
-        String sql = "SELECT JSON_UNQUOTE(JSON_EXTRACT(dcr.old_data, '$.epc')) COLLATE utf8mb4_unicode_ci FROM t";
+        String sql = "SELECT JSON_UNQUOTE(JSON_EXTRACT(dcr.old_data, '$.epc')), json_array(json_quote(dcr.biz_no)) COLLATE utf8mb4_unicode_ci FROM t";
         SqlLexer lexer = new SqlLexer();
 
         SqlDialect mysql56 = SqlKeywordVersionRegistry.applyVersion(BuiltInDialects.find("mysql"), DbVersion.parse("5.6"), List.of());
         List<TokenSpan> spans56 = lexer.tokenizeWithSpans(sql, mysql56);
         assertEquals(SqlTokenType.IDENTIFIER, findTokenType(sql, spans56, "JSON_UNQUOTE"));
         assertEquals(SqlTokenType.IDENTIFIER, findTokenType(sql, spans56, "JSON_EXTRACT"));
+        assertEquals(SqlTokenType.IDENTIFIER, findTokenType(sql, spans56, "json_array"));
+        assertEquals(SqlTokenType.IDENTIFIER, findTokenType(sql, spans56, "json_quote"));
         assertEquals(SqlTokenType.KEYWORD, findTokenType(sql, spans56, "COLLATE"));
 
         SqlDialect mysql80 = SqlKeywordVersionRegistry.applyVersion(BuiltInDialects.find("mysql"), DbVersion.parse("8.0"), List.of());
         List<TokenSpan> spans80 = lexer.tokenizeWithSpans(sql, mysql80);
         assertEquals(SqlTokenType.FUNCTION, findTokenType(sql, spans80, "JSON_UNQUOTE"));
         assertEquals(SqlTokenType.FUNCTION, findTokenType(sql, spans80, "JSON_EXTRACT"));
+        assertEquals(SqlTokenType.FUNCTION, findTokenType(sql, spans80, "json_array"));
+        assertEquals(SqlTokenType.FUNCTION, findTokenType(sql, spans80, "json_quote"));
         assertEquals(SqlTokenType.KEYWORD, findTokenType(sql, spans80, "COLLATE"));
     }
 

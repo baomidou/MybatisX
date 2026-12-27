@@ -27,9 +27,13 @@ public final class SqlLexer {
     );
 
     private static final Set<String> TABLE_BEFORE_PAREN_KEYWORDS = Set.of(
-        "INTO", "INSERT INTO", "TABLE", "UPDATE", "JOIN", "INNER JOIN", "LEFT JOIN",
-        "LEFT OUTER JOIN", "RIGHT JOIN", "RIGHT OUTER JOIN", "FULL JOIN", "FULL OUTER JOIN",
-        "CROSS JOIN", "FROM", "MERGE INTO"
+        "INTO", "INSERT INTO", "TABLE", "CREATE TABLE", "ALTER TABLE", "DROP TABLE",
+        "UPDATE", "JOIN", "INNER JOIN", "LEFT JOIN", "LEFT OUTER JOIN",
+        "RIGHT JOIN", "RIGHT OUTER JOIN", "FULL JOIN", "FULL OUTER JOIN",
+        "CROSS JOIN", "NATURAL JOIN", "FROM", "MERGE INTO",
+        "VIEW", "CREATE VIEW", "CREATE MATERIALIZED VIEW",
+        "INDEX", "KEY", "PRIMARY KEY", "FOREIGN KEY", "UNIQUE", "CONSTRAINT", "REFERENCES",
+        "WITH", "RECURSIVE", "WITH RECURSIVE", "PROCEDURE", "TRIGGER", "PARTITION"
     );
 
     public static final class LexResult {
@@ -70,7 +74,7 @@ public final class SqlLexer {
         Scanner scanner = new Scanner(sql, dialect, preservePlaceholders, null, null);
         List<SqlToken> raw = scanner.scanAll();
         List<SqlToken> merged = mergeCompoundKeywords(raw, dialect);
-        List<SqlToken> resolved = resolveContextualTokens(merged, dialect);
+        List<SqlToken> resolved = resolveContextualTokens(merged, dialect, false);
         return new LexResult(resolved, scanner.degraded, scanner.warnings);
     }
 
@@ -88,7 +92,7 @@ public final class SqlLexer {
         List<Integer> tokenSpanIndexes = new ArrayList<>();
         Scanner scanner = new Scanner(src, dialect, true, spans, tokenSpanIndexes);
         List<SqlToken> raw = scanner.scanAll();
-        List<SqlToken> resolved = resolveContextualTokens(raw, dialect);
+        List<SqlToken> resolved = resolveContextualTokens(raw, dialect, true);
         for (int i = 0; i < resolved.size() && i < tokenSpanIndexes.size(); i++) {
             int spanIdx = tokenSpanIndexes.get(i);
             TokenSpan prev = spans.get(spanIdx);
@@ -169,7 +173,9 @@ public final class SqlLexer {
         return sb.toString();
     }
 
-    private static List<SqlToken> resolveContextualTokens(List<SqlToken> tokens, SqlDialect dialect) {
+    private static List<SqlToken> resolveContextualTokens(List<SqlToken> tokens,
+                                                          SqlDialect dialect,
+                                                          boolean recognizeCallSyntaxAsFunction) {
         List<SqlToken> out = new ArrayList<>(tokens);
         List<String> parenContextStack = new ArrayList<>();
 
@@ -194,10 +200,22 @@ public final class SqlLexer {
             SqlToken next = nextSignificantToken(out, i);
             String upper = tok.upperText();
 
-            // Qualified names (e.g. u.order or db.select) are always identifiers
-            if ((prev != null && prev.getType() == SqlTokenType.DOT)
-                || (next != null && next.getType() == SqlTokenType.DOT)) {
+            // Qualified names (e.g. u.order or db.select) are identifiers,
+            // except schema-qualified function calls (e.g. pg_catalog.json_array(x)) when highlighting.
+            if (next != null && next.getType() == SqlTokenType.DOT) {
                 out.set(i, tok.withType(SqlTokenType.IDENTIFIER));
+                continue;
+            }
+            if (prev != null && prev.getType() == SqlTokenType.DOT) {
+                if (recognizeCallSyntaxAsFunction
+                    && next != null && next.getType() == SqlTokenType.LPAREN
+                    && !isTableOrDeclarationBeforeParen(out, i)
+                    && !isCteColumnListHeader(out, i)
+                    && !dialect.isDisabledFunction(upper)) {
+                    out.set(i, tok.withType(SqlTokenType.FUNCTION));
+                } else {
+                    out.set(i, tok.withType(SqlTokenType.IDENTIFIER));
+                }
                 continue;
             }
 
@@ -214,8 +232,7 @@ public final class SqlLexer {
 
             // Word followed by '('
             if (next != null && next.getType() == SqlTokenType.LPAREN) {
-                if (prev != null && prev.getType() == SqlTokenType.KEYWORD
-                    && TABLE_BEFORE_PAREN_KEYWORDS.contains(prev.upperText())) {
+                if (isTableOrDeclarationBeforeParen(out, i) || isCteColumnListHeader(out, i)) {
                     out.set(i, tok.withType(SqlTokenType.IDENTIFIER));
                 } else if (dialect.isFunction(upper)) {
                     out.set(i, tok.withType(SqlTokenType.FUNCTION));
@@ -223,6 +240,8 @@ public final class SqlLexer {
                     out.set(i, tok.withType(SqlTokenType.DATA_TYPE));
                 } else if (dialect.isKeyword(upper) || dialect.isCompoundKeyword(upper)) {
                     out.set(i, tok.withType(SqlTokenType.KEYWORD));
+                } else if (recognizeCallSyntaxAsFunction && !dialect.isDisabledFunction(upper)) {
+                    out.set(i, tok.withType(SqlTokenType.FUNCTION));
                 } else {
                     // Preserve UDF/identifier casing while formatter keeps '(' attached
                     out.set(i, tok.withType(SqlTokenType.IDENTIFIER));
@@ -242,6 +261,79 @@ public final class SqlLexer {
             }
         }
         return out;
+    }
+
+    private static boolean isTableOrDeclarationBeforeParen(List<SqlToken> tokens, int idx) {
+        int cur = idx;
+        while (true) {
+            int prevIdx = prevSignificantTokenIndex(tokens, cur);
+            if (prevIdx < 0) {
+                return false;
+            }
+            SqlToken prev = tokens.get(prevIdx);
+            if (prev.getType() == SqlTokenType.DOT) {
+                int qualIdx = prevSignificantTokenIndex(tokens, prevIdx);
+                if (qualIdx < 0) {
+                    return false;
+                }
+                cur = qualIdx;
+                continue;
+            }
+            return prev.getType() == SqlTokenType.KEYWORD
+                && TABLE_BEFORE_PAREN_KEYWORDS.contains(prev.upperText());
+        }
+    }
+
+    private static boolean isCteColumnListHeader(List<SqlToken> tokens, int idx) {
+        int lparenIdx = nextSignificantTokenIndex(tokens, idx);
+        if (lparenIdx < 0 || tokens.get(lparenIdx).getType() != SqlTokenType.LPAREN) {
+            return false;
+        }
+        int depth = 0;
+        int rparenIdx = -1;
+        for (int j = lparenIdx; j < tokens.size(); j++) {
+            SqlTokenType t = tokens.get(j).getType();
+            if (t == SqlTokenType.LPAREN) {
+                depth++;
+            } else if (t == SqlTokenType.RPAREN) {
+                depth--;
+                if (depth == 0) {
+                    rparenIdx = j;
+                    break;
+                }
+            }
+        }
+        if (rparenIdx < 0) {
+            return false;
+        }
+        int afterCloseIdx = nextSignificantTokenIndex(tokens, rparenIdx);
+        if (afterCloseIdx < 0) {
+            return false;
+        }
+        SqlToken afterClose = tokens.get(afterCloseIdx);
+        if (!"AS".equals(afterClose.upperText())) {
+            return false;
+        }
+        int afterAsIdx = nextSignificantTokenIndex(tokens, afterCloseIdx);
+        return afterAsIdx >= 0 && tokens.get(afterAsIdx).getType() == SqlTokenType.LPAREN;
+    }
+
+    private static int prevSignificantTokenIndex(List<SqlToken> tokens, int idx) {
+        for (int j = idx - 1; j >= 0; j--) {
+            if (!isIgnoredForContext(tokens.get(j).getType())) {
+                return j;
+            }
+        }
+        return -1;
+    }
+
+    private static int nextSignificantTokenIndex(List<SqlToken> tokens, int idx) {
+        for (int j = idx + 1; j < tokens.size(); j++) {
+            if (!isIgnoredForContext(tokens.get(j).getType())) {
+                return j;
+            }
+        }
+        return -1;
     }
 
     private static boolean isIgnoredForContext(SqlTokenType type) {
@@ -892,5 +984,5 @@ public final class SqlLexer {
         private static boolean isWordPart(char c) {
             return Character.isLetterOrDigit(c) || c == '_' || c == '$';
         }
-
-       
+    }
+}

@@ -5,6 +5,7 @@ import com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.XmlComparisonFixStrategy;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.DbVersion;
+import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlColorSchemeHelper;
 import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.intellij.openapi.options.ConfigurationException;
@@ -107,7 +108,8 @@ public class SqlHighlightingConfigurable implements SearchableConfigurable {
             || panel.getXmlComparisonFixStrategy() != settings.getXmlComparisonFixStrategyOption()
             || panel.isDateParamInlayHintsEnabled() != settings.isDateParamInlayHintsEnabled()
             || panel.getDateParamHintDisplayStyle() != settings.getDateParamHintDisplayStyleOption()
-            || !Objects.equals(panel.getKeywordVersionSettings(), settings.getSqlKeywordVersion().normalized());
+            || !Objects.equals(panel.getKeywordVersionSettings(), settings.getSqlKeywordVersion().normalized())
+            || panel.hasPendingColorOverrides();
     }
 
     @Override
@@ -157,9 +159,11 @@ public class SqlHighlightingConfigurable implements SearchableConfigurable {
 
         boolean dateParamChanged = prevDateParamInlay != nextDateParamInlay || prevDateParamStyle != nextDateParamStyle;
         boolean keywordVersionChanged = !Objects.equals(prevKeywordVersion, nextKeywordVersion);
+        boolean colorsChanged = MyBatisXSqlColorSchemeHelper.applyColorOverrides(panel.getDraftColorOverrides());
+        panel.clearDraftColorOverrides();
         boolean highlightChanged = prevHighlight != nextHighlight || prevStandalone != nextStandalone || keywordVersionChanged;
         boolean validationChanged = prevValidation != nextValidation || prevFixStrategy != nextFixStrategy || tagValidationChanged;
-        if (highlightChanged || validationChanged || dateParamChanged) {
+        if (highlightChanged || validationChanged || dateParamChanged || colorsChanged) {
             SqlLanguageResolver.invalidateAndRefreshEditors(highlightChanged);
         }
     }

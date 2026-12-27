@@ -7,6 +7,7 @@ import com.baomidou.plugin.idea.mybatisx.format.config.SqlValidationMode;
 import com.baomidou.plugin.idea.mybatisx.format.config.XmlComparisonFixStrategy;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlDialect;
 import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlKeywordVersionRegistry;
+import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlColorSchemeHelper;
 import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlColorSettingsPage;
 import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
 import com.baomidou.plugin.idea.mybatisx.highlight.XmlAndMyBatisSqlEditorHighlighter;
@@ -16,6 +17,7 @@ import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.ui.HelpTutorialButton;
 import com.intellij.application.options.colors.ColorAndFontOptions;
 import com.intellij.ide.DataManager;
+import com.intellij.openapi.Disposable;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
@@ -28,6 +30,7 @@ import com.intellij.openapi.editor.ScrollType;
 import com.intellij.openapi.editor.colors.CodeInsightColors;
 import com.intellij.openapi.editor.colors.EditorColorsManager;
 import com.intellij.openapi.editor.colors.EditorColorsScheme;
+import com.intellij.openapi.editor.colors.TextAttributesKey;
 import com.intellij.openapi.editor.ex.EditorEx;
 import com.intellij.openapi.editor.ex.util.LexerEditorHighlighter;
 import com.intellij.openapi.editor.markup.EffectType;
@@ -38,7 +41,9 @@ import com.intellij.openapi.editor.markup.RangeHighlighter;
 import com.intellij.openapi.editor.markup.TextAttributes;
 import com.intellij.openapi.fileTypes.PlainSyntaxHighlighterFactory;
 import com.intellij.openapi.ui.ComboBox;
+import com.intellij.openapi.util.Disposer;
 import com.intellij.openapi.util.text.StringUtilRt;
+import com.intellij.util.messages.MessageBusConnection;
 import com.intellij.ui.DocumentAdapter;
 import com.intellij.ui.JBColor;
 import com.intellij.ui.SimpleListCellRenderer;
@@ -145,7 +150,11 @@ public class SqlHighlightingSettingsPanel {
 
     private static final String SAMPLE_PLAIN_SQL = """
         -- Standalone SQL preview
-        SELECT u.id, COALESCE(u.nick_name, 'guest') AS display_name, CAST(u.age AS VARCHAR) AS age_text
+        SELECT
+            u.id,
+            COALESCE(u.nick_name, 'guest') AS display_name,
+            JSON_ARRAY(JSON_QUOTE(u.nick_name)) AS nick_json,
+            CAST(u.age AS VARCHAR) AS age_text
         FROM t_user u
         LEFT JOIN t_dept d ON u.dept_id = d.id
         WHERE u.status = 1
@@ -158,12 +167,13 @@ public class SqlHighlightingSettingsPanel {
             SELECT
                 r.id,
                 JSON_UNQUOTE(JSON_EXTRACT(r.payload, '$.epc')) AS epc,
+                JSON_ARRAY(JSON_QUOTE(r.biz_no)) AS biz_json,
                 JSON_VALUE(r.payload, '$.status') AS status_val,
                 ROW_NUMBER() OVER (PARTITION BY r.biz_no ORDER BY r.id DESC) AS rn
             FROM ftw_data_change_record r
             WHERE r.deleted = 0
         )
-        SELECT id, epc, status_val
+        SELECT id, epc, biz_json, status_val
         FROM active_records
         WHERE rn = 1;""";
 
@@ -179,6 +189,7 @@ public class SqlHighlightingSettingsPanel {
     private final ComboBox<SqlHighlightingMode> highlightingModeCombo = new ComboBox<>(SqlHighlightingMode.values());
     private final JBCheckBox highlightStandaloneSqlCheckBox = new JBCheckBox("", true);
     private final JBLabel colorSchemeLabel = new JBLabel();
+    private final JButton editColorsButton = new JButton();
     private final ActionLink customizeColorsLink =
         new ActionLink("", (ActionListener) e -> openColorSchemeSettings());
 
@@ -257,6 +268,8 @@ public class SqlHighlightingSettingsPanel {
     private String formatterDialect = "ansi";
     private Map<String, CustomDialectConfig> customDialects = new LinkedHashMap<>();
     private List<SqlKeywordVersionSettingsState.CustomKeywordRuleState> customKeywordRules = new ArrayList<>();
+    private final Map<TextAttributesKey, TextAttributes> draftColorOverrides = new LinkedHashMap<>();
+    private final @Nullable Disposable colorSchemeListenerDisposable;
     private @Nullable Consumer<Boolean> onValidateTagSqlSyntaxChanged;
     private boolean updatingUi;
     private boolean updatingPreviewText;
@@ -302,12 +315,17 @@ public class SqlHighlightingSettingsPanel {
         keywordTableRow.add(keywordTableSummaryLabel);
         keywordTableRow.add(configureKeywordTableButton);
 
+        JPanel colorSchemeRow = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0));
+        colorSchemeRow.setOpaque(false);
+        colorSchemeRow.add(editColorsButton);
+        colorSchemeRow.add(customizeColorsLink);
+
         JPanel formPanel = FormBuilder.createFormBuilder()
             .addComponent(environmentStatusLabel)
             .addComponent(highlightingSeparator)
             .addLabeledComponent(HelpTutorialButton.wrap(highlightingModeLabel, highlightingModeHelpButton), highlightingModeCombo)
             .addComponent(HelpTutorialButton.wrap(highlightStandaloneSqlCheckBox, standaloneSqlHelpButton))
-            .addLabeledComponent(colorSchemeLabel, customizeColorsLink)
+            .addLabeledComponent(colorSchemeLabel, colorSchemeRow)
             .addComponent(validationSeparator)
             .addLabeledComponent(HelpTutorialButton.wrap(validationModeLabel, validationModeHelpButton), validationModeCombo)
             .addComponent(validateTagSqlSyntaxCheckBox)
@@ -361,6 +379,18 @@ public class SqlHighlightingSettingsPanel {
 
         previewDebounceTimer = new Timer(60, e -> dispatchPreviewValidation());
         previewDebounceTimer.setRepeats(false);
+
+        if (ApplicationManager.getApplication() != null) {
+            colorSchemeListenerDisposable = Disposer.newDisposable("MyBatisX-SqlHighlightingSettingsPanel-ColorScheme");
+            MessageBusConnection conn = ApplicationManager.getApplication().getMessageBus().connect(colorSchemeListenerDisposable);
+            conn.subscribe(EditorColorsManager.TOPIC, scheme -> SwingUtilities.invokeLater(() -> {
+                if (!disposed) {
+                    refreshPreviewHighlighter();
+                }
+            }));
+        } else {
+            colorSchemeListenerDisposable = null;
+        }
 
         installListeners();
         inheritedDialectValueLabel.setText(formatterDialect);
@@ -437,6 +467,7 @@ public class SqlHighlightingSettingsPanel {
         mysqlVersionField.getDocument().addDocumentListener(versionFieldListener);
         postgresqlVersionField.getDocument().addDocumentListener(versionFieldListener);
         oracleVersionField.getDocument().addDocumentListener(versionFieldListener);
+        editColorsButton.addActionListener(e -> openColorCustomizationDialog());
         configureKeywordTableButton.addActionListener(e -> openKeywordVersionDialog());
         if (previewEditor != null) {
             previewEditor.getDocument().addDocumentListener(new com.intellij.openapi.editor.event.DocumentListener() {
@@ -470,6 +501,7 @@ public class SqlHighlightingSettingsPanel {
         highlightStandaloneSqlCheckBox.setText(MybatisXBundle.message("sqlHighlighting.checkbox.standaloneSql"));
         highlightStandaloneSqlCheckBox.setToolTipText(MybatisXBundle.message("sqlHighlighting.tooltip.standaloneSql"));
         colorSchemeLabel.setText(MybatisXBundle.message("sqlHighlighting.label.colorScheme"));
+        editColorsButton.setText(MybatisXBundle.message("sqlHighlighting.button.editColors"));
         customizeColorsLink.setText(MybatisXBundle.message("sqlHighlighting.link.customizeColors"));
 
         validationSeparator.setText(MybatisXBundle.message("sqlHighlighting.section.validation"));
@@ -550,6 +582,7 @@ public class SqlHighlightingSettingsPanel {
             for (SqlKeywordVersionSettingsState.CustomKeywordRuleState r : kvState.getCustomRules()) {
                 customKeywordRules.add(r.copy());
             }
+            draftColorOverrides.clear();
             updateKeywordTableSummary();
         } finally {
             updatingUi = false;
@@ -705,6 +738,39 @@ public class SqlHighlightingSettingsPanel {
         oracleVersionField.setText(version == null ? "" : version.trim());
     }
 
+    public boolean hasPendingColorOverrides() {
+        return !draftColorOverrides.isEmpty();
+    }
+
+    public @NotNull Map<TextAttributesKey, TextAttributes> getDraftColorOverrides() {
+        Map<TextAttributesKey, TextAttributes> copy = new LinkedHashMap<>();
+        for (Map.Entry<TextAttributesKey, TextAttributes> entry : draftColorOverrides.entrySet()) {
+            if (entry.getKey() != null && entry.getValue() != null) {
+                copy.put(entry.getKey(), entry.getValue().clone());
+            }
+        }
+        return copy;
+    }
+
+    public void setDraftColorOverrides(@Nullable Map<TextAttributesKey, TextAttributes> overrides) {
+        draftColorOverrides.clear();
+        if (overrides != null) {
+            for (Map.Entry<TextAttributesKey, TextAttributes> entry : overrides.entrySet()) {
+                if (entry.getKey() != null && entry.getValue() != null) {
+                    draftColorOverrides.put(entry.getKey(), entry.getValue().clone());
+                }
+            }
+        }
+        refreshPreviewHighlighter();
+    }
+
+    public void clearDraftColorOverrides() {
+        if (!draftColorOverrides.isEmpty()) {
+            draftColorOverrides.clear();
+            refreshPreviewHighlighter();
+        }
+    }
+
     public static @NotNull String getSampleText(@Nullable PreviewSample sample) {
         PreviewSample effective = sample == null ? PreviewSample.MAPPER_VALID : sample;
         return switch (effective) {
@@ -720,6 +786,9 @@ public class SqlHighlightingSettingsPanel {
         disposed = true;
         previewDebounceTimer.stop();
         previewExecutor.shutdownNow();
+        if (colorSchemeListenerDisposable != null) {
+            Disposer.dispose(colorSchemeListenerDisposable);
+        }
         if (previewEditor != null && !previewEditor.isDisposed()) {
             clearPreviewErrors();
             EditorFactory.getInstance().releaseEditor(previewEditor);
@@ -741,6 +810,10 @@ public class SqlHighlightingSettingsPanel {
             highlightStandaloneSqlCheckBox.setToolTipText(MybatisXBundle.message("sqlHighlighting.tooltip.standaloneSql"));
         }
 
+        editColorsButton.setEnabled(highlightingEnabled);
+        editColorsButton.setToolTipText(highlightingEnabled
+            ? null
+            : MybatisXBundle.message("sqlHighlighting.tooltip.colorSchemeDisabled"));
         customizeColorsLink.setEnabled(highlightingEnabled);
         customizeColorsLink.setToolTipText(highlightingEnabled
             ? null
@@ -784,6 +857,18 @@ public class SqlHighlightingSettingsPanel {
         return SqlLanguageResolver.resolveDialect(formatterDialect, customDialects, getKeywordVersionSettings());
     }
 
+    private void openColorCustomizationDialog() {
+        EditorColorsScheme baseScheme = MyBatisXSqlColorSchemeHelper.getGlobalSchemeSafely();
+        SqlColorCustomizationDialog dialog = new SqlColorCustomizationDialog(
+            rootPanel,
+            baseScheme,
+            draftColorOverrides
+        );
+        if (dialog.showAndGet()) {
+            setDraftColorOverrides(dialog.getOverrides());
+        }
+    }
+
     private void openColorSchemeSettings() {
         if (ApplicationManager.getApplication() == null) {
             return;
@@ -809,12 +894,17 @@ public class SqlHighlightingSettingsPanel {
         settings.setAdditionalColumnsCount(1);
         settings.setVirtualSpace(false);
         settings.setCaretRowShown(true);
-        EditorColorsScheme scheme = EditorColorsManager.getInstance().getGlobalScheme();
+        EditorColorsScheme scheme = resolvePreviewColorScheme();
         editor.setColorsScheme(scheme);
         editor.setHighlighter(createHighlighterForCurrentMode(scheme, normalized));
         editor.setHorizontalScrollbarVisible(true);
         editor.setVerticalScrollbarVisible(true);
         return editor;
+    }
+
+    private @NotNull EditorColorsScheme resolvePreviewColorScheme() {
+        EditorColorsScheme global = EditorColorsManager.getInstance().getGlobalScheme();
+        return MyBatisXSqlColorSchemeHelper.createPreviewScheme(global, draftColorOverrides);
     }
 
     private @NotNull LexerEditorHighlighter createHighlighterForCurrentMode(@NotNull EditorColorsScheme scheme,
@@ -836,7 +926,8 @@ public class SqlHighlightingSettingsPanel {
         if (previewEditor == null || previewEditor.isDisposed()) {
             return;
         }
-        EditorColorsScheme scheme = EditorColorsManager.getInstance().getGlobalScheme();
+        EditorColorsScheme scheme = resolvePreviewColorScheme();
+        previewEditor.setColorsScheme(scheme);
         previewEditor.setHighlighter(createHighlighterForCurrentMode(scheme, previewEditor.getDocument().getText()));
     }
 

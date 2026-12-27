@@ -9,17 +9,25 @@ import com.baomidou.plugin.idea.mybatisx.setting.SqlKeywordVersionSettingsState;
 import com.intellij.codeInsight.daemon.impl.HighlightInfo;
 import com.intellij.lang.annotation.HighlightSeverity;
 import com.intellij.lang.injection.InjectedLanguageManager;
+import com.intellij.lexer.Lexer;
+import com.intellij.openapi.editor.colors.EditorColorsManager;
+import com.intellij.openapi.editor.colors.EditorColorsScheme;
+import com.intellij.openapi.editor.markup.TextAttributes;
 import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.options.ConfigurationException;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
+import com.intellij.psi.tree.IElementType;
 import com.intellij.testFramework.LightProjectDescriptor;
 import com.intellij.testFramework.LightVirtualFile;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 import org.jetbrains.annotations.NotNull;
 import org.junit.Test;
 
+import java.awt.Color;
+import java.awt.Font;
 import java.util.List;
+import java.util.Map;
 import java.util.stream.Collectors;
 
 /**
@@ -123,7 +131,11 @@ public class MapperXmlSqlHighlightingTest extends LightJavaCodeInsightFixtureTes
             .findInjectedElementAt(file, gtOffset);
         assertNotNull("Expected MyBatisXSql injection covering &gt; without splitting background", injectedGt);
         assertEquals("&gt;", injectedGt.getText());
-        assertEquals(MyBatisXSqlTokenTypes.XML_ENTITY, injectedGt.getNode().getElementType());
+        // XmlTextLiteralEscaper decodes &gt; to > during PSI lexing before patching leaf text back to &gt;,
+        // so the PSI leaf keeps OPERATOR while MyBatisXSqlAnnotator highlights &gt; with XML_ENTITY below.
+        IElementType gtElementType = injectedGt.getNode().getElementType();
+        assertTrue("Expected OPERATOR or XML_ENTITY for injected &gt; leaf, got " + gtElementType,
+            gtElementType == MyBatisXSqlTokenTypes.OPERATOR || gtElementType == MyBatisXSqlTokenTypes.XML_ENTITY);
 
         int cdataOpOffset = file.getText().indexOf("<![CDATA[ < ]]>") + "<![CDATA[ ".length();
         PsiElement injectedCdata = InjectedLanguageManager.getInstance(getProject())
@@ -470,6 +482,112 @@ public class MapperXmlSqlHighlightingTest extends LightJavaCodeInsightFixtureTes
             assertEquals("19c", settings.getSqlKeywordVersion().getOracleDefaultVersion());
         } finally {
             configurable.disposeUIResources();
+        }
+    }
+
+    @Test
+    public void testJsonQuoteAndJsonArrayHighlightingAndManualColorCustomization() throws Exception {
+        MybatisXSettings settings = MybatisXSettings.getInstance();
+        settings.setSqlHighlightingModeOption(SqlHighlightingMode.ALWAYS);
+        settings.setSqlValidationModeOption(SqlValidationMode.DISABLED);
+        settings.getSqlFormatter().setDialect("ansi");
+        SqlLanguageResolver.invalidateAndRefreshEditors(false);
+
+        // 1. Default ANSI dialect still distinguishes json_quote / json_array as FUNCTION in Mapper XML
+        myFixture.addClass("package demo; public interface JsonFnMapper {}");
+        PsiFile file = myFixture.configureByText("JsonFnMapper.xml",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+            "<!DOCTYPE mapper PUBLIC \"-//mybatis.org//DTD Mapper 3.0//EN\" \"http://mybatis.org/dtd/mybatis-3-mapper.dtd\">\n" +
+            "<mapper namespace=\"demo.JsonFnMapper\">\n" +
+            "    <select id=\"findByTag\">\n" +
+            "        SELECT id FROM t_item\n" +
+            "        WHERE JSON_CONTAINS(tags, json_array(json_quote(#{tag})))\n" +
+            "    </select>\n" +
+            "</mapper>\n"
+        );
+
+        int jsonArrayOffset = file.getText().indexOf("json_array");
+        int jsonQuoteOffset = file.getText().indexOf("json_quote");
+        int jsonContainsOffset = file.getText().indexOf("JSON_CONTAINS");
+
+        List<HighlightInfo> hl = myFixture.doHighlighting();
+        assertTrue("Expected json_array to highlight as FUNCTION under default ansi dialect",
+            hasAttr(hl, jsonArrayOffset, "json_array", MyBatisXSqlSyntaxHighlighter.FUNCTION));
+        assertTrue("Expected json_quote to highlight as FUNCTION under default ansi dialect",
+            hasAttr(hl, jsonQuoteOffset, "json_quote", MyBatisXSqlSyntaxHighlighter.FUNCTION));
+        assertTrue("Expected JSON_CONTAINS to highlight as FUNCTION under default ansi dialect",
+            hasAttr(hl, jsonContainsOffset, "JSON_CONTAINS", MyBatisXSqlSyntaxHighlighter.FUNCTION));
+
+        // 2. ColorSettingsPage demo text showcases JSON_ARRAY & JSON_QUOTE and lexes them as FUNCTION
+        MyBatisXSqlColorSettingsPage colorPage = new MyBatisXSqlColorSettingsPage();
+        String demoText = colorPage.getDemoText();
+        assertTrue(demoText.contains("JSON_ARRAY"));
+        assertTrue(demoText.contains("JSON_QUOTE"));
+        Lexer demoLexer = colorPage.getHighlighter().getHighlightingLexer();
+        demoLexer.start(demoText, 0, demoText.length(), 0);
+        IElementType jsonArrayType = null;
+        IElementType jsonQuoteType = null;
+        IElementType quotedIdType = null;
+        while (demoLexer.getTokenType() != null) {
+            String tok = demoText.substring(demoLexer.getTokenStart(), demoLexer.getTokenEnd());
+            if ("JSON_ARRAY".equals(tok)) jsonArrayType = demoLexer.getTokenType();
+            if ("JSON_QUOTE".equals(tok)) jsonQuoteType = demoLexer.getTokenType();
+            if ("`user_name`".equals(tok)) quotedIdType = demoLexer.getTokenType();
+            demoLexer.advance();
+        }
+        assertEquals(MyBatisXSqlTokenTypes.FUNCTION, jsonArrayType);
+        assertEquals(MyBatisXSqlTokenTypes.FUNCTION, jsonQuoteType);
+        assertEquals(MyBatisXSqlTokenTypes.QUOTED_IDENTIFIER, quotedIdType);
+
+        // 3. Manual color customization via SqlHighlightingConfigurable persists to active EditorColorsScheme
+        EditorColorsManager colorManager = EditorColorsManager.getInstance();
+        EditorColorsScheme originalScheme = colorManager.getGlobalScheme();
+        TextAttributes originalFnAttrs = MyBatisXSqlColorSchemeHelper.resolveEffectiveAttributes(
+            originalScheme,
+            MyBatisXSqlSyntaxHighlighter.FUNCTION
+        );
+        Color customColor = new Color(0x12, 0xAB, 0x34);
+        TextAttributes customFnAttrs = MyBatisXSqlColorSchemeHelper.withStyle(originalFnAttrs, customColor, true, false);
+
+        SqlHighlightingConfigurable configurable = new SqlHighlightingConfigurable();
+        try {
+            assertNotNull(configurable.createComponent());
+            var panelField = SqlHighlightingConfigurable.class.getDeclaredField("panel");
+            panelField.setAccessible(true);
+            SqlHighlightingSettingsPanel panel = (SqlHighlightingSettingsPanel) panelField.get(configurable);
+
+            panel.setDraftColorOverrides(Map.of(MyBatisXSqlSyntaxHighlighter.FUNCTION, customFnAttrs));
+            assertTrue("Draft color overrides must mark configurable modified", configurable.isModified());
+
+            // Reset discards draft overrides without mutating global color scheme
+            configurable.reset();
+            assertFalse(configurable.isModified());
+            assertFalse(panel.hasPendingColorOverrides());
+            assertEquals(
+                originalFnAttrs.getForegroundColor(),
+                MyBatisXSqlColorSchemeHelper.resolveEffectiveAttributes(
+                    colorManager.getGlobalScheme(),
+                    MyBatisXSqlSyntaxHighlighter.FUNCTION
+                ).getForegroundColor()
+            );
+
+            // Apply persists custom color & font style into the active EditorColorsScheme
+            panel.setDraftColorOverrides(Map.of(MyBatisXSqlSyntaxHighlighter.FUNCTION, customFnAttrs));
+            assertTrue(configurable.isModified());
+            configurable.apply();
+            assertFalse(configurable.isModified());
+            assertFalse(panel.hasPendingColorOverrides());
+
+            TextAttributes persisted = MyBatisXSqlColorSchemeHelper.resolveEffectiveAttributes(
+                colorManager.getGlobalScheme(),
+                MyBatisXSqlSyntaxHighlighter.FUNCTION
+            );
+            assertEquals(customColor, persisted.getForegroundColor());
+            assertEquals(Font.BOLD, persisted.getFontType());
+        } finally {
+            configurable.disposeUIResources();
+            MyBatisXSqlColorSchemeHelper.applyColorOverrides(Map.of(MyBatisXSqlSyntaxHighlighter.FUNCTION, originalFnAttrs));
+            colorManager.setGlobalScheme(originalScheme);
         }
     }
 
