@@ -64,7 +64,7 @@ public final class SqlLanguageResolver {
             return null;
         }
         try {
-            return PathManager.getOptionsDir().resolve(SqlValidationRulesFileStore.FILE_NAME);
+            return PathManager.getConfigDir().resolve("options").resolve(SqlValidationRulesFileStore.FILE_NAME);
         } catch (RuntimeException ignored) {
             return null;
         }

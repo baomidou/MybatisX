@@ -138,6 +138,7 @@ public final class DialectRegistry {
                     built.getKeywords(),
                     built.getCompoundKeywords(),
                     built.getFunctions(),
+                    built.getDisabledFunctions(),
                     built.getDataTypes(),
                     built.getPrimaryIdentifierQuote(),
                     built.getRecognizedIdentifierQuotes(),
