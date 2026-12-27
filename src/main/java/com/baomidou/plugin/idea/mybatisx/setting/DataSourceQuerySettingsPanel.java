@@ -78,6 +78,8 @@ public final class DataSourceQuerySettingsPanel {
     private final JBLabel scopeTagHint = new JBLabel();
     private final JBCheckBox syncIdeaScopeCheckBox = new JBCheckBox("", false);
     private final JBLabel syncIdeaScopeHint = new JBLabel();
+    private final JBCheckBox showXmlDataSourceBarCheckBox = new JBCheckBox("", true);
+    private final JBLabel showXmlDataSourceBarHint = new JBLabel();
 
     private final TitledSeparator cascadeSeparator = new TitledSeparator();
     private final JBLabel dialogBehaviorStatusLabel = new JBLabel();
@@ -126,6 +128,7 @@ public final class DataSourceQuerySettingsPanel {
         styleHint(scopeXmlFileHint);
         styleHint(scopeTagHint);
         styleHint(syncIdeaScopeHint);
+        styleHint(showXmlDataSourceBarHint);
 
         ideaSqlInjectionPanel.setOpaque(false);
         JPanel injectionTopRow = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0));
@@ -217,6 +220,9 @@ public final class DataSourceQuerySettingsPanel {
             .addVerticalGap(6)
             .addComponent(syncIdeaScopeCheckBox)
             .addComponent(indentHint(syncIdeaScopeHint))
+            .addVerticalGap(6)
+            .addComponent(showXmlDataSourceBarCheckBox)
+            .addComponent(indentHint(showXmlDataSourceBarHint))
             .addVerticalGap(12)
             .addComponent(validationSeparator)
             .addComponent(validateTagSqlSyntaxCheckBox)
@@ -233,6 +239,7 @@ public final class DataSourceQuerySettingsPanel {
         setSelectedMode(databasePluginAvailable ? DataSourceProviderMode.DATAGRIP : DataSourceProviderMode.MYBATISX);
         setBindingScope(DataSourceBindingScope.PROJECT);
         setSyncIdeaSqlResolutionScope(false);
+        setShowMapperXmlDataSourceBar(true);
         applyTexts();
     }
 
@@ -333,6 +340,19 @@ public final class DataSourceQuerySettingsPanel {
         }
     }
 
+    public boolean isShowMapperXmlDataSourceBar() {
+        return showXmlDataSourceBarCheckBox.isSelected();
+    }
+
+    public void setShowMapperXmlDataSourceBar(boolean enabled) {
+        updatingUi = true;
+        try {
+            showXmlDataSourceBarCheckBox.setSelected(enabled);
+        } finally {
+            updatingUi = false;
+        }
+    }
+
     public void applyTexts() {
         envBannerLabel.setText("<html>" + MybatisXBundle.message(
             databasePluginAvailable
@@ -363,6 +383,8 @@ public final class DataSourceQuerySettingsPanel {
         scopeTagHint.setText("<html>" + MybatisXBundle.message("dataSource.bindingScope.tag.hint") + "</html>");
         syncIdeaScopeCheckBox.setText(MybatisXBundle.message("dataSource.syncIdeaSqlResolutionScope.label"));
         syncIdeaScopeHint.setText("<html>" + MybatisXBundle.message("dataSource.syncIdeaSqlResolutionScope.hint") + "</html>");
+        showXmlDataSourceBarCheckBox.setText(MybatisXBundle.message("dataSource.showXmlDataSourceBar.label"));
+        showXmlDataSourceBarHint.setText("<html>" + MybatisXBundle.message("dataSource.showXmlDataSourceBar.hint") + "</html>");
 
         validationSeparator.setText(MybatisXBundle.message("settings.dataSourceQuery.section.validation"));
         validateTagSqlSyntaxCheckBox.setText(MybatisXBundle.message("dataSource.validateTagSqlSyntax.label"));
@@ -432,6 +454,7 @@ public final class DataSourceQuerySettingsPanel {
         scopeXmlFileRadio.setEnabled(queryFeaturesActive);
         scopeTagRadio.setEnabled(queryFeaturesActive);
         syncIdeaScopeCheckBox.setEnabled(syncAvailable);
+        showXmlDataSourceBarCheckBox.setEnabled(queryFeaturesActive);
 
         String dialogKey = switch (mode) {
             case DATAGRIP -> "settings.dataSourceQuery.summary.dialog.datagrip";

@@ -395,10 +395,12 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
         MybatisXDataSourceState dsState = MybatisXDataSourceState.getInstance();
         String prevMode = dsState.getDataSourceProviderMode();
         boolean prevValidate = dsState.isValidateTagSqlSyntax();
+        boolean prevShowBanner = dsState.isShowMapperXmlDataSourceBar();
         ProjectMapperDataSourceService projectDs = ProjectMapperDataSourceService.getInstance(getProject());
         assertNotNull(projectDs);
         try {
             assertTrue("Tag SQL syntax validation should default to enabled", dsState.isValidateTagSqlSyntax());
+            assertTrue("Mapper XML data source banner should default to visible", dsState.isShowMapperXmlDataSourceBar());
 
             PsiFile mapperFile = myFixture.configureByText("BannerDemoMapper.xml", """
                 <?xml version="1.0" encoding="UTF-8" ?>
@@ -427,6 +429,13 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
             // Mapper XML shows the datasource switcher bar in MYBATISX mode
             assertNotNull(provider.collectNotificationData(getProject(), mapperFile.getVirtualFile()).apply(dummyEditor));
 
+            // Hiding the banner via settings suppresses it without clearing the active datasource binding
+            dsState.setShowMapperXmlDataSourceBar(false);
+            assertEquals("mybatisx:demo-1", projectDs.getActiveDataSourceId());
+            assertNull(provider.collectNotificationData(getProject(), mapperFile.getVirtualFile()).apply(dummyEditor));
+            dsState.setShowMapperXmlDataSourceBar(true);
+            assertNotNull(provider.collectNotificationData(getProject(), mapperFile.getVirtualFile()).apply(dummyEditor));
+
             // NONE mode hides the top bar and clears active project datasource resolution
             dsState.setProviderMode(DataSourceProviderMode.NONE);
             assertNull(projectDs.getActiveDataSourceId());
@@ -434,6 +443,7 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
         } finally {
             dsState.setDataSourceProviderMode(prevMode);
             dsState.setValidateTagSqlSyntax(prevValidate);
+            dsState.setShowMapperXmlDataSourceBar(prevShowBanner);
             projectDs.clearSelection(DataSourceProviderMode.MYBATISX);
             projectDs.clearSelection(DataSourceProviderMode.DATAGRIP);
         }

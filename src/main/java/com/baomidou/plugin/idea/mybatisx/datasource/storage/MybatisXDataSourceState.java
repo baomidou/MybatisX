@@ -46,6 +46,7 @@ public final class MybatisXDataSourceState implements PersistentStateComponent<M
     private boolean syncIdeaSqlResolutionScope = false;
     private boolean autoDisabledIdeaSqlInjectionOnce = false;
     private boolean validateTagSqlSyntax = true;
+    private boolean showMapperXmlDataSourceBar = true;
     private boolean showInUltimateWhenDatabasePluginPresent = true;
 
     @Transient
@@ -252,6 +253,26 @@ public final class MybatisXDataSourceState implements PersistentStateComponent<M
         try {
             MybatisXDataSourceState state = getInstance();
             return state == null || state.isValidateTagSqlSyntax();
+        } catch (RuntimeException ignored) {
+            return true;
+        }
+    }
+
+    public boolean isShowMapperXmlDataSourceBar() {
+        return showMapperXmlDataSourceBar;
+    }
+
+    public void setShowMapperXmlDataSourceBar(boolean showMapperXmlDataSourceBar) {
+        this.showMapperXmlDataSourceBar = showMapperXmlDataSourceBar;
+    }
+
+    public static boolean isShowMapperXmlDataSourceBarSafe() {
+        if (ApplicationManager.getApplication() == null) {
+            return true;
+        }
+        try {
+            MybatisXDataSourceState state = getInstance();
+            return state == null || state.isShowMapperXmlDataSourceBar();
         } catch (RuntimeException ignored) {
             return true;
         }

@@ -132,6 +132,9 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
         if (mode == DataSourceProviderMode.NONE) {
             return fileEditor -> null;
         }
+        if (!MybatisXDataSourceState.isShowMapperXmlDataSourceBarSafe()) {
+            return fileEditor -> null;
+        }
 
         DataSourceBindingScope bindingScope = service.getBindingScope();
         boolean dbAvailable = service.isDatabasePluginAvailable();

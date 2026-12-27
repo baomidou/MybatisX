@@ -91,6 +91,7 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
         panel.setSelectedMode(sessionContext.getProviderModeDraft());
         panel.setBindingScope(state.resolveBindingScope());
         panel.setSyncIdeaSqlResolutionScope(state.isSyncIdeaSqlResolutionScope());
+        panel.setShowMapperXmlDataSourceBar(state.isShowMapperXmlDataSourceBar());
         panel.setValidateTagSqlSyntax(sessionContext.isValidateTagSqlSyntaxDraft());
         return panel.getRootPanel();
     }
@@ -105,6 +106,7 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
         return panel.getSelectedMode() != saved
             || panel.getSelectedBindingScope() != state.resolveBindingScope()
             || panel.isSyncIdeaSqlResolutionScope() != state.isSyncIdeaSqlResolutionScope()
+            || panel.isShowMapperXmlDataSourceBar() != state.isShowMapperXmlDataSourceBar()
             || panel.isValidateTagSqlSyntax() != state.isValidateTagSqlSyntax();
     }
 
@@ -116,11 +118,13 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
         DataSourceProviderMode selected = panel.getSelectedMode();
         DataSourceBindingScope bindingScope = panel.getSelectedBindingScope();
         boolean syncIdeaScope = panel.isSyncIdeaSqlResolutionScope();
+        boolean showXmlDataSourceBar = panel.isShowMapperXmlDataSourceBar();
         boolean validateTagSql = panel.isValidateTagSqlSyntax();
         MybatisXDataSourceState state = MybatisXDataSourceState.getInstance();
         state.setProviderMode(selected);
         state.setBindingScope(bindingScope);
         state.setSyncIdeaSqlResolutionScope(syncIdeaScope);
+        state.setShowMapperXmlDataSourceBar(showXmlDataSourceBar);
         state.setValidateTagSqlSyntax(validateTagSql);
         sessionContext.setProviderModeDraft(selected);
         sessionContext.setValidateTagSqlSyntaxDraft(validateTagSql, this);
@@ -137,6 +141,7 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
             panel.setSelectedMode(sessionContext.getProviderModeDraft());
             panel.setBindingScope(state.resolveBindingScope());
             panel.setSyncIdeaSqlResolutionScope(state.isSyncIdeaSqlResolutionScope());
+            panel.setShowMapperXmlDataSourceBar(state.isShowMapperXmlDataSourceBar());
             panel.setValidateTagSqlSyntax(sessionContext.isValidateTagSqlSyntaxDraft());
         }
     }
