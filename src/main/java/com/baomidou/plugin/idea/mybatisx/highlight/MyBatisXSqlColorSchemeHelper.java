@@ -2,11 +2,11 @@ package com.baomidou.plugin.idea.mybatisx.highlight;
 
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.intellij.openapi.application.ApplicationManager;
+import com.intellij.openapi.editor.EditorFactory;
 import com.intellij.openapi.editor.colors.EditorColorsManager;
 import com.intellij.openapi.editor.colors.EditorColorsScheme;
 import com.intellij.openapi.editor.colors.TextAttributesKey;
 import com.intellij.openapi.editor.colors.impl.AbstractColorsScheme;
-import com.intellij.openapi.editor.colors.impl.EditorColorsManagerImpl;
 import com.intellij.openapi.editor.markup.TextAttributes;
 import com.intellij.openapi.options.Scheme;
 import org.jetbrains.annotations.NotNull;
@@ -125,11 +125,12 @@ public final class MyBatisXSqlColorSchemeHelper {
                             return base;
                         }
                     }
+                    return manager.isDefaultScheme(scheme) ? scheme : null;
                 }
             } catch (RuntimeException ignored) {
             }
         }
-        return scheme.isReadOnly() ? scheme : null;
+        return null;
     }
 
     /**
@@ -191,25 +192,29 @@ public final class MyBatisXSqlColorSchemeHelper {
         if (target instanceof AbstractColorsScheme abstractScheme) {
             abstractScheme.setSaveNeeded(true);
         }
-        if (target != current) {
-            manager.setGlobalScheme(target);
-        } else if (manager instanceof EditorColorsManagerImpl managerImpl) {
-            managerImpl.schemeChangedOrSwitched(target);
-        } else {
-            manager.setGlobalScheme(target);
+        manager.setGlobalScheme(target);
+        if (target == current) {
+            ApplicationManager.getApplication()
+                .getMessageBus()
+                .syncPublisher(EditorColorsManager.TOPIC)
+                .globalSchemeChange(target);
+            EditorFactory editorFactory = EditorFactory.getInstance();
+            if (editorFactory != null) {
+                editorFactory.refreshAllEditors();
+            }
         }
         return true;
     }
 
     public static @NotNull EditorColorsScheme ensureEditableScheme(@NotNull EditorColorsManager manager,
                                                                    @NotNull EditorColorsScheme current) {
-        if (!current.isReadOnly()) {
+        if (!manager.isDefaultScheme(current)) {
             return current;
         }
         String baseName = Scheme.getBaseName(current.getName());
         String editableName = Scheme.EDITABLE_COPY_PREFIX + baseName;
         EditorColorsScheme existing = manager.getScheme(editableName);
-        if (existing != null && !existing.isReadOnly()) {
+        if (existing != null && !manager.isDefaultScheme(existing)) {
             return existing;
         }
         EditorColorsScheme copy = (EditorColorsScheme) current.clone();
