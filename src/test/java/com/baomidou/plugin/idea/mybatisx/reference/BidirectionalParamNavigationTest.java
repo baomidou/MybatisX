@@ -12,13 +12,22 @@ import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiMethod;
 import com.intellij.psi.PsiParameter;
 import com.intellij.psi.PsiReference;
+import com.intellij.psi.javadoc.PsiDocTag;
 import com.intellij.psi.search.searches.ReferencesSearch;
+import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.testFramework.LightProjectDescriptor;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
+import com.intellij.usageView.UsageInfo;
+import com.intellij.usages.PsiElementUsageTarget;
+import com.intellij.usages.UsageInfo2UsageAdapter;
+import com.intellij.usages.UsageTarget;
+import com.intellij.usages.rules.UsageFilteringRule;
 import org.jetbrains.annotations.NotNull;
+import org.jetbrains.annotations.Nullable;
 import org.junit.Test;
 
 import java.util.Collection;
+import java.util.Objects;
 
 /**
  * Verifies bidirectional navigation between Java Mapper parameters / POJO fields and Mapper XML
@@ -300,5 +309,156 @@ public class BidirectionalParamNavigationTest extends LightJavaCodeInsightFixtur
             }
         }
         assertEquals("Expected exactly 2 non-shadowed usages (WHERE a = #{item} and <bind value>)", 2, matchedCount);
+    }
+
+    @Test
+    public void testMapperParamExcludesJavadocAndDeduplicatesXmlUsages() {
+        addMybatisStubs();
+        PsiFile mapperJava = myFixture.configureByText("FactoryOrderBoxMapper.java",
+            "package demo;\n" +
+                "import org.apache.ibatis.annotations.Param;\n" +
+                "public interface FactoryOrderBoxMapper {\n" +
+                "    /**\n" +
+                "     * Update QC status.\n" +
+                "     * @param orderNo order number\n" +
+                "     */\n" +
+                "    int updateQualityControlStatus(@Param(\"orderNo\") String orderNo);\n" +
+                "\n" +
+                "    /**\n" +
+                "     * Default helper.\n" +
+                "     * @param orderNo helper order number\n" +
+                "     */\n" +
+                "    default int helper(String orderNo) {\n" +
+                "        return orderNo == null ? 0 : 1;\n" +
+                "    }\n" +
+                "}\n"
+        );
+        myFixture.addFileToProject("FactoryOrderBoxMapper.xml",
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n" +
+                "<!DOCTYPE mapper PUBLIC \"-//mybatis.org//DTD Mapper 3.0//EN\" \"http://mybatis.org/dtd/mybatis-3-mapper.dtd\">\n" +
+                "<mapper namespace=\"demo.FactoryOrderBoxMapper\">\n" +
+                "    <update id=\"updateQualityControlStatus\">\n" +
+                "        UPDATE t_box SET status = 1 WHERE order_no = #{orderNo}\n" +
+                "    </update>\n" +
+                "</mapper>\n"
+        );
+
+        MybatisXSettings.getInstance().setSqlHighlightingModeOption(SqlHighlightingMode.ALWAYS);
+        SqlLanguageResolver.invalidateAndRefreshEditors(false);
+
+        PsiClass mapperClass = myFixture.findClass("demo.FactoryOrderBoxMapper");
+        PsiMethod xmlMethod = mapperClass.findMethodsByName("updateQualityControlStatus", false)[0];
+        PsiParameter xmlParam = xmlMethod.getParameterList().getParameters()[0];
+        PsiMethod defaultMethod = mapperClass.findMethodsByName("helper", false)[0];
+        PsiParameter defaultParam = defaultMethod.getParameterList().getParameters()[0];
+
+        // 1. Ctrl+Click / Ctrl+B on parameter identifier jumps straight to XML without Javadoc @param or duplicates.
+        PsiElement paramIdentifier = xmlParam.getNameIdentifier();
+        assertNotNull(paramIdentifier);
+        PsiElement[] gotoTargets = new MapperParamGotoDeclarationHandler()
+            .getGotoDeclarationTargets(paramIdentifier, paramIdentifier.getTextOffset(), myFixture.getEditor());
+        assertNotNull("Expected direct goto target from parameter name", gotoTargets);
+        assertEquals("Expected exactly 1 deduplicated XML target", 1, gotoTargets.length);
+        assertEquals("FactoryOrderBoxMapper.xml", gotoTargets[0].getContainingFile().getName());
+
+        // 2. Default method parameter must NOT be hijacked by MapperParamGotoDeclarationHandler.
+        PsiElement defaultParamId = defaultParam.getNameIdentifier();
+        assertNotNull(defaultParamId);
+        assertNull("Default method parameter must keep IDEA default navigation",
+            new MapperParamGotoDeclarationHandler()
+                .getGotoDeclarationTargets(defaultParamId, defaultParamId.getTextOffset(), myFixture.getEditor()));
+
+        // 3. UsageFilteringRule hides Javadoc @param and injected SQL duplicate for bound Mapper parameter,
+        //    keeps host XML reference, and preserves Javadoc @param for default/non-mapper methods.
+        UsageFilteringRule rule = new MapperParamDocUsageFilteringRuleProvider().getActiveRules(getProject())[0];
+        UsageTarget[] mapperTargets = new UsageTarget[]{simplePsiTarget(xmlParam)};
+        UsageTarget[] defaultTargets = new UsageTarget[]{simplePsiTarget(defaultParam)};
+
+        Collection<PsiReference> allRefs = ReferencesSearch.search(xmlParam).findAll();
+        int visibleXmlCount = 0;
+        boolean sawJavadocRef = false;
+        for (PsiReference ref : allRefs) {
+            UsageInfo2UsageAdapter usage = new UsageInfo2UsageAdapter(new UsageInfo(ref));
+            PsiDocTag docTag = PsiTreeUtil.getParentOfType(ref.getElement(), PsiDocTag.class, false);
+            if (docTag != null && "param".equals(docTag.getName())) {
+                sawJavadocRef = true;
+                assertFalse("Mapper Javadoc @param must be hidden", rule.isVisible(usage, mapperTargets));
+                assertEquals("Javadoc @param must still resolve back to parameter", xmlParam, ref.resolve());
+            } else if ("FactoryOrderBoxMapper.xml".equals(ref.getElement().getContainingFile().getName())
+                || (ref.getElement().getContainingFile().getVirtualFile() != null
+                && ref.getElement().getContainingFile().getVirtualFile().getName().equals("FactoryOrderBoxMapper.xml"))) {
+                if (rule.isVisible(usage, mapperTargets)) {
+                    visibleXmlCount++;
+                }
+            }
+        }
+        assertTrue("Expected Javadoc @param reference to still exist for forward navigation", sawJavadocRef);
+        assertEquals("Expected exactly 1 visible XML usage after filtering/dedup", 1, visibleXmlCount);
+
+        // Verify default method Javadoc @param stays visible.
+        boolean sawVisibleDefaultDoc = false;
+        for (PsiReference ref : ReferencesSearch.search(defaultParam).findAll()) {
+            PsiDocTag docTag = PsiTreeUtil.getParentOfType(ref.getElement(), PsiDocTag.class, false);
+            if (docTag != null && "param".equals(docTag.getName())) {
+                UsageInfo2UsageAdapter usage = new UsageInfo2UsageAdapter(new UsageInfo(ref));
+                assertTrue("Default method Javadoc @param must remain visible", rule.isVisible(usage, defaultTargets));
+                sawVisibleDefaultDoc = true;
+            }
+        }
+        assertTrue("Expected default method Javadoc @param reference", sawVisibleDefaultDoc);
+
+        // Sanity check with SQL highlighting disabled (plain XML mode).
+        MybatisXSettings.getInstance().setSqlHighlightingModeOption(SqlHighlightingMode.DISABLED);
+        SqlLanguageResolver.invalidateAndRefreshEditors(false);
+        int plainVisibleXmlCount = 0;
+        for (PsiReference ref : ReferencesSearch.search(xmlParam).findAll()) {
+            if ("FactoryOrderBoxMapper.xml".equals(ref.getElement().getContainingFile().getName())) {
+                UsageInfo2UsageAdapter usage = new UsageInfo2UsageAdapter(new UsageInfo(ref));
+                if (rule.isVisible(usage, mapperTargets)) {
+                    plainVisibleXmlCount++;
+                }
+            }
+        }
+        assertEquals("Expected exactly 1 visible XML usage in plain XML mode", 1, plainVisibleXmlCount);
+
+        assertNotNull(mapperJava);
+    }
+
+    private static UsageTarget simplePsiTarget(@NotNull PsiElement element) {
+        return new PsiElementUsageTarget() {
+            @Override
+            public @NotNull PsiElement getElement() {
+                return element;
+            }
+
+            @Override
+            public void findUsages() {
+            }
+
+            @Override
+            public @NotNull String getName() {
+                return Objects.toString(element.getText(), "");
+            }
+
+            @Override
+            public @NotNull com.intellij.navigation.ItemPresentation getPresentation() {
+                return new com.intellij.navigation.ItemPresentation() {
+                    @Override
+                    public @Nullable String getPresentableText() {
+                        return getName();
+                    }
+
+                    @Override
+                    public @Nullable javax.swing.Icon getIcon(boolean unused) {
+                        return null;
+                    }
+                };
+            }
+
+            @Override
+            public boolean isValid() {
+                return element.isValid();
+            }
+        };
     }
 }

@@ -26,6 +26,7 @@
         <useScopeEnlarger implementation="com.baomidou.plugin.idea.mybatisx.kotlin.reference.KotlinMapperElementUseScopeEnlarger"/>
         <referencesSearch implementation="com.baomidou.plugin.idea.mybatisx.kotlin.reference.KotlinMapperParameterReferenceSearch"/>
         <gotoDeclarationHandler implementation="com.baomidou.plugin.idea.mybatisx.kotlin.reference.KotlinMapperParamGotoDeclarationHandler"/>
+        <usageFilteringRuleProvider implementation="com.baomidou.plugin.idea.mybatisx.kotlin.reference.KotlinMapperParamDocUsageFilteringRuleProvider"/>
 
         <!-- 生成参数注解 @Param -->
         <intentionAction id="baomidou.KotlinGenerateParamAnnotationIntention">

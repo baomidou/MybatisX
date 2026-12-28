@@ -279,8 +279,10 @@
                                   language="SQL"/>
         <!-- SQL(注解及XML内嵌SQL) #{}/${} 区域的 Ctrl+Click 跳转 -->
         <gotoDeclarationHandler implementation="com.baomidou.plugin.idea.mybatisx.reference.HashMarkGotoDeclarationHandler"/>
-        <!-- Java Mapper @Param("...") 字面量直接跳转到 XML/注解中的 #{}/${}/<if test> 等引用位置 -->
+        <!-- Java Mapper @Param("...") 字面量及形参名直接跳转到 XML/注解中的 #{}/${}/<if test> 等引用位置 -->
         <gotoDeclarationHandler implementation="com.baomidou.plugin.idea.mybatisx.reference.MapperParamGotoDeclarationHandler"/>
+        <!-- Find Usages / Show Usages 中屏蔽绑定 Mapper 方法形参的 Javadoc @param 注释及重复注入占位符用法 -->
+        <usageFilteringRuleProvider implementation="com.baomidou.plugin.idea.mybatisx.reference.MapperParamDocUsageFilteringRuleProvider"/>
         <!-- Mapper XML 表名/列名在 DataGrip 模式下直接跳转到 Database 工具窗口节点（其他模式不启用跳转） -->
         <gotoDeclarationHandler implementation="com.baomidou.plugin.idea.mybatisx.reference.MapperXmlTableColumnGotoDeclarationHandler"
                                 order="first"/>

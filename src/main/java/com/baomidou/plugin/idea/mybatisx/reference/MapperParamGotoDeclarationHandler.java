@@ -13,6 +13,7 @@ import com.intellij.psi.PsiAnnotation;
 import com.intellij.psi.PsiDocumentManager;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
+import com.intellij.psi.PsiIdentifier;
 import com.intellij.psi.PsiLiteralExpression;
 import com.intellij.psi.PsiMethod;
 import com.intellij.psi.PsiParameter;
@@ -27,10 +28,14 @@ import java.util.List;
 import java.util.Objects;
 
 /**
- * Enables direct Ctrl+Click / Ctrl+B navigation from the string literal inside {@code @Param("...")}
- * on a Mapper method parameter directly to all matching usages ({@code #{...}}, {@code ${...}},
+ * Enables direct Ctrl+Click / Ctrl+B navigation from either:
+ * <ul>
+ *     <li>the string literal inside {@code @Param("...")} on a Mapper method parameter, or</li>
+ *     <li>the parameter name identifier itself on a bound Mapper method</li>
+ * </ul>
+ * directly to all matching usages ({@code #{...}}, {@code ${...}},
  * {@code <if test>}, {@code <when test>}, {@code <foreach collection>}, {@code <bind value>})
- * in the bound Mapper XML and statement annotations.
+ * in the bound Mapper XML and statement annotations (without Javadoc {@code @param} entries).
  */
 public class MapperParamGotoDeclarationHandler implements GotoDeclarationHandler {
 
@@ -43,9 +48,29 @@ public class MapperParamGotoDeclarationHandler implements GotoDeclarationHandler
         }
         PsiParameter psiParameter = findParameterFromParamAnnotationLiteral(sourceElement);
         if (psiParameter == null) {
+            psiParameter = findParameterFromDeclarationIdentifier(sourceElement);
+        }
+        if (psiParameter == null) {
             return null;
         }
         return buildNavigationTargets(psiParameter);
+    }
+
+    private static @Nullable PsiParameter findParameterFromDeclarationIdentifier(@NotNull PsiElement sourceElement) {
+        if (!(sourceElement instanceof PsiIdentifier)) {
+            return null;
+        }
+        if (!(sourceElement.getParent() instanceof PsiParameter parameter)) {
+            return null;
+        }
+        if (parameter.getNameIdentifier() != sourceElement) {
+            return null;
+        }
+        PsiMethod method = PsiTreeUtil.getParentOfType(parameter, PsiMethod.class);
+        if (method == null || !MapperParameterReferenceSearch.isBoundMapperMethod(method)) {
+            return null;
+        }
+        return parameter;
     }
 
     private static @Nullable PsiParameter findParameterFromParamAnnotationLiteral(@NotNull PsiElement sourceElement) {

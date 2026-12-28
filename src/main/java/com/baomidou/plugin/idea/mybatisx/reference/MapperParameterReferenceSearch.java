@@ -13,11 +13,13 @@ import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.JavaPsiFacade;
 import com.intellij.psi.PsiAnnotation;
 import com.intellij.psi.PsiArrayType;
+import com.intellij.psi.PsiClass;
 import com.intellij.psi.PsiConstantEvaluationHelper;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
 import com.intellij.psi.PsiLiteralExpression;
 import com.intellij.psi.PsiMethod;
+import com.intellij.psi.PsiModifier;
 import com.intellij.psi.PsiParameter;
 import com.intellij.psi.PsiReference;
 import com.intellij.psi.PsiReferenceBase;
@@ -103,7 +105,7 @@ public class MapperParameterReferenceSearch extends QueryExecutorBase<PsiReferen
 
         Set<String> emittedKeys = new HashSet<>();
         boolean continueSearch = collectAnnotationUsages(method, targetNames, effectiveScope, emittedKeys, location ->
-            consumer.process(new MapperParameterUsageReference(location.element(), location.rangeInElement(), targetElement))
+            emitSearchReferenceIfNotDuplicate(location, targetElement, consumer)
         );
         if (!continueSearch) {
             return;
@@ -114,8 +116,65 @@ public class MapperParameterReferenceSearch extends QueryExecutorBase<PsiReferen
             return;
         }
         collectXmlUsages(method, targetNames, effectiveScope, emittedKeys, location ->
-            consumer.process(new MapperParameterUsageReference(location.element(), location.rangeInElement(), targetElement))
+            emitSearchReferenceIfNotDuplicate(location, targetElement, consumer)
         );
+    }
+
+    /**
+     * Returns {@code true} when {@code method} is a non-default, non-static Mapper interface method
+     * that is backed by a statement annotation ({@code @Select}/{@code @Insert}/{@code @Update}/{@code @Delete})
+     * or at least one bound Mapper XML statement.
+     */
+    public static boolean isBoundMapperMethod(@NotNull PsiMethod method) {
+        if (!method.isValid()
+            || method.hasModifierProperty(PsiModifier.STATIC)
+            || method.hasModifierProperty(PsiModifier.DEFAULT)) {
+            return false;
+        }
+        PsiClass containingClass = method.getContainingClass();
+        if (containingClass == null || !containingClass.isInterface()) {
+            return false;
+        }
+        for (PsiAnnotation annotation : method.getAnnotations()) {
+            if (MapperAnnotationInjector.isStatementAnnotation(annotation)) {
+                return true;
+            }
+        }
+        Project project = method.getProject();
+        if (DumbService.isDumb(project)) {
+            return false;
+        }
+        return !JavaService.getInstance(project).findStatementFiles(method).isEmpty();
+    }
+
+    private static boolean emitSearchReferenceIfNotDuplicate(@NotNull UsageLocation location,
+                                                             @NotNull PsiElement targetElement,
+                                                             @NotNull Processor<? super PsiReference> consumer) {
+        if (hasEquivalentReferenceOnElement(location.element(), location.rangeInElement(), targetElement)) {
+            return true;
+        }
+        return consumer.process(new MapperParameterUsageReference(location.element(), location.rangeInElement(), targetElement));
+    }
+
+    private static boolean hasEquivalentReferenceOnElement(@NotNull PsiElement element,
+                                                           @NotNull TextRange rangeInElement,
+                                                           @NotNull PsiElement targetElement) {
+        if (!(element instanceof XmlText) && !(element instanceof XmlAttributeValue)) {
+            return false;
+        }
+        for (PsiReference existing : element.getReferences()) {
+            if (existing instanceof MapperParameterUsageReference) {
+                continue;
+            }
+            if (!rangeInElement.equals(existing.getRangeInElement())) {
+                continue;
+            }
+            PsiElement resolved = existing.resolve();
+            if (resolved != null && (resolved.isEquivalentTo(targetElement) || targetElement.isEquivalentTo(resolved))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
