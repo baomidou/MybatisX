@@ -126,7 +126,8 @@ public class DataSourceExportersTest {
         try {
             NavicatNcxExporter.ExportResult res = NavicatNcxExporter.exportToXml(List.of(mysql), creds, false);
             assertEquals(1, res.exportedCount());
-            assertFalse(res.xmlContent().contains("Password="));
+            assertFalse(res.xmlContent().contains(" Password="));
+            assertFalse(res.xmlContent().contains("SSH_Password="));
             try (NavicatNcxParser.ParseResult parsed = NavicatNcxParser.parseXml(res.xmlContent(), "nopwd.ncx")) {
                 NavicatNcxParser.ParsedConnection c = parsed.connections().get(0);
                 assertEquals(NavicatNcxParser.PasswordStatus.MISSING, c.dbPasswordStatus());
@@ -198,7 +199,7 @@ public class DataSourceExportersTest {
             // Round-trip directly through DBeaverImportParser
             try (DBeaverImportParser.ParseResult parsed = DBeaverImportParser.parse(tempDir)) {
                 assertEquals(2, parsed.connections().size());
-                assertFalse(parsed.credentialsDecryptFailed());
+                assertFalse(parsed.isCredentialsDecryptFailed());
                 DBeaverImportParser.ParsedConnection pPg = parsed.connections().stream()
                     .filter(c -> "PG Prod".equals(c.config().getName()))
                     .findFirst()
