@@ -1,8 +1,4 @@
 <idea-plugin>
-    <extensions defaultExtensionNs="org.jetbrains.kotlin">
-        <supportsKotlinPluginMode supportsK2="true"/>
-    </extensions>
-
     <extensions defaultExtensionNs="com.intellij">
         <projectService id="baomidou.KotlinService" serviceImplementation="com.baomidou.plugin.idea.mybatisx.service.KotlinService"/>
         <projectService id="baomidou.KotlinClassResolver"

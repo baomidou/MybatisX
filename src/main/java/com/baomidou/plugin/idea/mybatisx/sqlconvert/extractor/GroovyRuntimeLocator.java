@@ -210,19 +210,16 @@ public final class GroovyRuntimeLocator {
         List<ClassLoader> loaders = new ArrayList<>();
         // Prioritize com.intellij.database (and its modular content descriptors / companion grid plugins)
         // so inline FQN references like com.intellij.database.util.DbSqlUtil resolve cleanly in DataGrip scripts.
-        collectPluginClassLoaders("com.intellij.database", loaders);
-        try {
-            for (IdeaPluginDescriptor desc : PluginManagerCore.getLoadedPlugins()) {
-                if (desc == null || !desc.isEnabled() || desc.getPluginId() == null) {
-                    continue;
-                }
-                String id = desc.getPluginId().getIdString().toLowerCase(Locale.ROOT);
-                if (id.contains("database") || id.contains("datagrip") || id.contains("grid")) {
-                    addUnique(loaders, desc.getPluginClassLoader());
-                    collectContentModuleClassLoaders(desc, loaders);
-                }
-            }
-        } catch (Throwable ignored) {
+        // Avoid PluginManagerCore.getLoadedPlugins(), which is marked @ApiStatus.Internal in 2026.2+.
+        String[] dbPluginIds = {
+            "com.intellij.database",
+            "intellij.grid.plugin",
+            "intellij.grid.core.impl",
+            "com.intellij.database.tools",
+            "com.intellij.datagrip"
+        };
+        for (String pid : dbPluginIds) {
+            collectPluginClassLoaders(pid, loaders);
         }
         addUnique(loaders, GroovyRuntimeLocator.class.getClassLoader());
         collectPluginClassLoaders("org.intellij.groovy", loaders);

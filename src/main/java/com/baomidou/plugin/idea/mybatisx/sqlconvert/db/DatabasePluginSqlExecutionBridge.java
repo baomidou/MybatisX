@@ -39,7 +39,6 @@ import com.intellij.database.remote.jdbc.RemoteDatabaseMetaData;
 import com.intellij.database.remote.jdbc.RemoteResultSet;
 import com.intellij.database.remote.jdbc.RemoteResultSetMetaData;
 import com.intellij.database.remote.jdbc.RemoteStatement;
-import com.intellij.database.run.actions.ChooseSchemaAction;
 import com.intellij.database.util.DasUtil;
 import com.intellij.database.util.DbImplUtil;
 import com.intellij.database.util.DbImplUtilCore;
@@ -2084,7 +2083,7 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
             SearchPath targetSearchPath = target.searchPath();
             if (!sameDataSource) {
                 if (targetSearchPath != null) {
-                    ChooseSchemaAction.setSelectedSearchPath(project, file, targetSearchPath);
+                    trySetSelectedSearchPath(project, file, targetSearchPath);
                 }
                 DatabaseSession session = DatabaseSessionManager.getSession(project, target.localDataSource());
                 if (session != null) {
@@ -2110,6 +2109,37 @@ public final class DatabasePluginSqlExecutionBridge implements IdeDatabaseSqlExe
             }
         } catch (Throwable ex) {
             LOG.warn("Failed to sync attached DataGrip console schema for " + file.getPath(), ex);
+        }
+    }
+
+    private static volatile java.lang.reflect.Method cachedSetSelectedSearchPath;
+    private static volatile boolean setSelectedSearchPathResolved;
+
+    private static void trySetSelectedSearchPath(@NotNull Project project,
+                                                 @NotNull VirtualFile file,
+                                                 @NotNull SearchPath searchPath) {
+        if (!setSelectedSearchPathResolved) {
+            try {
+                Class<?> actionClass = Class.forName("com.intellij.database.run.actions.ChooseSchemaAction");
+                cachedSetSelectedSearchPath = actionClass.getMethod(
+                    "setSelectedSearchPath",
+                    Project.class,
+                    VirtualFile.class,
+                    SearchPath.class
+                );
+            } catch (Throwable ignored) {
+                cachedSetSelectedSearchPath = null;
+            } finally {
+                setSelectedSearchPathResolved = true;
+            }
+        }
+        java.lang.reflect.Method method = cachedSetSelectedSearchPath;
+        if (method != null) {
+            try {
+                method.invoke(null, project, file, searchPath);
+            } catch (Throwable ex) {
+                LOG.debug("Failed to invoke ChooseSchemaAction.setSelectedSearchPath reflectively", ex);
+            }
         }
     }
 
