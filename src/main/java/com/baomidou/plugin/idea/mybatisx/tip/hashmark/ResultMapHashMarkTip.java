@@ -30,7 +30,8 @@ public class ResultMapHashMarkTip implements HashMarkTip {
         }
         CompletionResultSet caseInsensitiveResultSet = completionResultSet.caseInsensitive();
         for (ResultMap resultMap : mapper.getResultMaps()) {
-            caseInsensitiveResultSet.addElement(LookupElementBuilder.create(resultMap.getId()));
+            caseInsensitiveResultSet.addElement(LookupElementBuilder.create(resultMap.getId())
+                .withInsertHandler(HashMarkClosingBraceInsertHandler.INSTANCE));
         }
     }
 }

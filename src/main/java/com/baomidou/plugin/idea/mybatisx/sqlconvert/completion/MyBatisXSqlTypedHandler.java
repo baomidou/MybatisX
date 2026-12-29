@@ -2,10 +2,14 @@ package com.baomidou.plugin.idea.mybatisx.sqlconvert.completion;
 
 import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlFile;
 import com.baomidou.plugin.idea.mybatisx.injection.MapperXmlSqlInjector;
+import com.baomidou.plugin.idea.mybatisx.tip.hashmark.HashMarkClosingBraceInsertHandler;
 import com.baomidou.plugin.idea.mybatisx.util.DomUtils;
 import com.intellij.codeInsight.AutoPopupController;
 import com.intellij.codeInsight.editorActions.TypedHandlerDelegate;
+import com.intellij.injected.editor.EditorWindow;
+import com.intellij.lang.injection.InjectedLanguageManager;
 import com.intellij.openapi.editor.Editor;
+import com.intellij.openapi.fileTypes.FileType;
 import com.intellij.openapi.project.Project;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
@@ -15,12 +19,37 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * Automatically opens SQL completion popup after typing {@code .} (e.g. {@code d.}, {@code t.},
- * {@code schema.}) inside MyBatisX injected SQL fragments, Mapper XML statement bodies, and
- * Java/Kotlin MyBatis SQL annotation literals.
+ * {@code schema.}) and skips over an already-present closing {@code }} of MyBatis {@code #{...}} /
+ * {@code ${...}} placeholders inside MyBatisX injected SQL fragments, Mapper XML statement bodies,
+ * and Java/Kotlin MyBatis SQL annotation literals.
  * <p>
  * Contains zero {@code com.intellij.database.*} or {@code org.jetbrains.kotlin.*} imports.
  */
 public final class MyBatisXSqlTypedHandler extends TypedHandlerDelegate {
+
+    @Override
+    public @NotNull Result beforeCharTyped(char c,
+                                           @NotNull Project project,
+                                           @NotNull Editor editor,
+                                           @NotNull PsiFile file,
+                                           @NotNull FileType fileType) {
+        if (c != '}' || project.isDisposed() || editor.isDisposed()) {
+            return Result.CONTINUE;
+        }
+        if (editor.getSelectionModel().hasSelection() || editor.getCaretModel().getCaretCount() != 1) {
+            return Result.CONTINUE;
+        }
+        if (!isInsideMybatisSqlContext(editor, file)) {
+            return Result.CONTINUE;
+        }
+        int offset = editor.getCaretModel().getOffset();
+        CharSequence seq = editor.getDocument().getCharsSequence();
+        if (HashMarkClosingBraceInsertHandler.shouldOvertypeClosingBrace(seq, offset)) {
+            editor.getCaretModel().moveToOffset(offset + 1);
+            return Result.STOP;
+        }
+        return Result.CONTINUE;
+    }
 
     @Override
     public @NotNull Result checkAutoPopup(char charTyped,
@@ -30,16 +59,22 @@ public final class MyBatisXSqlTypedHandler extends TypedHandlerDelegate {
         if (charTyped != '.' || project.isDisposed()) {
             return Result.CONTINUE;
         }
-        if (shouldAutoPopupAfterDot(editor, file)) {
+        if (isInsideMybatisSqlContext(editor, file)) {
             AutoPopupController.getInstance(project).scheduleAutoPopup(editor);
             return Result.STOP;
         }
         return Result.CONTINUE;
     }
 
-    private static boolean shouldAutoPopupAfterDot(@NotNull Editor editor, @NotNull PsiFile file) {
+    private static boolean isInsideMybatisSqlContext(@NotNull Editor editor, @NotNull PsiFile file) {
         if (file instanceof MyBatisXSqlFile) {
             return true;
+        }
+        if (editor instanceof EditorWindow editorWindow) {
+            PsiFile topLevel = InjectedLanguageManager.getInstance(file.getProject()).getTopLevelFile(file);
+            if (topLevel != null && topLevel != file) {
+                return isInsideMybatisSqlContext(editorWindow.getDelegate(), topLevel);
+            }
         }
         int offset = editor.getCaretModel().getOffset();
         if (file instanceof XmlFile && DomUtils.isMybatisFile(file)) {

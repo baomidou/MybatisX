@@ -23,7 +23,8 @@ public class JdbcTypeHashMarkTip implements HashMarkTip {
     public void tipValue(CompletionResultSet completionResultSet, Mapper mapper) {
         CompletionResultSet insensitiveResultSet = completionResultSet.caseInsensitive();
         for (JdbcType value : JdbcType.values()) {
-            insensitiveResultSet.addElement(LookupElementBuilder.create(value.name()));
+            insensitiveResultSet.addElement(LookupElementBuilder.create(value.name())
+                .withInsertHandler(HashMarkClosingBraceInsertHandler.INSTANCE));
         }
     }
 

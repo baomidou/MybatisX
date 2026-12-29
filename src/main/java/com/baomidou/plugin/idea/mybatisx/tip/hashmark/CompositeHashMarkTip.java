@@ -122,6 +122,8 @@ public class CompositeHashMarkTip {
 
         boolean hasHashMark = fieldFrontOfCaret.contains(",");
         if (!hasHashMark) {
+            String trimmedFieldFront = fieldFrontOfCaret.stripLeading();
+            CompletionResultSet variableResult = result.withPrefixMatcher(trimmedFieldFront);
             PsiParameterList parameterList = psiMethod.getParameterList();
             boolean canUseFields = parameterList.getParametersCount() == 1;
             // 方法参数有注释的情况， 需要提升注释的内容
@@ -134,15 +136,15 @@ public class CompositeHashMarkTip {
             for (PsiParameter psiParameter : parameterList.getParameters()) {
                 String fieldName = findFieldNameByParam(psiParameter);
 
-                promptFields(result, psiParameter, params, fieldFrontOfCaret, fieldName, canUseFields);
+                promptFields(variableResult, psiParameter, params, trimmedFieldFront, fieldName, canUseFields);
             }
 
             if (xmlElement != null) {
-                CompletionResultSet scopedResult = result.withPrefixMatcher(fieldFrontOfCaret);
                 for (XmlTag bindTag : com.baomidou.plugin.idea.mybatisx.util.OgnlUtils.findVisibleBindTags(xmlElement)) {
                     String bindName = bindTag.getAttributeValue("name");
                     if (!StringUtils.isEmpty(bindName)) {
-                        scopedResult.addElement(LookupElementBuilder.create(bindName));
+                        variableResult.addElement(LookupElementBuilder.create(bindName)
+                            .withInsertHandler(HashMarkClosingBraceInsertHandler.INSTANCE));
                     }
                 }
                 PsiElement current = xmlElement;
@@ -151,7 +153,8 @@ public class CompositeHashMarkTip {
                         if ("foreach".equals(tag.getName())) {
                             String item = tag.getAttributeValue("item");
                             if (!StringUtils.isEmpty(item)) {
-                                scopedResult.addElement(LookupElementBuilder.create(item));
+                                variableResult.addElement(LookupElementBuilder.create(item)
+                                    .withInsertHandler(HashMarkClosingBraceInsertHandler.INSTANCE));
                             }
                         }
                     }
@@ -260,7 +263,8 @@ public class CompositeHashMarkTip {
         }
         // 基本类型不用关心连续提示的问题
         if (isPrimitive && fieldName != null) {
-            LookupElementBuilder lookupElementBuilder = LookupElementBuilder.create(fieldName);
+            LookupElementBuilder lookupElementBuilder = LookupElementBuilder.create(fieldName)
+                .withInsertHandler(HashMarkClosingBraceInsertHandler.INSTANCE);
             // 方法有注释的情况, 如果当前参数有注释, 加入参数注释
             if (params != null) {
                 // 方法的参数名称和注释名称一致的情况下
@@ -293,7 +297,8 @@ public class CompositeHashMarkTip {
     }
 
     private void addFieldTip(CompletionResultSet result, PsiField allField) {
-        LookupElementBuilder lookupElementBuilder = JavaLookupElementBuilder.forField(allField);
+        LookupElementBuilder lookupElementBuilder = JavaLookupElementBuilder.forField(allField)
+            .withInsertHandler(HashMarkClosingBraceInsertHandler.INSTANCE);
         // 如果字段上面有注释, 把注释加到末尾
         PsiDocComment docComment = allField.getDocComment();
         if (docComment != null) {

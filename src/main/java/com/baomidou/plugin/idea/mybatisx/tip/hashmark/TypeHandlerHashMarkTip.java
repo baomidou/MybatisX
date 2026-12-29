@@ -54,7 +54,8 @@ public class TypeHandlerHashMarkTip implements HashMarkTip {
             if (typeHandlerImplClass.getQualifiedName() == null) {
                 continue;
             }
-            completionResultSet.addElement(LookupElementBuilder.create(typeHandlerImplClass.getQualifiedName()));
+            completionResultSet.addElement(LookupElementBuilder.create(typeHandlerImplClass.getQualifiedName())
+                .withInsertHandler(HashMarkClosingBraceInsertHandler.INSTANCE));
         }
     }
 }

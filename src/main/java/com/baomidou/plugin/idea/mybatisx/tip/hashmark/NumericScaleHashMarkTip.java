@@ -16,7 +16,9 @@ public class NumericScaleHashMarkTip implements HashMarkTip {
      */
     @Override
     public void tipValue(CompletionResultSet completionResultSet, Mapper mapper) {
-        completionResultSet.addElement(LookupElementBuilder.create("2"));
-        completionResultSet.addElement(LookupElementBuilder.create("4"));
+        completionResultSet.addElement(LookupElementBuilder.create("2")
+            .withInsertHandler(HashMarkClosingBraceInsertHandler.INSTANCE));
+        completionResultSet.addElement(LookupElementBuilder.create("4")
+            .withInsertHandler(HashMarkClosingBraceInsertHandler.INSTANCE));
     }
 }

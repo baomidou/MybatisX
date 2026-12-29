@@ -35,7 +35,8 @@ public class ModeHashMarkTip implements HashMarkTip {
     @Override
     public void tipValue(CompletionResultSet completionResultSet, Mapper mapper) {
         for (String mode : MODE_LIST) {
-            completionResultSet.addElement(LookupElementBuilder.create(mode));
+            completionResultSet.addElement(LookupElementBuilder.create(mode)
+                .withInsertHandler(HashMarkClosingBraceInsertHandler.INSTANCE));
         }
     }
 }
