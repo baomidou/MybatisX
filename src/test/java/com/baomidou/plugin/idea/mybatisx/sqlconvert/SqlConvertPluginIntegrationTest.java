@@ -38,9 +38,12 @@ import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportSettingsPanel;
 import com.baomidou.plugin.idea.mybatisx.setting.ExcelExportSettingsState;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.baomidou.plugin.idea.mybatisx.setting.PluginLanguage;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.KotlinAnnotationSqlSupport;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperAnnotationSqlSupport;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperXmlPsiSqlSupport;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperXmlSqlContextHelper;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperXmlTableColumnCompletionContributor;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MyBatisXSqlTypedHandler;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlCompletionContext;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlCompletionContextAnalyzer;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlPreviewCompletionContext;
@@ -625,6 +628,9 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
             SqlCompletionContextAnalyzer.class,
             MapperXmlSqlContextHelper.class,
             MapperXmlPsiSqlSupport.class,
+            MapperAnnotationSqlSupport.class,
+            KotlinAnnotationSqlSupport.class,
+            MyBatisXSqlTypedHandler.class,
             MapperXmlTableColumnCompletionContributor.class,
             MapperXmlTableColumnGotoDeclarationHandler.class,
             SqlPreviewCompletionContext.class,

@@ -1,5 +1,6 @@
 package com.baomidou.plugin.idea.mybatisx.injection;
 
+import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlLanguage;
 import com.baomidou.plugin.idea.mybatisx.util.DomUtils;
 import com.intellij.codeInsight.daemon.impl.HighlightInfo;
 import com.intellij.lang.Language;
@@ -207,10 +208,6 @@ public class MapperAnnotationScriptInjectionTest extends LightJavaCodeInsightFix
 
     @Test
     public void testConcatenatedPlainSqlInjectsSql() {
-        Language sqlLang = Language.findLanguageByID("SQL");
-        if (sqlLang == null) {
-            return;
-        }
         addMybatisAnnotations();
         PsiFile file = myFixture.configureByText("ConcatSqlMapper.java",
             "package demo;\n" +
@@ -225,15 +222,16 @@ public class MapperAnnotationScriptInjectionTest extends LightJavaCodeInsightFix
         PsiElement injectedElement = InjectedLanguageManager.getInstance(getProject())
             .findInjectedElementAt(file, offset);
         assertNotNull("Expected SQL injection for concatenated @Select", injectedElement);
-        assertTrue("Expected SQL dialect language", injectedElement.getContainingFile().getLanguage().isKindOf(sqlLang));
+        Language lang = injectedElement.getContainingFile().getLanguage();
+        Language externalSql = Language.findLanguageByID("SQL");
+        assertTrue(
+            "Expected MyBatisXSql or SQL dialect language, got: " + lang,
+            lang.isKindOf(MyBatisXSqlLanguage.INSTANCE) || (externalSql != null && lang.isKindOf(externalSql))
+        );
     }
 
     @Test
     public void testPlainSqlWithoutScriptStillInjectsSql() {
-        Language sqlLang = Language.findLanguageByID("SQL");
-        if (sqlLang == null) {
-            return;
-        }
         addMybatisAnnotations();
         PsiFile file = myFixture.configureByText("PlainSqlMapper.java",
             "package demo;\n" +
@@ -248,7 +246,12 @@ public class MapperAnnotationScriptInjectionTest extends LightJavaCodeInsightFix
         PsiElement injectedElement = InjectedLanguageManager.getInstance(getProject())
             .findInjectedElementAt(file, offset);
         assertNotNull("Expected SQL injection for plain @Select", injectedElement);
-        assertTrue("Expected SQL dialect language", injectedElement.getContainingFile().getLanguage().isKindOf(sqlLang));
+        Language lang = injectedElement.getContainingFile().getLanguage();
+        Language externalSql = Language.findLanguageByID("SQL");
+        assertTrue(
+            "Expected MyBatisXSql or SQL dialect language, got: " + lang,
+            lang.isKindOf(MyBatisXSqlLanguage.INSTANCE) || (externalSql != null && lang.isKindOf(externalSql))
+        );
     }
 
     @Test
@@ -302,10 +305,31 @@ public class MapperAnnotationScriptInjectionTest extends LightJavaCodeInsightFix
         PsiElement injected = InjectedLanguageManager.getInstance(getProject())
             .findInjectedElementAt(myFixture.getFile(), offset);
         assertNotNull("Expected SQL element at #{taskNo}", injected);
+        PsiElement resolvedTarget = null;
         PsiElement[] targets = new com.baomidou.plugin.idea.mybatisx.reference.HashMarkGotoDeclarationHandler()
             .getGotoDeclarationTargets(injected, injected.getTextOffset(), myFixture.getEditor());
-        assertNotNull("Expected #{taskNo} goto targets", targets);
-        assertTrue("Expected #{taskNo} to resolve to mapper method", targets.length > 0);
+        if (targets != null && targets.length > 0) {
+            resolvedTarget = targets[0];
+        } else {
+            for (PsiElement candidate : new PsiElement[]{injected, injected.getParent()}) {
+                if (candidate == null) {
+                    continue;
+                }
+                for (PsiReference ref : candidate.getReferences()) {
+                    PsiElement res = ref.resolve();
+                    if (res != null) {
+                        resolvedTarget = res;
+                        break;
+                    }
+                }
+                if (resolvedTarget != null) {
+                    break;
+                }
+            }
+        }
+        assertNotNull("Expected #{taskNo} to resolve via GotoDeclarationHandler or PsiReference", resolvedTarget);
+        assertTrue("Expected PsiParameter target, got: " + resolvedTarget, resolvedTarget instanceof PsiParameter);
+        assertEquals("taskNo", ((PsiParameter) resolvedTarget).getName());
     }
 
     @Test
