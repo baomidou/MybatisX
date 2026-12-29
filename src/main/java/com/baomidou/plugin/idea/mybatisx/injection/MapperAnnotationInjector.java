@@ -17,6 +17,7 @@ import com.intellij.psi.PsiLanguageInjectionHost;
 import com.intellij.psi.PsiLiteralExpression;
 import com.intellij.psi.PsiMethod;
 import com.intellij.psi.PsiNameValuePair;
+import com.intellij.psi.PsiPolyadicExpression;
 import com.intellij.psi.util.PsiTreeUtil;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -40,9 +41,10 @@ public class MapperAnnotationInjector implements ConcatenationAwareInjector {
             return;
         }
 
-        PsiElement first = operands[0];
-        PsiElement parent = first.getParent();
-        PsiElement targetRoot = parent instanceof PsiArrayInitializerMemberValue ? parent : first;
+        PsiElement targetRoot = findTargetRoot(operands[0]);
+        if (targetRoot == null) {
+            return;
+        }
 
         PsiNameValuePair pair = findTargetNameValuePair(targetRoot);
         if (pair == null) {
@@ -60,8 +62,11 @@ public class MapperAnnotationInjector implements ConcatenationAwareInjector {
         }
 
         if (isScriptContent(fragments)) {
-            injectMapperXml(registrar, annotation, fragments);
+            injectMapperXml(registrar, annotation, fragments, operands);
         } else {
+            if (!containsAnyOperand(fragments, operands)) {
+                return;
+            }
             Language sqlLanguage = SqlLanguageResolver.resolveTargetSqlLanguage();
             if (sqlLanguage != null) {
                 injectFragments(registrar, sqlLanguage, null, null, fragments);
@@ -71,9 +76,13 @@ public class MapperAnnotationInjector implements ConcatenationAwareInjector {
 
     private void injectMapperXml(@NotNull MultiHostRegistrar registrar,
                                  @NotNull PsiAnnotation annotation,
-                                 @NotNull List<HostFragment> fragments) {
+                                 @NotNull List<HostFragment> fragments,
+                                 PsiElement @NotNull [] operands) {
         List<HostFragment> stripped = stripScriptTags(fragments);
-        if (stripped.isEmpty()) {
+        // ConcatenationAwareInjector sets the registrar context to the probed operand/concatenation;
+        // skip when all probed operands (e.g. "<script>" or "</script>") were stripped out,
+        // otherwise InjectionRegistrarImpl.checkForCorrectContextElement throws AssertionError.
+        if (stripped.isEmpty() || !containsAnyOperand(stripped, operands)) {
             return;
         }
 
@@ -159,6 +168,17 @@ public class MapperAnnotationInjector implements ConcatenationAwareInjector {
         return "select";
     }
 
+    private @Nullable PsiElement findTargetRoot(@NotNull PsiElement first) {
+        PsiElement parent = first.getParent();
+        if (parent instanceof PsiArrayInitializerMemberValue) {
+            return parent;
+        }
+        if (parent instanceof PsiPolyadicExpression poly && poly.getParent() instanceof PsiArrayInitializerMemberValue array) {
+            return array;
+        }
+        return first;
+    }
+
     private @Nullable PsiNameValuePair findTargetNameValuePair(@NotNull PsiElement targetRoot) {
         PsiElement container = targetRoot.getParent();
         // When targetRoot is a PsiLiteralExpression inside PsiPolyadicExpression, walk up to PsiNameValuePair.
@@ -174,6 +194,17 @@ public class MapperAnnotationInjector implements ConcatenationAwareInjector {
         }
         PsiAnnotation annotation = PsiTreeUtil.getParentOfType(pair, PsiAnnotation.class, true);
         return isStatementAnnotation(annotation) ? pair : null;
+    }
+
+    private boolean containsAnyOperand(@NotNull List<HostFragment> fragments, PsiElement @NotNull [] operands) {
+        for (HostFragment fragment : fragments) {
+            for (PsiElement operand : operands) {
+                if (fragment.host == operand) {
+                    return true;
+                }
+            }
+        }
+        return false;
     }
 
     /**
@@ -202,6 +233,8 @@ public class MapperAnnotationInjector implements ConcatenationAwareInjector {
             for (PsiAnnotationMemberValue initializer : arrayValue.getInitializers()) {
                 if (initializer instanceof PsiLiteralExpression literal) {
                     addLiteralFragment(literal, "\n", fragments);
+                } else if (initializer instanceof PsiPolyadicExpression poly) {
+                    collectPolyadicFragments(poly, "\n", fragments);
                 }
             }
         } else {
@@ -212,6 +245,22 @@ public class MapperAnnotationInjector implements ConcatenationAwareInjector {
             }
         }
         return fragments;
+    }
+
+    private void collectPolyadicFragments(@NotNull PsiPolyadicExpression poly,
+                                          @NotNull String trailingJoin,
+                                          @NotNull List<HostFragment> out) {
+        int before = out.size();
+        for (PsiElement operand : poly.getOperands()) {
+            if (operand instanceof PsiLiteralExpression literal) {
+                addLiteralFragment(literal, "", out);
+            }
+        }
+        if (!trailingJoin.isEmpty() && out.size() > before) {
+            int lastIdx = out.size() - 1;
+            HostFragment last = out.get(lastIdx);
+            out.set(lastIdx, new HostFragment(last.host, last.range, last.text, trailingJoin));
+        }
     }
 
     private void addLiteralFragment(@NotNull PsiLiteralExpression literal,

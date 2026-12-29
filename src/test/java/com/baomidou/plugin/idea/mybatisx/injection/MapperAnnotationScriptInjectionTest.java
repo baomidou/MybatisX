@@ -156,6 +156,79 @@ public class MapperAnnotationScriptInjectionTest extends LightJavaCodeInsightFix
     }
 
     @Test
+    public void testArrayScriptWithConcatenationHighlightsWithoutAssertionError() {
+        addMybatisAnnotations();
+        PsiFile file = myFixture.configureByText("WfTaskListDao.java",
+            "package demo;\n" +
+                "import org.apache.ibatis.annotations.Param;\n" +
+                "import org.apache.ibatis.annotations.Update;\n" +
+                "public interface WfTaskListDao {\n" +
+                "    @Update({\n" +
+                "        \"<script>\",\n" +
+                "        \"update sys_wf_task_list\",\n" +
+                "        \"set task_flag = 0\",\n" +
+                "        \"where func_id not in ('eqEntering','bigPartEnter','eqReceive','mlAssessPlan','maMaintainApply','maPlanMonth') \" +\n" +
+                "            \"and finish_date is null and data_id in\",\n" +
+                "        \"<foreach item='id' collection='ids' open='(' separator=',' close=')'>\",\n" +
+                "        \"#{id}\",\n" +
+                "        \"</foreach>\",\n" +
+                "        \"</script>\"\n" +
+                "    })\n" +
+                "    int batchSetTaskFlag(@Param(\"ids\") Long[] ids);\n" +
+                "}\n"
+        );
+
+        // Explicitly enumerate injection on </script> and <script> (the path InjectedGeneralHighlightingPass takes)
+        InjectedLanguageManager manager = InjectedLanguageManager.getInstance(getProject());
+        for (String token : List.of("\"<script>\"", "\"</script>\"", "\"update sys_wf_task_list\"", "\"and finish_date is null")) {
+            int pos = file.getText().indexOf(token) + 1;
+            PsiElement element = file.findElementAt(pos);
+            assertNotNull("Element not found for token: " + token, element);
+            manager.enumerate(element, (injectedPsi, places) -> {
+                // Only verifying enumeration completes without AssertionError
+            });
+        }
+
+        List<HighlightInfo> errors = myFixture.doHighlighting().stream()
+            .filter(info -> info.getSeverity() == HighlightSeverity.ERROR)
+            .collect(Collectors.toList());
+        assertTrue("Expected no errors in array <script> annotation, but found: " + errors, errors.isEmpty());
+
+        int concatOffset = file.getText().indexOf("and finish_date is null");
+        PsiElement concatInjected = manager.findInjectedElementAt(file, concatOffset);
+        assertNotNull("Expected XML injection inside concatenated element of array @Update", concatInjected);
+        assertEquals(XMLLanguage.INSTANCE, concatInjected.getContainingFile().getLanguage());
+
+        int foreachOffset = file.getText().indexOf("collection='ids'") + "collection='".length();
+        PsiElement foreachInjected = manager.findInjectedElementAt(file, foreachOffset);
+        assertNotNull("Expected XML injection inside <foreach> element of array @Update", foreachInjected);
+        assertEquals(XMLLanguage.INSTANCE, foreachInjected.getContainingFile().getLanguage());
+    }
+
+    @Test
+    public void testConcatenatedPlainSqlInjectsSql() {
+        Language sqlLang = Language.findLanguageByID("SQL");
+        if (sqlLang == null) {
+            return;
+        }
+        addMybatisAnnotations();
+        PsiFile file = myFixture.configureByText("ConcatSqlMapper.java",
+            "package demo;\n" +
+                "import org.apache.ibatis.annotations.Select;\n" +
+                "public interface ConcatSqlMapper {\n" +
+                "    @Select(\"SELECT \" + \"1\")\n" +
+                "    int selectOne();\n" +
+                "}\n"
+        );
+
+        int offset = file.getText().indexOf("SELECT ");
+        PsiElement injectedElement = InjectedLanguageManager.getInstance(getProject())
+            .findInjectedElementAt(file, offset);
+        assertNotNull("Expected SQL injection for concatenated @Select", injectedElement);
+        assertTrue("Expected SQL dialect language", injectedElement.getContainingFile().getLanguage().isKindOf(sqlLang));
+    }
+
+    @Test
     public void testPlainSqlWithoutScriptStillInjectsSql() {
         Language sqlLang = Language.findLanguageByID("SQL");
         if (sqlLang == null) {
