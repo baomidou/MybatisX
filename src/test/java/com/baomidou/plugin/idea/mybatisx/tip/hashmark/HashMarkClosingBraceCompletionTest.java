@@ -4,6 +4,8 @@ import com.baomidou.plugin.idea.mybatisx.format.config.SqlHighlightingMode;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
 import com.intellij.codeInsight.lookup.Lookup;
 import com.intellij.codeInsight.lookup.LookupElement;
+import com.intellij.codeInsight.template.TemplateManager;
+import com.intellij.codeInsight.template.impl.TemplateManagerImpl;
 import com.intellij.testFramework.LightProjectDescriptor;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 import org.jetbrains.annotations.NotNull;
@@ -25,6 +27,7 @@ public class HashMarkClosingBraceCompletionTest extends LightJavaCodeInsightFixt
     @Override
     protected void setUp() throws Exception {
         super.setUp();
+        TemplateManagerImpl.setTemplateTesting(getTestRootDisposable());
         savedHighlightingMode = MybatisXSettings.getInstance().getSqlHighlightingMode();
         MybatisXSettings.getInstance().setSqlHighlightingMode(SqlHighlightingMode.ALWAYS.name());
         myFixture.addClass("package org.apache.ibatis.annotations;\npublic @interface Select { String[] value(); }\n");
@@ -147,6 +150,74 @@ public class HashMarkClosingBraceCompletionTest extends LightJavaCodeInsightFixt
                 "        \"\"\")\n" +
                 "    List<String> listLocations(@Param(\"orderNo\") String orderNo, @Param(\"orderType\") String orderType);\n" +
                 "}\n"
+        );
+        assertNull(TemplateManager.getInstance(getProject()).getActiveTemplate(myFixture.getEditor()));
+    }
+
+    public void testEnterAndTabJumpOutOfClosingBraceWithoutSplittingLine() {
+        // 1. Java text block: Enter after accepting variable jumps past '}' instead of inserting newline before '}'
+        myFixture.configureByText("JumpOutMapper.java",
+            "package com.demo;\n" +
+                "import org.apache.ibatis.annotations.Param;\n" +
+                "import org.apache.ibatis.annotations.Select;\n" +
+                "public interface JumpOutMapper {\n" +
+                "    @Select(\"\"\"\n" +
+                "        SELECT * FROM t_order WHERE order_no = #{or<caret>\n" +
+                "        \"\"\")\n" +
+                "    String find(@Param(\"orderNo\") String orderNo, @Param(\"orderType\") String orderType);\n" +
+                "}\n"
+        );
+
+        completeAndFinish("orderNo", Lookup.NORMAL_SELECT_CHAR);
+        assertNotNull(TemplateManager.getInstance(getProject()).getActiveTemplate(myFixture.getEditor()));
+        myFixture.checkResult(
+            "package com.demo;\n" +
+                "import org.apache.ibatis.annotations.Param;\n" +
+                "import org.apache.ibatis.annotations.Select;\n" +
+                "public interface JumpOutMapper {\n" +
+                "    @Select(\"\"\"\n" +
+                "        SELECT * FROM t_order WHERE order_no = #{orderNo<caret>}\n" +
+                "        \"\"\")\n" +
+                "    String find(@Param(\"orderNo\") String orderNo, @Param(\"orderType\") String orderType);\n" +
+                "}\n"
+        );
+
+        myFixture.type('\n');
+        assertNull(TemplateManager.getInstance(getProject()).getActiveTemplate(myFixture.getEditor()));
+        myFixture.checkResult(
+            "package com.demo;\n" +
+                "import org.apache.ibatis.annotations.Param;\n" +
+                "import org.apache.ibatis.annotations.Select;\n" +
+                "public interface JumpOutMapper {\n" +
+                "    @Select(\"\"\"\n" +
+                "        SELECT * FROM t_order WHERE order_no = #{orderNo}<caret>\n" +
+                "        \"\"\")\n" +
+                "    String find(@Param(\"orderNo\") String orderNo, @Param(\"orderType\") String orderType);\n" +
+                "}\n"
+        );
+
+        // 2. Mapper XML: Tab jumps past '}'
+        addOrderMapperJava();
+        configureXml(
+            "        SELECT * FROM t_order WHERE order_no = #{or<caret>\n"
+        );
+        completeAndFinish("orderNo", Lookup.NORMAL_SELECT_CHAR);
+        checkXmlResult(
+            "        SELECT * FROM t_order WHERE order_no = #{orderNo<caret>}\n"
+        );
+        myFixture.type('\t');
+        checkXmlResult(
+            "        SELECT * FROM t_order WHERE order_no = #{orderNo}<caret>\n"
+        );
+
+        // 3. Typing option inside template then pressing Enter jumps past '}'
+        configureXml(
+            "        SELECT * FROM t_order WHERE order_no = #{or<caret>\n"
+        );
+        completeAndFinish("orderNo", Lookup.NORMAL_SELECT_CHAR);
+        myFixture.type(",jdbcType=VARCHAR\n");
+        checkXmlResult(
+            "        SELECT * FROM t_order WHERE order_no = #{orderNo,jdbcType=VARCHAR}<caret>\n"
         );
     }
 

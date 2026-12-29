@@ -5,6 +5,11 @@ import com.intellij.codeInsight.completion.InsertHandler;
 import com.intellij.codeInsight.completion.InsertionContext;
 import com.intellij.codeInsight.lookup.Lookup;
 import com.intellij.codeInsight.lookup.LookupElement;
+import com.intellij.codeInsight.template.Template;
+import com.intellij.codeInsight.template.TemplateManager;
+import com.intellij.codeInsight.template.impl.ConstantNode;
+import com.intellij.injected.editor.DocumentWindow;
+import com.intellij.injected.editor.EditorWindow;
 import com.intellij.openapi.editor.Document;
 import com.intellij.openapi.editor.Editor;
 import com.intellij.openapi.project.Project;
@@ -12,8 +17,9 @@ import org.jetbrains.annotations.NotNull;
 
 /**
  * Ensures MyBatis {@code #{...}} / {@code ${...}} placeholders are closed with {@code }}
- * after accepting a completion candidate, keeping the caret inside {@code #{var<caret>}}
- * on normal selection while avoiding duplicate closing braces.
+ * after accepting a completion candidate, activating a one-shot Live Template so the caret stays
+ * inside {@code #{var<caret>}} and pressing {@code Enter} or {@code Tab} jumps out past {@code }}
+ * instead of splitting the closing brace onto a new line.
  */
 public final class HashMarkClosingBraceInsertHandler implements InsertHandler<LookupElement> {
 
@@ -69,10 +75,8 @@ public final class HashMarkClosingBraceInsertHandler implements InsertHandler<Lo
         }
 
         if (isSelectChar(completionChar)) {
-            if (!alreadyClosed) {
-                document.insertString(tailOffset, "}");
-                context.setTailOffset(tailOffset);
-                editor.getCaretModel().moveToOffset(tailOffset);
+            if (!alreadyClosed || immediateCloseBrace) {
+                startClosingBraceTemplate(context.getProject(), editor, tailOffset, immediateCloseBrace);
             }
             return;
         }
@@ -87,6 +91,44 @@ public final class HashMarkClosingBraceInsertHandler implements InsertHandler<Lo
             context.setTailOffset(tailOffset + 1);
             editor.getCaretModel().moveToOffset(tailOffset + 1);
         }
+    }
+
+    private static void startClosingBraceTemplate(@NotNull Project project,
+                                                  @NotNull Editor editor,
+                                                  int tailOffset,
+                                                  boolean replaceExistingBrace) {
+        Editor hostEditor = editor;
+        int hostTailOffset = tailOffset;
+        while (hostEditor instanceof EditorWindow editorWindow) {
+            DocumentWindow docWindow = editorWindow.getDocument();
+            hostTailOffset = docWindow.injectedToHost(hostTailOffset);
+            hostEditor = editorWindow.getDelegate();
+        }
+        Document hostDoc = hostEditor.getDocument();
+        if (hostTailOffset < 0 || hostTailOffset > hostDoc.getTextLength()) {
+            return;
+        }
+        TemplateManager templateManager = TemplateManager.getInstance(project);
+        if (templateManager.getActiveTemplate(hostEditor) != null) {
+            // An outer placeholder template is already active; ensure '}' exists without nesting templates.
+            if (!replaceExistingBrace) {
+                hostDoc.insertString(hostTailOffset, "}");
+                hostEditor.getCaretModel().moveToOffset(hostTailOffset);
+            }
+            return;
+        }
+        if (replaceExistingBrace) {
+            if (hostTailOffset < hostDoc.getTextLength() && hostDoc.getCharsSequence().charAt(hostTailOffset) == '}') {
+                hostDoc.deleteString(hostTailOffset, hostTailOffset + 1);
+            }
+        }
+        Template template = templateManager.createTemplate("", "");
+        template.setToReformat(false);
+        template.addVariable("SUFFIX", new ConstantNode(""), true);
+        template.addTextSegment("}");
+        template.addEndVariable();
+        hostEditor.getCaretModel().moveToOffset(hostTailOffset);
+        templateManager.startTemplate(hostEditor, template);
     }
 
     private static boolean isSelectChar(char c) {

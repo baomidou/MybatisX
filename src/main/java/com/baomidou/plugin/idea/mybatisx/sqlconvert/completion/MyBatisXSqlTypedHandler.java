@@ -6,6 +6,7 @@ import com.baomidou.plugin.idea.mybatisx.tip.hashmark.HashMarkClosingBraceInsert
 import com.baomidou.plugin.idea.mybatisx.util.DomUtils;
 import com.intellij.codeInsight.AutoPopupController;
 import com.intellij.codeInsight.editorActions.TypedHandlerDelegate;
+import com.intellij.codeInsight.template.TemplateManager;
 import com.intellij.injected.editor.EditorWindow;
 import com.intellij.lang.injection.InjectedLanguageManager;
 import com.intellij.openapi.editor.Editor;
@@ -45,10 +46,25 @@ public final class MyBatisXSqlTypedHandler extends TypedHandlerDelegate {
         int offset = editor.getCaretModel().getOffset();
         CharSequence seq = editor.getDocument().getCharsSequence();
         if (HashMarkClosingBraceInsertHandler.shouldOvertypeClosingBrace(seq, offset)) {
-            editor.getCaretModel().moveToOffset(offset + 1);
+            Editor hostEditor = unwrapHostEditor(editor);
+            TemplateManager templateManager = TemplateManager.getInstance(project);
+            if (templateManager.getActiveTemplate(hostEditor) != null) {
+                templateManager.finishTemplate(hostEditor);
+            }
+            if (editor.getCaretModel().getOffset() == offset) {
+                editor.getCaretModel().moveToOffset(offset + 1);
+            }
             return Result.STOP;
         }
         return Result.CONTINUE;
+    }
+
+    private static @NotNull Editor unwrapHostEditor(@NotNull Editor editor) {
+        Editor current = editor;
+        while (current instanceof EditorWindow editorWindow) {
+            current = editorWindow.getDelegate();
+        }
+        return current;
     }
 
     @Override
