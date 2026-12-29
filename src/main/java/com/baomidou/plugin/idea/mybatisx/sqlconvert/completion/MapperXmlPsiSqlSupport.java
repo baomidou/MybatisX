@@ -13,6 +13,7 @@ import com.intellij.openapi.util.TextRange;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
+import com.intellij.psi.impl.source.tree.injected.InjectedLanguageEditorUtil;
 import com.intellij.psi.util.PsiTreeUtil;
 import com.intellij.psi.xml.XmlFile;
 import com.intellij.psi.xml.XmlTag;
@@ -60,7 +61,8 @@ public final class MapperXmlPsiSqlSupport {
             return null;
         }
         InjectedLanguageManager manager = InjectedLanguageManager.getInstance(project);
-        PsiFile topLevelFile = manager.getTopLevelFile(element);
+        PsiFile rawTop = manager.getTopLevelFile(element);
+        PsiFile topLevelFile = rawTop != null ? rawTop.getOriginalFile() : null;
         if (!(topLevelFile instanceof XmlFile xmlFile) || !DomUtils.isMybatisFile(xmlFile)) {
             return null;
         }
@@ -120,14 +122,17 @@ public final class MapperXmlPsiSqlSupport {
                                          @Nullable Editor editor,
                                          @NotNull PsiFile topLevelFile,
                                          @NotNull InjectedLanguageManager manager) {
-        if (editor != null && editor.getDocument() == topLevelFile.getViewProvider().getDocument()) {
-            return editor.getCaretModel().getOffset();
+        if (editor != null) {
+            Editor topEditor = InjectedLanguageEditorUtil.getTopLevelEditor(editor);
+            if (topEditor.getDocument() == topLevelFile.getViewProvider().getDocument()) {
+                return topEditor.getCaretModel().getOffset();
+            }
         }
         PsiFile containing = element.getContainingFile();
         if (containing == null) {
             return -1;
         }
-        if (containing.equals(topLevelFile)) {
+        if (containing.getOriginalFile().equals(topLevelFile)) {
             return psiOffset;
         }
         if (manager.isInjectedFragment(containing)) {

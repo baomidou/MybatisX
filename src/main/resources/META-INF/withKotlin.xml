@@ -7,14 +7,22 @@
         <projectService id="baomidou.KotlinAnnotationSqlFormatter"
                         serviceInterface="com.baomidou.plugin.idea.mybatisx.format.ide.KotlinAnnotationSqlFormatter"
                         serviceImplementation="com.baomidou.plugin.idea.mybatisx.kotlin.format.KotlinAnnotationSqlFormatterImpl"/>
+        <projectService id="baomidou.KotlinAnnotationSqlSupport"
+                        serviceInterface="com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.KotlinAnnotationSqlSupport"
+                        serviceImplementation="com.baomidou.plugin.idea.mybatisx.kotlin.completion.KotlinAnnotationSqlSupportImpl"/>
         <projectService id="baomidou.KotlinMapperMethodSqlSupport"
                         serviceInterface="com.baomidou.plugin.idea.mybatisx.sqlconvert.method.KotlinMapperMethodSqlSupport"
                         serviceImplementation="com.baomidou.plugin.idea.mybatisx.kotlin.sqlconvert.KotlinMapperMethodSqlSupportImpl"/>
 
-        <multiHostInjector implementation="com.baomidou.plugin.idea.mybatisx.kotlin.injection.KotlinMapperAnnotationInjector"/>
+        <multiHostInjector implementation="com.baomidou.plugin.idea.mybatisx.kotlin.injection.KotlinMapperAnnotationInjector"
+                           order="first"/>
         <annotator language="kotlin"
                    implementationClass="com.baomidou.plugin.idea.mybatisx.kotlin.highlight.KotlinMapperAnnotationSqlSyntaxAnnotator"/>
 
+        <completion.contributor id="baomidou.KotlinAnnotationTableColCompletionContributor"
+                                language="kotlin"
+                                order="first"
+                                implementationClass="com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperXmlTableColumnCompletionContributor"/>
         <completion.contributor id="baomidou.KotlinMapperMethodCompletionContributor"
                                 language="kotlin"
                                 order="first"

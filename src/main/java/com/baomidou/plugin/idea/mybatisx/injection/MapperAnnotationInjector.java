@@ -2,6 +2,7 @@ package com.baomidou.plugin.idea.mybatisx.injection;
 
 import com.baomidou.plugin.idea.mybatisx.annotation.Annotation;
 import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperAnnotationSqlSupport;
 import com.intellij.lang.Language;
 import com.intellij.lang.injection.ConcatenationAwareInjector;
 import com.intellij.lang.injection.MultiHostRegistrar;
@@ -67,7 +68,7 @@ public class MapperAnnotationInjector implements ConcatenationAwareInjector {
             if (!containsAnyOperand(fragments, operands)) {
                 return;
             }
-            Language sqlLanguage = SqlLanguageResolver.resolveTargetSqlLanguage();
+            Language sqlLanguage = SqlLanguageResolver.resolveTargetAnnotationSqlLanguage(annotation.getProject());
             if (sqlLanguage != null) {
                 injectFragments(registrar, sqlLanguage, null, null, fragments);
             }
@@ -212,19 +213,7 @@ public class MapperAnnotationInjector implements ConcatenationAwareInjector {
      * ({@code @Select}, {@code @Insert}, {@code @Update}, {@code @Delete}).
      */
     public static boolean isStatementAnnotation(@Nullable PsiAnnotation annotation) {
-        if (annotation == null) {
-            return false;
-        }
-        String qualifiedName = annotation.getQualifiedName();
-        if (qualifiedName == null) {
-            return false;
-        }
-        for (Annotation stmt : Annotation.STATEMENT_SYMMETRIES) {
-            if (stmt.getQualifiedName().equals(qualifiedName)) {
-                return true;
-            }
-        }
-        return false;
+        return MapperAnnotationSqlSupport.isStatementAnnotation(annotation);
     }
 
     private @NotNull List<HostFragment> collectFragments(@NotNull PsiElement targetRoot, PsiElement @NotNull [] operands) {

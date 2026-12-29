@@ -85,7 +85,7 @@ public class KotlinMapperAnnotationInjector implements MultiHostInjector {
         if (isScriptContent(fragments)) {
             injectMapperXml(registrar, entry, simpleAnnotation, fragments);
         } else {
-            Language sqlLanguage = SqlLanguageResolver.resolveTargetSqlLanguage();
+            Language sqlLanguage = SqlLanguageResolver.resolveTargetAnnotationSqlLanguage(entry.getProject());
             if (sqlLanguage != null) {
                 injectFragments(registrar, sqlLanguage, null, null, fragments);
             }

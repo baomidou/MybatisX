@@ -60,26 +60,26 @@ public final class SqlPreviewCompletionContributor extends CompletionContributor
         "USER", "CURRENT_USER", "ROWNUM", "ROWID"
     );
 
-    private static final List<String> EXTRA_STATEMENT_STARTERS = List.of(
+    static final List<String> EXTRA_STATEMENT_STARTERS = List.of(
         "SELECT", "SELECT * FROM", "INSERT INTO", "UPDATE", "DELETE FROM",
         "WITH", "CREATE TABLE", "ALTER TABLE", "DROP TABLE", "TRUNCATE TABLE",
         "EXPLAIN", "SHOW", "DESCRIBE", "DESC"
     );
 
-    private static final List<String> AFTER_TABLE_KEYWORDS = List.of(
+    static final List<String> AFTER_TABLE_KEYWORDS = List.of(
         "WHERE", "LEFT JOIN", "INNER JOIN", "RIGHT JOIN", "FULL JOIN", "CROSS JOIN", "JOIN",
         "GROUP BY", "ORDER BY", "HAVING", "LIMIT", "OFFSET",
         "UNION", "UNION ALL", "ON", "USING", "AS", "SET", "VALUES", "FOR UPDATE"
     );
 
-    private static final List<String> AFTER_VALUE_KEYWORDS = List.of(
+    static final List<String> AFTER_VALUE_KEYWORDS = List.of(
         "AND", "OR", "IS NULL", "IS NOT NULL", "IN", "NOT IN",
         "BETWEEN", "NOT BETWEEN", "LIKE", "NOT LIKE", "EXISTS", "NOT EXISTS",
         "ORDER BY", "GROUP BY", "HAVING", "LIMIT", "OFFSET",
         "UNION", "UNION ALL", "FOR UPDATE"
     );
 
-    private static final List<String> AFTER_ORDER_BY_KEYWORDS = List.of(
+    static final List<String> AFTER_ORDER_BY_KEYWORDS = List.of(
         "ASC", "DESC", "NULLS FIRST", "NULLS LAST", "LIMIT", "OFFSET", "UNION", "UNION ALL"
     );
 
@@ -502,21 +502,39 @@ public final class SqlPreviewCompletionContributor extends CompletionContributor
         }
     }
 
-    private static void addDialectKeywords(@NotNull CompletionResultSet rs,
-                                           @NotNull Set<String> emitted,
-                                           @NotNull SqlDialect dialect,
-                                           @NotNull CaseOption kwCase,
-                                           double priority) {
-        addKeywordList(rs, emitted, dialect.getCompoundKeywords(), kwCase, priority + 2.0);
-        addKeywordList(rs, emitted, dialect.getKeywords(), kwCase, priority);
-        addKeywordList(rs, emitted, EXTRA_COMMON_KEYWORDS, kwCase, priority - 2.0);
+    static void addDialectKeywords(@NotNull CompletionResultSet rs,
+                                   @NotNull Set<String> emitted,
+                                   @NotNull SqlDialect dialect,
+                                   @NotNull CaseOption kwCase,
+                                   double priority) {
+        addDialectKeywords(rs, emitted, dialect, kwCase, priority, 0);
     }
 
-    private static void addKeywordList(@NotNull CompletionResultSet rs,
-                                       @NotNull Set<String> emitted,
-                                       @NotNull Iterable<String> keywords,
-                                       @NotNull CaseOption kwCase,
-                                       double priority) {
+    static void addDialectKeywords(@NotNull CompletionResultSet rs,
+                                   @NotNull Set<String> emitted,
+                                   @NotNull SqlDialect dialect,
+                                   @NotNull CaseOption kwCase,
+                                   double priority,
+                                   int grouping) {
+        addKeywordList(rs, emitted, dialect.getCompoundKeywords(), kwCase, priority + 2.0, grouping);
+        addKeywordList(rs, emitted, dialect.getKeywords(), kwCase, priority, grouping);
+        addKeywordList(rs, emitted, EXTRA_COMMON_KEYWORDS, kwCase, priority - 2.0, grouping);
+    }
+
+    static void addKeywordList(@NotNull CompletionResultSet rs,
+                               @NotNull Set<String> emitted,
+                               @NotNull Iterable<String> keywords,
+                               @NotNull CaseOption kwCase,
+                               double priority) {
+        addKeywordList(rs, emitted, keywords, kwCase, priority, 0);
+    }
+
+    static void addKeywordList(@NotNull CompletionResultSet rs,
+                               @NotNull Set<String> emitted,
+                               @NotNull Iterable<String> keywords,
+                               @NotNull CaseOption kwCase,
+                               double priority,
+                               int grouping) {
         for (String raw : keywords) {
             if (raw == null || raw.isBlank()) {
                 continue;
@@ -529,15 +547,24 @@ public final class SqlPreviewCompletionContributor extends CompletionContributor
             LookupElementBuilder builder = LookupElementBuilder.create(display)
                 .bold()
                 .withTypeText("keyword", true);
-            rs.addElement(PrioritizedLookupElement.withPriority(builder, priority));
+            rs.addElement(wrapPriority(builder, priority, grouping));
         }
     }
 
-    private static void addDialectFunctions(@NotNull CompletionResultSet rs,
-                                            @NotNull Set<String> emitted,
-                                            @NotNull SqlDialect dialect,
-                                            @NotNull CaseOption kwCase,
-                                            double priority) {
+    static void addDialectFunctions(@NotNull CompletionResultSet rs,
+                                    @NotNull Set<String> emitted,
+                                    @NotNull SqlDialect dialect,
+                                    @NotNull CaseOption kwCase,
+                                    double priority) {
+        addDialectFunctions(rs, emitted, dialect, kwCase, priority, 0);
+    }
+
+    static void addDialectFunctions(@NotNull CompletionResultSet rs,
+                                    @NotNull Set<String> emitted,
+                                    @NotNull SqlDialect dialect,
+                                    @NotNull CaseOption kwCase,
+                                    double priority,
+                                    int grouping) {
         InsertHandler<LookupElement> parenHandler = buildFunctionInsertHandler();
         for (String raw : dialect.getFunctions()) {
             if (raw == null || raw.isBlank()) {
@@ -556,15 +583,24 @@ public final class SqlPreviewCompletionContributor extends CompletionContributor
             if (needsParens) {
                 builder = builder.withTailText("()", true).withInsertHandler(parenHandler);
             }
-            rs.addElement(PrioritizedLookupElement.withPriority(builder, priority));
+            rs.addElement(wrapPriority(builder, priority, grouping));
         }
     }
 
-    private static void addDialectDataTypes(@NotNull CompletionResultSet rs,
-                                            @NotNull Set<String> emitted,
-                                            @NotNull SqlDialect dialect,
-                                            @NotNull CaseOption kwCase,
-                                            double priority) {
+    static void addDialectDataTypes(@NotNull CompletionResultSet rs,
+                                    @NotNull Set<String> emitted,
+                                    @NotNull SqlDialect dialect,
+                                    @NotNull CaseOption kwCase,
+                                    double priority) {
+        addDialectDataTypes(rs, emitted, dialect, kwCase, priority, 0);
+    }
+
+    static void addDialectDataTypes(@NotNull CompletionResultSet rs,
+                                    @NotNull Set<String> emitted,
+                                    @NotNull SqlDialect dialect,
+                                    @NotNull CaseOption kwCase,
+                                    double priority,
+                                    int grouping) {
         for (String raw : dialect.getDataTypes()) {
             if (raw == null || raw.isBlank()) {
                 continue;
@@ -577,8 +613,15 @@ public final class SqlPreviewCompletionContributor extends CompletionContributor
             LookupElementBuilder builder = LookupElementBuilder.create(display)
                 .withIcon(AllIcons.Nodes.Type)
                 .withTypeText("type", true);
-            rs.addElement(PrioritizedLookupElement.withPriority(builder, priority));
+            rs.addElement(wrapPriority(builder, priority, grouping));
         }
+    }
+
+    private static @NotNull LookupElement wrapPriority(@NotNull LookupElement element,
+                                                       double priority,
+                                                       int grouping) {
+        LookupElement prioritized = PrioritizedLookupElement.withPriority(element, priority);
+        return grouping == 0 ? prioritized : PrioritizedLookupElement.withGrouping(prioritized, grouping);
     }
 
     private static void addSnippet(@NotNull CompletionResultSet rs,
@@ -596,7 +639,7 @@ public final class SqlPreviewCompletionContributor extends CompletionContributor
         rs.addElement(PrioritizedLookupElement.withPriority(builder, priority));
     }
 
-    private static @NotNull List<String> resolveFollowerKeywords(@Nullable String prevKw, @NotNull SqlDialect dialect) {
+    static @NotNull List<String> resolveFollowerKeywords(@Nullable String prevKw, @NotNull SqlDialect dialect) {
         if (prevKw == null) {
             return List.of();
         }
@@ -650,9 +693,9 @@ public final class SqlPreviewCompletionContributor extends CompletionContributor
         return raw.toUpperCase(Locale.ROOT);
     }
 
-    private static @NotNull String formatSchemaForInsert(@NotNull String schemaDisplay,
-                                                         @NotNull SqlDialect dialect,
-                                                         char alreadyOpenQuote) {
+    static @NotNull String formatSchemaForInsert(@NotNull String schemaDisplay,
+                                                 @NotNull SqlDialect dialect,
+                                                 char alreadyOpenQuote) {
         if (alreadyOpenQuote != 0 || schemaDisplay.indexOf('.') < 0) {
             return formatIdentifierForInsert(schemaDisplay, dialect, alreadyOpenQuote);
         }
@@ -673,9 +716,9 @@ public final class SqlPreviewCompletionContributor extends CompletionContributor
         return sb.toString();
     }
 
-    private static @NotNull String formatIdentifierForInsert(@NotNull String ident,
-                                                             @NotNull SqlDialect dialect,
-                                                             char alreadyOpenQuote) {
+    static @NotNull String formatIdentifierForInsert(@NotNull String ident,
+                                                     @NotNull SqlDialect dialect,
+                                                     char alreadyOpenQuote) {
         if (alreadyOpenQuote != 0) {
             // Opening quote is already in the document before prefix; closing quote handled by InsertHandler.
             return ident;
@@ -697,8 +740,8 @@ public final class SqlPreviewCompletionContributor extends CompletionContributor
         return false;
     }
 
-    private static @NotNull InsertHandler<LookupElement> buildIdentifierInsertHandler(@NotNull SqlDialect dialect,
-                                                                                      char openQuote) {
+    static @NotNull InsertHandler<LookupElement> buildIdentifierInsertHandler(@NotNull SqlDialect dialect,
+                                                                              char openQuote) {
         char closeQuote = switch (openQuote) {
             case '[' -> ']';
             case '`' -> '`';
@@ -721,7 +764,7 @@ public final class SqlPreviewCompletionContributor extends CompletionContributor
         };
     }
 
-    private static @NotNull InsertHandler<LookupElement> buildSchemaInsertHandler(char openQuote) {
+    static @NotNull InsertHandler<LookupElement> buildSchemaInsertHandler(char openQuote) {
         char closeQuote = switch (openQuote) {
             case '[' -> ']';
             case '`' -> '`';

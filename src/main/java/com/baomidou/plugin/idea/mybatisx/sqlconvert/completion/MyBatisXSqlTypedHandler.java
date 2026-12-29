@@ -1,0 +1,61 @@
+package com.baomidou.plugin.idea.mybatisx.sqlconvert.completion;
+
+import com.baomidou.plugin.idea.mybatisx.highlight.MyBatisXSqlFile;
+import com.baomidou.plugin.idea.mybatisx.injection.MapperXmlSqlInjector;
+import com.baomidou.plugin.idea.mybatisx.util.DomUtils;
+import com.intellij.codeInsight.AutoPopupController;
+import com.intellij.codeInsight.editorActions.TypedHandlerDelegate;
+import com.intellij.openapi.editor.Editor;
+import com.intellij.openapi.project.Project;
+import com.intellij.psi.PsiElement;
+import com.intellij.psi.PsiFile;
+import com.intellij.psi.PsiJavaFile;
+import com.intellij.psi.xml.XmlFile;
+import org.jetbrains.annotations.NotNull;
+
+/**
+ * Automatically opens SQL completion popup after typing {@code .} (e.g. {@code d.}, {@code t.},
+ * {@code schema.}) inside MyBatisX injected SQL fragments, Mapper XML statement bodies, and
+ * Java/Kotlin MyBatis SQL annotation literals.
+ * <p>
+ * Contains zero {@code com.intellij.database.*} or {@code org.jetbrains.kotlin.*} imports.
+ */
+public final class MyBatisXSqlTypedHandler extends TypedHandlerDelegate {
+
+    @Override
+    public @NotNull Result checkAutoPopup(char charTyped,
+                                          @NotNull Project project,
+                                          @NotNull Editor editor,
+                                          @NotNull PsiFile file) {
+        if (charTyped != '.' || project.isDisposed()) {
+            return Result.CONTINUE;
+        }
+        if (shouldAutoPopupAfterDot(editor, file)) {
+            AutoPopupController.getInstance(project).scheduleAutoPopup(editor);
+            return Result.STOP;
+        }
+        return Result.CONTINUE;
+    }
+
+    private static boolean shouldAutoPopupAfterDot(@NotNull Editor editor, @NotNull PsiFile file) {
+        if (file instanceof MyBatisXSqlFile) {
+            return true;
+        }
+        int offset = editor.getCaretModel().getOffset();
+        if (file instanceof XmlFile && DomUtils.isMybatisFile(file)) {
+            int len = file.getTextLength();
+            if (len <= 0) {
+                return false;
+            }
+            int probe = Math.max(0, Math.min(offset > 0 ? offset - 1 : 0, len - 1));
+            PsiElement leaf = file.findElementAt(probe);
+            return leaf != null && MapperXmlSqlInjector.isInsideStatementTag(leaf);
+        }
+        if (file instanceof PsiJavaFile
+            || "kotlin".equalsIgnoreCase(file.getLanguage().getID())
+            || MapperAnnotationSqlSupport.isSupportedCodeFile(file.getVirtualFile())) {
+            return MapperAnnotationSqlSupport.isInsideStatementAnnotationLiteral(file, offset);
+        }
+        return false;
+    }
+}

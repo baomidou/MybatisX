@@ -81,13 +81,69 @@ public final class MapperXmlSqlContextHelper {
         }
         MybatisXmlScanner.ScanResult scan = new MybatisXmlScanner().scanSqlFragment(xmlBody);
         if (!scan.isValid()) {
-            return new NormalizedSql(xmlBody, clampedCaret, true);
+            boolean inSql = !isInsideUnclosedXmlMarkup(xmlBody, clampedCaret);
+            return new NormalizedSql(xmlBody, clampedCaret, inSql);
         }
         BuildState state = new BuildState(clampedCaret, includeResolver, true);
         walkNodes(scan.getNodes(), state);
         int finalCaret = state.mappedCaret >= 0 ? state.mappedCaret : state.out.length();
         finalCaret = Math.max(0, Math.min(finalCaret, state.out.length()));
-        return new NormalizedSql(state.out.toString(), finalCaret, state.caretInSqlText);
+        boolean inSql = state.caretInSqlText && !isInsideUnclosedXmlMarkup(xmlBody, clampedCaret);
+        return new NormalizedSql(state.out.toString(), finalCaret, inSql);
+    }
+
+    private static boolean isInsideUnclosedXmlMarkup(@NotNull String xmlBody, int caret) {
+        int i = 0;
+        while (i < caret) {
+            if (xmlBody.charAt(i) != '<') {
+                i++;
+                continue;
+            }
+            if (xmlBody.startsWith("<![CDATA[", i)) {
+                int close = xmlBody.indexOf("]]>", i + 9);
+                if (close < 0 || caret <= close + 3) {
+                    return caret < i + 9 || (close >= 0 && caret > close);
+                }
+                i = close + 3;
+                continue;
+            }
+            if (xmlBody.startsWith("<!--", i)) {
+                int close = xmlBody.indexOf("-->", i + 4);
+                if (close < 0 || caret < close + 3) {
+                    return true;
+                }
+                i = close + 3;
+                continue;
+            }
+            if (i + 1 == caret) {
+                return true;
+            }
+            char next = xmlBody.charAt(i + 1);
+            if (!(next == '/' || next == '?' || next == '!' || Character.isLetter(next) || next == '_')) {
+                i++;
+                continue;
+            }
+            char quote = 0;
+            int j = i + 2;
+            while (j < caret) {
+                char ch = xmlBody.charAt(j);
+                if (quote != 0) {
+                    if (ch == quote) {
+                        quote = 0;
+                    }
+                } else if (ch == '"' || ch == '\'') {
+                    quote = ch;
+                } else if (ch == '>') {
+                    break;
+                }
+                j++;
+            }
+            if (j >= caret) {
+                return true;
+            }
+            i = j + 1;
+        }
+        return false;
     }
 
     /**
