@@ -107,7 +107,7 @@ public class ResultMapConverter extends IdBasedTagConverter {
                                         @NotNull TextRange rangeInElement,
                                         @NotNull ConvertContext context,
                                         @NotNull String token) {
-            super(element, rangeInElement, false);
+            super(element, rangeInElement, true);
             this.context = context;
             this.token = token;
         }

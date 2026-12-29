@@ -4,6 +4,7 @@ import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.injection.MapperXmlSqlInjector;
 import com.baomidou.plugin.idea.mybatisx.reference.HashMarkPlaceholderParser;
 import com.baomidou.plugin.idea.mybatisx.reference.HashMarkPlaceholderParser.ParsedPlaceholder;
+import com.baomidou.plugin.idea.mybatisx.reference.TestParamReferenceContributor;
 import com.baomidou.plugin.idea.mybatisx.util.DomUtils;
 import com.intellij.codeInspection.LocalInspectionTool;
 import com.intellij.codeInspection.LocalQuickFix;
@@ -15,6 +16,8 @@ import com.intellij.openapi.util.TextRange;
 import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiElementVisitor;
 import com.intellij.psi.PsiFile;
+import com.intellij.psi.PsiReference;
+import com.intellij.psi.xml.XmlAttributeValue;
 import com.intellij.psi.xml.XmlFile;
 import com.intellij.psi.xml.XmlText;
 import org.jetbrains.annotations.NotNull;
@@ -49,9 +52,54 @@ public class MapperXmlParameterInspection extends LocalInspectionTool {
             public void visitElement(@NotNull PsiElement element) {
                 if (element instanceof XmlText xmlText) {
                     inspectXmlText(xmlText, holder, isOnTheFly);
+                } else if (element instanceof XmlAttributeValue attrValue) {
+                    inspectOgnlAttributeValue(attrValue, holder, isOnTheFly);
                 }
             }
         };
+    }
+
+    private static void inspectOgnlAttributeValue(@NotNull XmlAttributeValue attrValue,
+                                                  @NotNull ProblemsHolder holder,
+                                                  boolean isOnTheFly) {
+        if (DumbService.isDumb(attrValue.getProject())) {
+            return;
+        }
+        boolean isCollection = TestParamReferenceContributor.COLLECTION_ATTRIBUTE_VALUE.accepts(attrValue);
+        if (!isCollection
+            && !TestParamReferenceContributor.TEST_ATTRIBUTE_VALUE.accepts(attrValue)
+            && !TestParamReferenceContributor.BIND_ATTRIBUTE_VALUE.accepts(attrValue)) {
+            return;
+        }
+        for (PsiReference reference : attrValue.getReferences()) {
+            if (!(reference instanceof TestParamReferenceContributor.TestParamReference testRef)) {
+                continue;
+            }
+            String expr = testRef.getExpressionValue();
+            if (expr.isEmpty() || expr.startsWith("@") || testRef.isSoft() || testRef.resolve() != null) {
+                continue;
+            }
+            MapperParameterValidator.ValidationResult result = MapperParameterValidator.validate(
+                attrValue, expr, true, false, isCollection
+            );
+            if (result.valid()) {
+                continue;
+            }
+            TextRange relRange = testRef.getRangeInElement();
+            String message = MapperParameterValidator.buildErrorMessage(expr, result);
+            LocalQuickFix[] fixes = ParameterQuickFixFactory.createQuickFixes(
+                expr, result.failingSegment(), result.suggestions(), relRange
+            );
+            ProblemDescriptor descriptor = holder.getManager().createProblemDescriptor(
+                attrValue,
+                relRange,
+                message,
+                ProblemHighlightType.LIKE_UNKNOWN_SYMBOL,
+                isOnTheFly,
+                fixes
+            );
+            holder.registerProblem(descriptor);
+        }
     }
 
     private static void inspectXmlText(@NotNull XmlText xmlText,

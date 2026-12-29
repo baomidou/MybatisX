@@ -22,11 +22,11 @@ public final class SecretMasker {
     public static final String MASK = "******";
 
     private static final Pattern AUTHORITY_USERINFO = Pattern.compile(
-        "(://)([^/@:?#\\s]+):([^/@?#\\s]+)@"
+        "(://)([^/@:?#\\s]+):([^/@?\\s]+)@"
     );
 
     private static final Pattern PARAM_KV = Pattern.compile(
-        "([?&;:])([a-zA-Z0-9_.-]+)=([^&;?#\\s]*)"
+        "([?&;:])([a-zA-Z0-9_.-]+)=([^&;?\\s]*)"
     );
 
     private static final Pattern EMBEDDED_JDBC_URL = Pattern.compile(

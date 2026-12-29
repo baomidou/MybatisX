@@ -185,7 +185,7 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
             || "eq".equals(value) || "neq".equals(value);
     }
 
-    private static class TestParamReference extends PsiReferenceBase<PsiElement> implements LocalQuickFixProvider {
+    public static class TestParamReference extends PsiReferenceBase<PsiElement> implements LocalQuickFixProvider {
         private final String value;
         private final boolean inSqlFragment;
 
@@ -193,6 +193,10 @@ public class TestParamReferenceContributor extends PsiReferenceContributor {
             super(element, rangeInElement);
             this.value = value;
             this.inSqlFragment = DomUtil.findDomElement(element, Sql.class) != null;
+        }
+
+        public @NotNull String getExpressionValue() {
+            return value;
         }
 
         @Override

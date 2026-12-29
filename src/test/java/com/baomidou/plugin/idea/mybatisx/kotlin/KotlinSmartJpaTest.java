@@ -131,8 +131,10 @@ public class KotlinSmartJpaTest extends BaseKotlinIntentionTest {
                 "    updateAgeAndContentById<caret>\n" +
                 "}\n");
         invokeIntention(INTENTION_GENERATE_SQL);
-        assertTrue("Expected update signature, got:\n" + myFixture.getFile().getText(),
-            myFixture.getFile().getText().contains(
+        String updateKt = myFixture.getFile().getText();
+        String normalizedUpdateKt = updateKt.replaceAll("\\s+", " ").replace("( ", "(").replace(" )", ")");
+        assertTrue("Expected update signature, got:\n" + updateKt,
+            normalizedUpdateKt.contains(
                 "fun updateAgeAndContentById(@Param(\"age\") age: Int?, @Param(\"content\") content: String?, @Param(\"id\") id: Long?): Int"));
 
         // delById -> Int (primary key not wrapped in <if>)

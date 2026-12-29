@@ -68,8 +68,12 @@ public class MapperXmlDateParamInspectionTest extends LightJavaCodeInsightFixtur
                 "</mapper>\n"
         );
 
+        com.intellij.lang.injection.InjectedLanguageManager ilm =
+            com.intellij.lang.injection.InjectedLanguageManager.getInstance(getProject());
+        PsiFile hostXmlFile = ilm.getTopLevelFile(xmlFile);
+        int hostCaretOffset = ilm.injectedToHost(xmlFile, myFixture.getCaretOffset());
         XmlText xmlText = PsiTreeUtil.getParentOfType(
-            xmlFile.findElementAt(myFixture.getCaretOffset()), XmlText.class, false
+            hostXmlFile.findElementAt(hostCaretOffset), XmlText.class, false
         );
         assertNotNull(xmlText);
         ResolvedExpressionType resolved = MapperParameterValidator.resolveExpressionType(xmlText, "endTime");

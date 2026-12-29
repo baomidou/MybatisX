@@ -5,26 +5,22 @@ import com.baomidou.plugin.idea.mybatisx.util.StringUtils;
 import com.intellij.codeInsight.lookup.LookupElementBuilder;
 import com.intellij.openapi.application.WriteAction;
 import com.intellij.openapi.project.Project;
-import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.JavaPsiFacade;
 import com.intellij.psi.PsiClass;
-import com.intellij.psi.PsiDirectory;
-import com.intellij.psi.PsiElement;
-import com.intellij.psi.PsiElementFactory;
-import com.intellij.psi.PsiField;
-import com.intellij.psi.PsiFile;
-import com.intellij.psi.PsiJavaFile;
-import com.intellij.psi.PsiMethod;
 import com.intellij.psi.search.GlobalSearchScope;
-import com.intellij.testFramework.IdeaTestUtil;
-import com.intellij.testFramework.builders.JavaModuleFixtureBuilder;
-import com.intellij.testFramework.fixtures.JavaCodeInsightFixtureTestCase;
+import com.intellij.testFramework.LightProjectDescriptor;
+import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
+import org.jetbrains.annotations.NotNull;
 
-import java.io.OutputStream;
 import java.util.HashSet;
 import java.util.Set;
 
-public class CreateFileTest extends JavaCodeInsightFixtureTestCase {
+public class CreateFileTest extends LightJavaCodeInsightFixtureTestCase {
+
+    @Override
+    protected @NotNull LightProjectDescriptor getProjectDescriptor() {
+        return JAVA_17;
+    }
 
     @Override
     protected String getTestDataPath() {
@@ -46,21 +42,6 @@ public class CreateFileTest extends JavaCodeInsightFixtureTestCase {
         String entityClassIdAgeDTO = "EntityClassIdAgeDTO";
         ClassCreator classCreator = new ClassCreator();
         classCreator.createFromAllowedFields(allowFields, entityClass, entityClassIdAgeDTO);
-
-    }
-
-    @Override
-    protected void tuneFixture(JavaModuleFixtureBuilder moduleBuilder) throws Exception {
-        super.tuneFixture(moduleBuilder);
-
-        String javaHome = System.getenv("JAVA_HOME");
-        if (javaHome == null) {
-            javaHome = IdeaTestUtil.getMockJdk18Path().getPath();
-        }
-
-        moduleBuilder.addJdk(javaHome);
-
-        moduleBuilder.addLibrary("mp3-lib", "src/test/testData/lib");
 
     }
 }

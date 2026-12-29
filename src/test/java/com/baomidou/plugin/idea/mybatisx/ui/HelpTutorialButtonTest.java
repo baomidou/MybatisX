@@ -72,7 +72,7 @@ public class HelpTutorialButtonTest extends LightJavaCodeInsightFixtureTestCase 
 
             assertEquals(4, mainButtons.size());
             assertTrue("Expected at least 8 help buttons on SQL Formatter panel", sqlButtons.size() >= 8);
-            assertEquals(6, sqlHighlightingButtons.size());
+            assertEquals(7, sqlHighlightingButtons.size());
             assertEquals(3, templateButtons.size());
             assertEquals(1, typeMappingButtons.size());
             assertEquals(3, codeGenButtons.size());
@@ -154,7 +154,7 @@ public class HelpTutorialButtonTest extends LightJavaCodeInsightFixtureTestCase 
         try {
             panel.setSqlHighlightingMode(SqlHighlightingMode.DISABLED);
             List<HelpTutorialButton> buttons = collectHelpButtons(panel.getRootPanel());
-            assertEquals(6, buttons.size());
+            assertEquals(7, buttons.size());
             for (HelpTutorialButton btn : buttons) {
                 assertTrue("Help tutorial button should stay enabled even when highlighting is disabled", btn.isEnabled());
             }

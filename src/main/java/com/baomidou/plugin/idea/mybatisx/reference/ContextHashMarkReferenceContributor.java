@@ -18,9 +18,10 @@ import com.intellij.psi.PsiReferenceContributor;
 import com.intellij.psi.PsiReferenceProvider;
 import com.intellij.psi.PsiReferenceRegistrar;
 import com.intellij.psi.impl.source.tree.LeafPsiElement;
-import com.intellij.psi.util.PsiTreeUtil;
+import com.intellij.psi.tree.IElementType;
 import com.intellij.psi.xml.XmlText;
 import com.intellij.psi.xml.XmlToken;
+import com.intellij.psi.xml.XmlTokenType;
 import com.intellij.util.ProcessingContext;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
@@ -58,9 +59,13 @@ public class ContextHashMarkReferenceContributor extends PsiReferenceContributor
                 if (value == null) {
                     return PsiReference.EMPTY_ARRAY;
                 }
-                if (element instanceof XmlToken) {
-                    // XmlText already owns references for its child tokens (including CDATA); avoid duplicate references.
-                    if (PsiTreeUtil.getParentOfType(element, XmlText.class) != null) {
+                if (element instanceof XmlToken xmlToken) {
+                    IElementType tokenType = xmlToken.getTokenType();
+                    if (tokenType == XmlTokenType.XML_COMMENT_START
+                        || tokenType == XmlTokenType.XML_COMMENT_CHARACTERS
+                        || tokenType == XmlTokenType.XML_COMMENT_END
+                        || tokenType == XmlTokenType.XML_CDATA_START
+                        || tokenType == XmlTokenType.XML_CDATA_END) {
                         return PsiReference.EMPTY_ARRAY;
                     }
                     if (!DomUtils.isMybatisFile(element.getContainingFile())) {
@@ -72,28 +77,8 @@ public class ContextHashMarkReferenceContributor extends PsiReferenceContributor
                     }
                     return references.toArray(PsiReference.EMPTY_ARRAY);
                 }
-                if (element instanceof XmlText xmlText) {
-                    if (!DomUtils.isMybatisFile(xmlText.getContainingFile())) {
-                        return PsiReference.EMPTY_ARRAY;
-                    }
-                    List<PsiReference> references = new ArrayList<>();
-                    List<TextRange> sqlRanges = MapperXmlSqlInjector.collectSqlRanges(xmlText);
-                    int hostLen = value.length();
-                    for (TextRange segRange : sqlRanges) {
-                        int segStart = Math.max(0, segRange.getStartOffset());
-                        int segEnd = Math.min(hostLen, segRange.getEndOffset());
-                        if (segStart >= segEnd) {
-                            continue;
-                        }
-                        String segment = value.substring(segStart, segEnd);
-                        if (!HashMarkPlaceholderParser.hasPlaceholder(segment)) {
-                            continue;
-                        }
-                        for (HashMarkPlaceholderParser.ParsedPlaceholder parsed : HashMarkPlaceholderParser.parseAllPlaceholders(segment)) {
-                            addPlaceholderReferences(xmlText, parsed, segStart, references);
-                        }
-                    }
-                    return references.toArray(PsiReference.EMPTY_ARRAY);
+                if (element instanceof XmlText) {
+                    return PsiReference.EMPTY_ARRAY;
                 }
                 if (!isSqlHashMarkElement(element) || (!value.startsWith(SIMPLE_PREFIX_STR) && !value.startsWith(DOLLAR_PREFIX_STR))) {
                     return PsiReference.EMPTY_ARRAY;

@@ -181,6 +181,17 @@ public class ResultTypeCompletionContributor extends CompletionContributor {
         if (!fullPrefix.contains(".") && (fullPrefix.length() >= 2 || parameters.getInvocationCount() >= 2)) {
             addShortNameProjectClasses(project, fullPrefix, parameters.getInvocationCount(), addedFqns, prefixedResult);
         }
+
+        if (!addedAliases.isEmpty() || !addedFqns.isEmpty()) {
+            result.runRemainingContributors(parameters, completionResult -> {
+                LookupElement item = completionResult.getLookupElement();
+                String lookup = item.getLookupString();
+                if (addedFqns.contains(lookup) || addedAliases.contains(lookup.toLowerCase(Locale.ROOT))) {
+                    return;
+                }
+                result.passResult(completionResult);
+            });
+        }
     }
 
     @NotNull

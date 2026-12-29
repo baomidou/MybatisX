@@ -39,9 +39,10 @@
         UPDATE t_blog
         SET sort_no = CASE id
         <foreach collection="items" item="item">
-            WHEN #{item.id} THEN #{item.sortNo}
+                WHEN #{item.id} THEN #{item.sortNo}
         </foreach>
-            ELSE sort_no END,
+                ELSE sort_no
+            END,
             update_time = NOW()
         WHERE id IN
         <foreach collection="items" item="item" open="(" close=")" separator=",">

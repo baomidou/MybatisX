@@ -100,14 +100,19 @@ public class BindSupportTest extends LightJavaCodeInsightFixtureTestCase {
                 "    <select id=\"findUser\"><bind name=\"pattern\" value=\"'%' + query.name + '%'\" />#{pat<caret>tern}</select>\n" +
                 "</mapper>");
 
-        PsiElement element = myFixture.getFile().findElementAt(myFixture.getCaretOffset());
-        assertNotNull(element);
-        PsiElement[] targets = new HashMarkGotoDeclarationHandler()
-            .getGotoDeclarationTargets(element, myFixture.getCaretOffset(), myFixture.getEditor());
-        assertNotNull(targets);
-        assertEquals(1, targets.length);
-        assertInstanceOf(targets[0], XmlAttributeValue.class);
-        assertEquals("pattern", ((XmlAttributeValue) targets[0]).getValue());
+        PsiReference ref = myFixture.getReferenceAtCaretPosition();
+        PsiElement resolved = ref != null ? ref.resolve() : null;
+        if (resolved == null) {
+            PsiElement element = myFixture.getFile().findElementAt(myFixture.getCaretOffset());
+            assertNotNull(element);
+            PsiElement[] targets = new HashMarkGotoDeclarationHandler()
+                .getGotoDeclarationTargets(element, myFixture.getCaretOffset(), myFixture.getEditor());
+            assertNotNull(targets);
+            assertEquals(1, targets.length);
+            resolved = targets[0];
+        }
+        assertInstanceOf(resolved, XmlAttributeValue.class);
+        assertEquals("pattern", ((XmlAttributeValue) resolved).getValue());
     }
 
     @Test

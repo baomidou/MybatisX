@@ -159,7 +159,10 @@ public class MapperParameterReferenceSearch extends QueryExecutorBase<PsiReferen
     private static boolean hasEquivalentReferenceOnElement(@NotNull PsiElement element,
                                                            @NotNull TextRange rangeInElement,
                                                            @NotNull PsiElement targetElement) {
-        if (!(element instanceof XmlText) && !(element instanceof XmlAttributeValue)) {
+        // IntelliJ's default ReferencesSearch scans IN_CODE | IN_STRINGS | IN_FOREIGN_LANGUAGES,
+        // which picks up XmlAttributeValue references (e.g. TestParamReference) but does NOT scan
+        // plain XmlToken text/CDATA (IN_PLAIN_TEXT). Only suppress duplicates on XmlAttributeValue.
+        if (!(element instanceof XmlAttributeValue)) {
             return false;
         }
         for (PsiReference existing : element.getReferences()) {

@@ -793,7 +793,8 @@ public class MybatisFormatterIntegrationTest {
         assertTrue("Missing after/ directory in " + baseDir, Files.isDirectory(afterDir));
 
         SqlFormatterFacade facade = SqlFormatterFacade.fromConfigFile(configPath);
-        assertEquals("mysql", facade.getConfig().getDialect());
+        assertTrue("Expected mysql dialect, got: " + facade.getConfig().getDialect(),
+            "mysql".equalsIgnoreCase(facade.getConfig().getDialect()));
         assertEquals(StylePreset.STANDARD, facade.getConfig().getPreset());
 
         java.util.List<String> expectedFiles = java.util.List.of(

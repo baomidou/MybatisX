@@ -69,6 +69,13 @@ public final class JdbcUrlComposer {
         SplitUrl split = splitBaseAndParams(rawBase, syntax);
         Map<String, ParamSlot> merged = new LinkedHashMap<>();
 
+        // For structured URLs (e.g. SQL Server ;databaseName=...), keep base structural params first
+        if (!config.isUseCustomUrl()) {
+            for (ParamSlot baseParam : split.inlineParams()) {
+                putParam(merged, baseParam.key(), baseParam.value());
+            }
+        }
+
         // 1. Global defaults for this DBMS
         if (config.isApplyDefaultUrlParams()) {
             List<UrlParamEntry> defaults = globalDefaultParams != null
@@ -96,8 +103,10 @@ public final class JdbcUrlComposer {
         }
 
         // 3. Inline parameters already written in customJdbcUrl (highest precedence)
-        for (ParamSlot inline : split.inlineParams()) {
-            putParam(merged, inline.key(), inline.value());
+        if (config.isUseCustomUrl()) {
+            for (ParamSlot inline : split.inlineParams()) {
+                putParam(merged, inline.key(), inline.value());
+            }
         }
 
         return formatWithParams(split.baseUrl(), syntax, new ArrayList<>(merged.values()));

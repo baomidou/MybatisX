@@ -297,18 +297,27 @@ public class BidirectionalParamNavigationTest extends LightJavaCodeInsightFixtur
         PsiParameter itemParam = mapperClass.getMethods()[0].getParameterList().getParameters()[0];
         Collection<PsiReference> usages = ReferencesSearch.search(itemParam).findAll();
 
-        int matchedCount = 0;
+        InjectedLanguageManager ilm = InjectedLanguageManager.getInstance(getProject());
+        java.util.Set<String> matchedHostSpans = new java.util.HashSet<>();
         for (PsiReference ref : usages) {
-            String text = ref.getElement().getText();
+            PsiElement elem = ref.getElement();
+            PsiElement hostOrElem = ilm.isInjectedFragment(elem.getContainingFile())
+                ? ilm.getInjectionHost(elem)
+                : elem;
+            assertNotNull("Expected valid host element for usage: " + elem.getText(), hostOrElem);
+            com.intellij.psi.xml.XmlTag enclosingTag = PsiTreeUtil.getParentOfType(hostOrElem, com.intellij.psi.xml.XmlTag.class, false);
             assertFalse("Shadowed #{item} inside <foreach> must not match method parameter",
-                text.trim().equals("#{item}"));
+                enclosingTag != null && "foreach".equals(enclosingTag.getName()));
+            String hostText = hostOrElem.getText();
             assertFalse("Shadowed #{item} after <bind name=\"item\"> must not match method parameter",
-                text.contains("AND c LIKE"));
-            if (text.contains("WHERE a = #{item}") || text.contains("'%' + item + '%'")) {
-                matchedCount++;
+                hostText.contains("AND c LIKE"));
+            if (hostText.contains("WHERE a = #{item}")) {
+                matchedHostSpans.add("where-item");
+            } else if (hostText.contains("'%' + item + '%'")) {
+                matchedHostSpans.add("bind-value-item");
             }
         }
-        assertEquals("Expected exactly 2 non-shadowed usages (WHERE a = #{item} and <bind value>)", 2, matchedCount);
+        assertEquals("Expected exactly 2 non-shadowed usages (WHERE a = #{item} and <bind value>)", 2, matchedHostSpans.size());
     }
 
     @Test

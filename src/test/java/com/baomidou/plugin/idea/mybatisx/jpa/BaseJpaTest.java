@@ -3,12 +3,11 @@ package com.baomidou.plugin.idea.mybatisx.jpa;
 import com.intellij.codeInsight.intention.IntentionAction;
 import com.intellij.openapi.vfs.newvfs.impl.VfsRootAccess;
 import com.intellij.psi.PsiFile;
-import com.intellij.testFramework.IdeaTestUtil;
-import com.intellij.testFramework.builders.JavaModuleFixtureBuilder;
-import com.intellij.testFramework.fixtures.JavaCodeInsightFixtureTestCase;
+import com.intellij.testFramework.LightProjectDescriptor;
+import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
 import org.apache.commons.io.FileUtils;
+import org.jetbrains.annotations.NotNull;
 import org.junit.Assert;
-import org.junit.Before;
 
 import java.io.File;
 import java.io.IOException;
@@ -18,16 +17,15 @@ import java.util.Optional;
 
 /**
  * @author ls9527
- * <p>
- * JavaCompletionTestCase
- * <p>
- * JavaCodeInsightFixtureTestCase
- *
- * 03 JavaCodeInsightFixtureTestCase
- * 04 LightJavaCodeInsightFixtureTestCase
  */
-public abstract class BaseJpaTest extends JavaCodeInsightFixtureTestCase {
+public abstract class BaseJpaTest extends LightJavaCodeInsightFixtureTestCase {
 
+    @Override
+    protected @NotNull LightProjectDescriptor getProjectDescriptor() {
+        return JAVA_17;
+    }
+
+    @Override
     public void setUp() throws Exception {
         super.setUp();
         // 添加 src/test/resources 目录
@@ -35,6 +33,24 @@ public abstract class BaseJpaTest extends JavaCodeInsightFixtureTestCase {
             getTestRootDisposable(),
             "D:/IdeaProjects/MybatisX/src/test/resources",
             Paths.get("src/test/resources").toAbsolutePath().toString()
+        );
+        myFixture.addClass(
+            "package com.baomidou.mybatisplus.annotation;\n" +
+                "import java.lang.annotation.*;\n" +
+                "@Target(ElementType.TYPE) @Retention(RetentionPolicy.RUNTIME)\n" +
+                "public @interface TableName { String value() default \"\"; }\n"
+        );
+        myFixture.addClass(
+            "package com.baomidou.mybatisplus.annotation;\n" +
+                "import java.lang.annotation.*;\n" +
+                "@Target(ElementType.FIELD) @Retention(RetentionPolicy.RUNTIME)\n" +
+                "public @interface TableId { String value() default \"\"; }\n"
+        );
+        myFixture.addClass(
+            "package com.baomidou.mybatisplus.annotation;\n" +
+                "import java.lang.annotation.*;\n" +
+                "@Target(ElementType.FIELD) @Retention(RetentionPolicy.RUNTIME)\n" +
+                "public @interface TableField { String value() default \"\"; }\n"
         );
     }
 
@@ -53,7 +69,7 @@ public abstract class BaseJpaTest extends JavaCodeInsightFixtureTestCase {
 
         myFixture.configureByFiles("template/Blog.java","template/TipMapper.xml");
 
-        PsiFile mapperJava = myFixture.addFileToProject("template/TipMapper.java", tipContent);
+        PsiFile mapperJava = writeProjectFile("template/TipMapper.java", tipContent);
         myFixture.configureFromTempProjectFile("template/TipMapper.java");
 
         myFixture.openFileInEditor(mapperJava.getVirtualFile());
@@ -69,18 +85,12 @@ public abstract class BaseJpaTest extends JavaCodeInsightFixtureTestCase {
 
     }
 
-    @Override
-    protected void tuneFixture(JavaModuleFixtureBuilder moduleBuilder) throws Exception {
-        super.tuneFixture(moduleBuilder);
-
-        String javaHome = System.getenv("JAVA_HOME");
-        if(javaHome == null){
-            javaHome = IdeaTestUtil.getMockJdk18Path().getPath();
+    protected PsiFile writeProjectFile(String relativePath, String content) {
+        com.intellij.openapi.vfs.VirtualFile existing = myFixture.findFileInTempDir(relativePath);
+        if (existing != null) {
+            myFixture.saveText(existing, content);
+            return getPsiManager().findFile(existing);
         }
-
-        moduleBuilder.addJdk(javaHome);
-
-        moduleBuilder.addLibrary("mp3-lib","src/test/testData/lib");
-
+        return myFixture.addFileToProject(relativePath, content);
     }
 }

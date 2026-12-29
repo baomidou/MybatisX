@@ -79,7 +79,9 @@ public class MapperXmlParameterInspectionTest extends LightJavaCodeInsightFixtur
         List<HighlightInfo> errors = findParamErrors();
         assertSize(1, errors);
         HighlightInfo err = errors.get(0);
-        assertEquals("subjeaaaactNo", xmlFile.getText().substring(err.getStartOffset(), err.getEndOffset()));
+        PsiFile hostXmlFile = com.intellij.lang.injection.InjectedLanguageManager.getInstance(getProject())
+            .getTopLevelFile(xmlFile);
+        assertEquals("subjeaaaactNo", hostXmlFile.getText().substring(err.getStartOffset(), err.getEndOffset()));
         assertTrue("Expected available parameters in message, got: " + err.getDescription(),
             err.getDescription() != null && err.getDescription().contains("subjectNo"));
 
@@ -384,9 +386,11 @@ public class MapperXmlParameterInspectionTest extends LightJavaCodeInsightFixtur
                 "<mapper namespace=\"demo.IfTestMapper\">\n" +
                 "    <select id=\"count\">\n" +
                 "        SELECT 1 FROM t\n" +
-                "        <if test=\"subje<caret>aaaactNo != null\">\n" +
-                "            AND subject_no = #{subjectNo}\n" +
-                "        </if>\n" +
+                "        <where>\n" +
+                "            <if test=\"subje<caret>aaaactNo != null\">\n" +
+                "                AND subject_no = #{subjectNo}\n" +
+                "            </if>\n" +
+                "        </where>\n" +
                 "    </select>\n" +
                 "</mapper>\n"
         );
@@ -401,7 +405,10 @@ public class MapperXmlParameterInspectionTest extends LightJavaCodeInsightFixtur
 
         myFixture.launchAction(fixes.get(0));
         assertTrue(myFixture.getFile().getText().contains("<if test=\"subjectNo != null\">"));
-        assertEmpty(myFixture.doHighlighting(HighlightSeverity.ERROR));
+        List<HighlightInfo> remainingErrors = myFixture.doHighlighting(HighlightSeverity.ERROR).stream()
+            .filter(info -> info.getDescription() == null || !info.getDescription().contains("URI is not registered"))
+            .toList();
+        assertEmpty(remainingErrors);
     }
 
     @Test

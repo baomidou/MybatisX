@@ -119,7 +119,7 @@ public class TestSelectOptional extends BaseJpaTest {
                                        boolean optionalMode,
                                        SmartJpaAdvanceUI.GeneratorEnum generatorType) {
         myFixture.configureByFiles("template/Blog.java", "template/TipMapper.xml");
-        PsiFile mapperJava = myFixture.addFileToProject("template/TipMapper.java",
+        PsiFile mapperJava = writeProjectFile("template/TipMapper.java",
             "package template;\n\npublic interface TipMapper {\n    " + tipName + "<caret>\n}\n");
         myFixture.configureFromTempProjectFile("template/TipMapper.java");
         myFixture.openFileInEditor(mapperJava.getVirtualFile());

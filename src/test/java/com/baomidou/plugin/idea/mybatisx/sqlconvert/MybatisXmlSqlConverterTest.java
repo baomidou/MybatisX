@@ -361,7 +361,8 @@ public class MybatisXmlSqlConverterTest {
         assertEquals("100", dynVals.get("limit").getRawText());
         assertEquals("0", dynVals.get("offset").getRawText());
         SqlConversionResult dynRes = MybatisXmlSqlConverter.convert(dynSrc, dynSpecs, dynVals, false, null, "mysql");
-        assertTrue(dynRes.getExecutableSql().contains("LIMIT 0, 100"));
+        assertTrue("Expected LIMIT 0, 100 in:\n" + dynRes.getExecutableSql(),
+            dynRes.getExecutableSql().replaceAll("\\s+", " ").contains("LIMIT 0, 100"));
 
         // 2. <choose> with different LIMIT forms + <include> fragment
         String chooseXml = """

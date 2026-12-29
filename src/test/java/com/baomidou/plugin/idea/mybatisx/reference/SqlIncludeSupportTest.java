@@ -4,22 +4,33 @@ import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiField;
 import com.intellij.psi.PsiReference;
 import com.intellij.psi.xml.XmlAttributeValue;
+import com.intellij.testFramework.LightProjectDescriptor;
 import com.intellij.testFramework.fixtures.LightJavaCodeInsightFixtureTestCase;
+import org.jetbrains.annotations.NotNull;
 import org.junit.Test;
 
 import java.util.List;
 
 public class SqlIncludeSupportTest extends LightJavaCodeInsightFixtureTestCase {
 
+    @Override
+    protected @NotNull LightProjectDescriptor getProjectDescriptor() {
+        return JAVA_17;
+    }
+
     private void configureMapperBase() {
-        myFixture.configureByText("User.java",
+        myFixture.addClass(
+            "package org.apache.ibatis.annotations;\n" +
+                "public @interface Param { String value(); }\n");
+
+        myFixture.addClass(
             "package com.example;\n" +
                 "public class User {\n" +
                 "    private String name;\n" +
                 "    public String getName() { return name; }\n" +
                 "}\n");
 
-        myFixture.configureByText("UserMapper.java",
+        myFixture.addClass(
             "package com.example;\n" +
                 "import org.apache.ibatis.annotations.Param;\n" +
                 "import java.util.List;\n" +
