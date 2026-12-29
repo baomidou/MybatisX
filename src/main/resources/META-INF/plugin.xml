@@ -392,6 +392,9 @@
         <!-- Mapper XML 日期/时间参数实际传参粒度行内提示与推演卡片 -->
         <codeInsight.inlayProvider language="XML"
                                    implementationClass="com.baomidou.plugin.idea.mybatisx.dateparam.MapperXmlDateParamInlayHintsProvider"/>
+        <!-- 模块 JDK > 17 时，MyBatis 注解 SQL 上方行内一键转换为文本块 (Text Block) 提示 -->
+        <codeInsight.inlayProvider language="JAVA"
+                                   implementationClass="com.baomidou.plugin.idea.mybatisx.inspection.MapperAnnotationTextBlockInlayHintsProvider"/>
     </extensions>
 
     <actions>
@@ -416,6 +419,14 @@
             <keyboard-shortcut keymap="$default" first-keystroke="ctrl alt shift Q"/>
             <keyboard-shortcut keymap="Mac OS X" first-keystroke="meta alt shift Q" replace-all="true"/>
             <keyboard-shortcut keymap="Mac OS X 10.5+" first-keystroke="meta alt shift Q" replace-all="true"/>
+        </action>
+        <action id="mybatisx.convertAnnotationToTextBlock"
+                class="com.baomidou.plugin.idea.mybatisx.inspection.ConvertAnnotationToTextBlockAction"
+                text="Convert MyBatis Annotation SQL to Text Block"
+                description="Convert multi-line string arrays or concatenations in MyBatis annotations to Java Text Blocks when module JDK > 17">
+            <add-to-group group-id="EditorPopupMenu" anchor="last"/>
+            <add-to-group group-id="CodeMenu" anchor="last"/>
+            <add-to-group group-id="ProjectViewPopupMenu" anchor="last"/>
         </action>
     </actions>
 </idea-plugin>
