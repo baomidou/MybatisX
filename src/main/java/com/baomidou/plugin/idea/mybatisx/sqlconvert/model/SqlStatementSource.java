@@ -1,17 +1,40 @@
 package com.baomidou.plugin.idea.mybatisx.sqlconvert.model;
 
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.LogicDeleteMode;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 
 /**
- * Pure snapshot of a MyBatis XML statement extracted from a Mapper XML file.
+ * Pure snapshot of a MyBatis SQL statement extracted from a Mapper XML tag,
+ * a Java/Kotlin statement annotation ({@code @Select}/{@code @Insert}/{@code @Update}/{@code @Delete}),
+ * or a MyBatis-Plus {@code default} Wrapper method.
  */
 public final class SqlStatementSource {
+
+    public enum SourceKind {
+        XML,
+        ANNOTATION,
+        DEFAULT_WRAPPER
+    }
+
+    public record RenderedVariant(
+        @NotNull String tagName,
+        @NotNull String rawXmlBody,
+        @NotNull List<String> warnings
+    ) {
+    }
+
+    @FunctionalInterface
+    public interface LogicDeleteVariantRenderer {
+        @NotNull RenderedVariant render(@NotNull LogicDeleteMode mode);
+    }
 
     @FunctionalInterface
     public interface SqlFragmentResolver {
@@ -35,6 +58,10 @@ public final class SqlStatementSource {
     private final Map<String, SqlVariableType> collectionElementHints;
     private final Map<String, String> javaTypeDisplayNames;
     private final @Nullable String filePath;
+    private final SourceKind sourceKind;
+    private final List<String> extractionWarnings;
+    private final @Nullable LogicDeleteMode logicDeleteMode;
+    private final @Nullable LogicDeleteVariantRenderer logicDeleteVariantRenderer;
 
     public SqlStatementSource(@NotNull String statementKey,
                               @NotNull String namespace,
@@ -46,6 +73,38 @@ public final class SqlStatementSource {
                               @Nullable Map<String, SqlVariableType> collectionElementHints,
                               @Nullable Map<String, String> javaTypeDisplayNames,
                               @Nullable String filePath) {
+        this(
+            statementKey,
+            namespace,
+            statementId,
+            tagName,
+            rawXmlBody,
+            sqlFragments,
+            javaTypeHints,
+            collectionElementHints,
+            javaTypeDisplayNames,
+            filePath,
+            SourceKind.XML,
+            List.of(),
+            null,
+            null
+        );
+    }
+
+    public SqlStatementSource(@NotNull String statementKey,
+                              @NotNull String namespace,
+                              @NotNull String statementId,
+                              @NotNull String tagName,
+                              @NotNull String rawXmlBody,
+                              @Nullable Map<String, String> sqlFragments,
+                              @Nullable Map<String, SqlVariableType> javaTypeHints,
+                              @Nullable Map<String, SqlVariableType> collectionElementHints,
+                              @Nullable Map<String, String> javaTypeDisplayNames,
+                              @Nullable String filePath,
+                              @NotNull SourceKind sourceKind,
+                              @Nullable List<String> extractionWarnings,
+                              @Nullable LogicDeleteMode logicDeleteMode,
+                              @Nullable LogicDeleteVariantRenderer logicDeleteVariantRenderer) {
         this.statementKey = statementKey;
         this.namespace = namespace;
         this.statementId = statementId;
@@ -56,6 +115,10 @@ public final class SqlStatementSource {
         this.collectionElementHints = collectionElementHints == null ? Collections.emptyMap() : Collections.unmodifiableMap(new LinkedHashMap<>(collectionElementHints));
         this.javaTypeDisplayNames = javaTypeDisplayNames == null ? Collections.emptyMap() : Collections.unmodifiableMap(new LinkedHashMap<>(javaTypeDisplayNames));
         this.filePath = filePath;
+        this.sourceKind = sourceKind;
+        this.extractionWarnings = extractionWarnings == null ? List.of() : List.copyOf(extractionWarnings);
+        this.logicDeleteMode = logicDeleteMode;
+        this.logicDeleteVariantRenderer = logicDeleteVariantRenderer;
     }
 
     public @NotNull String getStatementKey() {
@@ -102,6 +165,45 @@ public final class SqlStatementSource {
         return filePath;
     }
 
+    public @NotNull SourceKind getSourceKind() {
+        return sourceKind;
+    }
+
+    public @NotNull List<String> getExtractionWarnings() {
+        return extractionWarnings;
+    }
+
+    public @Nullable LogicDeleteMode getLogicDeleteMode() {
+        return logicDeleteMode;
+    }
+
+    public boolean supportsLogicDeleteSwitching() {
+        return logicDeleteVariantRenderer != null;
+    }
+
+    public @NotNull SqlStatementSource withLogicDeleteMode(@NotNull LogicDeleteMode mode) {
+        if (logicDeleteVariantRenderer == null) {
+            return this;
+        }
+        RenderedVariant variant = logicDeleteVariantRenderer.render(mode);
+        return new SqlStatementSource(
+            statementKey,
+            namespace,
+            statementId,
+            variant.tagName(),
+            variant.rawXmlBody(),
+            sqlFragments,
+            javaTypeHints,
+            collectionElementHints,
+            javaTypeDisplayNames,
+            filePath,
+            sourceKind,
+            variant.warnings(),
+            mode,
+            logicDeleteVariantRenderer
+        );
+    }
+
     public @NotNull String getDisplayTitle() {
         String shortNs = namespace;
         int dot = namespace.lastIndexOf('.');
@@ -109,6 +211,19 @@ public final class SqlStatementSource {
             shortNs = namespace.substring(dot + 1);
         }
         String name = shortNs.isBlank() ? statementId : (statementId.isBlank() ? shortNs : shortNs + "." + statementId);
-        return name.isBlank() ? "<" + tagName + ">" : name + " (<" + tagName + ">)";
+        String badge = switch (sourceKind) {
+            case ANNOTATION -> "@" + capitalize(tagName);
+            case DEFAULT_WRAPPER -> "default";
+            case XML -> "<" + tagName + ">";
+        };
+        return name.isBlank() ? badge : name + " (" + badge + ")";
+    }
+
+    private static @NotNull String capitalize(@NotNull String value) {
+        if (value.isBlank()) {
+            return value;
+        }
+        String lower = value.toLowerCase(Locale.ROOT);
+        return Character.toUpperCase(lower.charAt(0)) + lower.substring(1);
     }
 }

@@ -44,6 +44,7 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.SqlVariableSessionStore;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.DataSourceRanker;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.XmlDataSourceContext;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.XmlDataSourceContextResolver;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.LogicDeleteMode;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlConversionResult;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlFormatStyle;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlStatementSource;
@@ -199,7 +200,7 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
     private static final Color WARN_BANNER_BG = new JBColor(new Color(0xFFF8C5), new Color(0x3B2F14));
 
     private final Project project;
-    private final SqlStatementSource source;
+    private SqlStatementSource source;
     private final @Nullable VirtualFile sourceFile;
     private final @Nullable SqlExecutionBridge dbBridge;
     private final List<SqlVariableSpec> variableSpecs;
@@ -252,6 +253,9 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
 
     // SQL preview editor
     private final ComboBox<SqlFormatStyle> formatStyleCombo;
+    private final @Nullable ComboBox<LogicDeleteMode> logicDeleteModeCombo;
+    private final JPanel extractionWarningBanner;
+    private final JBLabel extractionWarningLabel;
     private String inferredDialectName;
     private @Nullable String inferredDatabaseVersion;
     private final JButton reformatSqlButton;
@@ -317,6 +321,19 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         this.variableTable = createVariableTable();
 
         this.formatStyleCombo = createFormatStyleCombo();
+        this.logicDeleteModeCombo = source.supportsLogicDeleteSwitching() ? createLogicDeleteModeCombo() : null;
+        this.extractionWarningLabel = new JBLabel();
+        this.extractionWarningLabel.setFont(JBUI.Fonts.smallFont());
+        this.extractionWarningLabel.setForeground(WARNING_FG);
+        this.extractionWarningLabel.setIcon(AllIcons.General.Warning);
+        this.extractionWarningBanner = new JPanel(new BorderLayout(JBUI.scale(6), 0));
+        this.extractionWarningBanner.setBackground(WARN_BANNER_BG);
+        this.extractionWarningBanner.setBorder(JBUI.Borders.compound(
+            JBUI.Borders.customLine(JBColor.border()),
+            JBUI.Borders.empty(4, 8)
+        ));
+        this.extractionWarningBanner.add(this.extractionWarningLabel, BorderLayout.CENTER);
+        updateExtractionWarningBanner();
         this.inferredDialectName = resolveDefaultDialectName();
         this.reformatSqlButton = new JButton(MybatisXBundle.message("sqlConvert.button.reformat"), AllIcons.Actions.PrettyPrint);
         this.reformatSqlButton.setToolTipText(MybatisXBundle.message("sqlConvert.tooltip.reformat"));
@@ -783,12 +800,20 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
 
         JPanel right = new JPanel(new FlowLayout(FlowLayout.RIGHT, JBUI.scale(6), 0));
         right.setOpaque(false);
+        if (logicDeleteModeCombo != null) {
+            right.add(new JBLabel(MybatisXBundle.message("sqlConvert.label.logicDelete")));
+            right.add(logicDeleteModeCombo);
+        }
         right.add(new JBLabel(MybatisXBundle.message("sqlConvert.label.formatStyle")));
         right.add(formatStyleCombo);
         right.add(reformatSqlButton);
         header.add(right, BorderLayout.EAST);
 
-        panel.add(header, BorderLayout.NORTH);
+        JPanel northContainer = new JPanel(new BorderLayout(0, JBUI.scale(4)));
+        northContainer.setOpaque(false);
+        northContainer.add(header, BorderLayout.NORTH);
+        northContainer.add(extractionWarningBanner, BorderLayout.SOUTH);
+        panel.add(northContainer, BorderLayout.NORTH);
 
         JComponent editorComp;
         if (sqlEditor != null) {
@@ -946,6 +971,58 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             }
         });
         return combo;
+    }
+
+    private ComboBox<LogicDeleteMode> createLogicDeleteModeCombo() {
+        ComboBox<LogicDeleteMode> combo = new ComboBox<>(LogicDeleteMode.values());
+        combo.setRenderer(SimpleListCellRenderer.create("", mode ->
+            mode == null ? "" : MybatisXBundle.message(mode.getBundleKey())
+        ));
+        combo.setToolTipText(MybatisXBundle.message("sqlConvert.tooltip.logicDeleteMode"));
+        LogicDeleteMode initial = source.getLogicDeleteMode();
+        combo.setSelectedItem(initial != null ? initial : LogicDeleteMode.AUTO);
+        combo.addActionListener(e -> {
+            if (updatingFormatControls) {
+                return;
+            }
+            Object sel = combo.getSelectedItem();
+            if (sel instanceof LogicDeleteMode chosen) {
+                this.source = this.source.withLogicDeleteMode(chosen);
+                updateExtractionWarningBanner();
+                this.manuallyEdited = false;
+                updateManualEditBadge();
+                regenerateSql(true);
+            }
+        });
+        return combo;
+    }
+
+    private void updateExtractionWarningBanner() {
+        List<String> extractionWarnings = source.getExtractionWarnings();
+        if (extractionWarnings.isEmpty()) {
+            extractionWarningBanner.setVisible(false);
+            extractionWarningLabel.setText("");
+            extractionWarningLabel.setToolTipText(null);
+            return;
+        }
+        String summary = extractionWarnings.size() == 1
+            ? extractionWarnings.get(0)
+            : MybatisXBundle.message("sqlConvert.banner.extractionWarnings", extractionWarnings.size(), extractionWarnings.get(0));
+        extractionWarningLabel.setText(summary);
+        StringBuilder html = new StringBuilder("<html>");
+        for (int i = 0; i < extractionWarnings.size(); i++) {
+            if (i > 0) {
+                html.append("<br/>");
+            }
+            html.append("&bull; ").append(escapeHtml(extractionWarnings.get(i)));
+        }
+        html.append("</html>");
+        extractionWarningLabel.setToolTipText(html.toString());
+        extractionWarningBanner.setVisible(true);
+    }
+
+    private static @NotNull String escapeHtml(@NotNull String text) {
+        return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
     }
 
     private @NotNull String resolveDefaultDialectName() {

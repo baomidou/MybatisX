@@ -1,6 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.sqlconvert.ide;
 
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.MapperMethodSqlExtractor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlStatementSource;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ui.ConvertXmlToSqlDialog;
 import com.intellij.lang.injection.InjectedLanguageManager;
@@ -15,7 +16,10 @@ import com.intellij.openapi.project.DumbAware;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import com.intellij.psi.PsiDocumentManager;
+import com.intellij.psi.PsiElement;
 import com.intellij.psi.PsiFile;
+import com.intellij.psi.PsiMethod;
+import com.intellij.psi.SmartPointerManager;
 import com.intellij.psi.SmartPsiElementPointer;
 import com.intellij.psi.impl.source.tree.injected.InjectedLanguageEditorUtil;
 import com.intellij.psi.xml.XmlTag;
@@ -26,7 +30,8 @@ import org.jetbrains.annotations.Nullable;
 /**
  * Editor context-menu and Code-menu action to convert the enclosing MyBatis XML tag
  * ({@code <select>}, {@code <insert>}, {@code <update>}, {@code <delete>}, {@code <sql>})
- * into executable SQL in an interactive dialog.
+ * or Java/Kotlin Mapper method (statement annotation, {@code default} Wrapper method, or
+ * XML-bound abstract method) into executable SQL in an interactive dialog.
  */
 public class ConvertXmlToSqlAction extends AnAction implements DumbAware {
 
@@ -45,8 +50,8 @@ public class ConvertXmlToSqlAction extends AnAction implements DumbAware {
             e.getPresentation().setEnabledAndVisible(false);
             return;
         }
-        XmlTag tag = resolveTargetTag(project, rawEditor, e.getData(CommonDataKeys.PSI_FILE));
-        e.getPresentation().setEnabledAndVisible(tag != null);
+        ResolvedTarget target = resolveTarget(project, rawEditor, e.getData(CommonDataKeys.PSI_FILE));
+        e.getPresentation().setEnabledAndVisible(target != null);
     }
 
     @Override
@@ -65,12 +70,32 @@ public class ConvertXmlToSqlAction extends AnAction implements DumbAware {
         if (topFile == null) {
             return;
         }
-        XmlTag tag = PsiXmlStatementExtractor.findEnclosingStatementTag(topFile, topEditor.getCaretModel().getOffset());
-        if (tag == null) {
+        int caretOffset = topEditor.getCaretModel().getOffset();
+        openTargetAtOffset(project, topFile, caretOffset);
+    }
+
+    public static void openTargetAtOffset(@NotNull Project project,
+                                          @NotNull PsiFile topFile,
+                                          int caretOffset) {
+        XmlTag tag = PsiXmlStatementExtractor.findEnclosingStatementTag(topFile, caretOffset);
+        if (tag != null) {
+            SqlStatementSource source = PsiXmlStatementExtractor.extract(project, tag);
+            new ConvertXmlToSqlDialog(project, source, topFile.getVirtualFile()).show();
             return;
         }
-        SqlStatementSource source = PsiXmlStatementExtractor.extract(project, tag);
-        new ConvertXmlToSqlDialog(project, source, topFile.getVirtualFile()).show();
+        PsiMethod javaMethod = MapperMethodSqlExtractor.findEnclosingJavaMapperMethod(topFile, caretOffset);
+        if (javaMethod != null) {
+            SmartPsiElementPointer<PsiMethod> pointer =
+                SmartPointerManager.getInstance(project).createSmartPsiElementPointer(javaMethod);
+            openMethodConvertDialog(project, pointer);
+            return;
+        }
+        PsiElement ktFn = MapperMethodSqlExtractor.findEnclosingKotlinMapperFunction(topFile, caretOffset);
+        if (ktFn != null) {
+            SmartPsiElementPointer<PsiElement> pointer =
+                SmartPointerManager.getInstance(project).createSmartPsiElementPointer(ktFn);
+            openKotlinMethodConvertDialog(project, pointer);
+        }
     }
 
     /**
@@ -83,6 +108,63 @@ public class ConvertXmlToSqlAction extends AnAction implements DumbAware {
             return;
         }
         ReadAction.nonBlocking(() -> extractStatementTarget(project, tagPointer))
+            .expireWith(project)
+            .finishOnUiThread(ModalityState.defaultModalityState(), target -> {
+                if (target != null && !project.isDisposed()) {
+                    new ConvertXmlToSqlDialog(project, target.source(), target.virtualFile()).show();
+                }
+            })
+            .submit(AppExecutorUtil.getAppExecutorService());
+    }
+
+    /**
+     * Asynchronously extracts a Java Mapper method ({@code @Select/@Insert/@Update/@Delete},
+     * {@code default} Wrapper method, or XML-bound abstract method) off the EDT and opens the dialog.
+     */
+    public static void openMethodConvertDialog(@NotNull Project project,
+                                               @NotNull SmartPsiElementPointer<PsiMethod> methodPointer) {
+        if (project.isDisposed()) {
+            return;
+        }
+        ReadAction.nonBlocking(() -> {
+                if (project.isDisposed()) {
+                    return null;
+                }
+                PsiMethod method = methodPointer.getElement();
+                if (method == null || !method.isValid()) {
+                    return null;
+                }
+                MapperMethodSqlExtractor.ExtractedTarget extracted = MapperMethodSqlExtractor.extract(project, method);
+                return extracted != null ? new StatementTarget(extracted.source(), extracted.virtualFile()) : null;
+            })
+            .expireWith(project)
+            .finishOnUiThread(ModalityState.defaultModalityState(), target -> {
+                if (target != null && !project.isDisposed()) {
+                    new ConvertXmlToSqlDialog(project, target.source(), target.virtualFile()).show();
+                }
+            })
+            .submit(AppExecutorUtil.getAppExecutorService());
+    }
+
+    /**
+     * Asynchronously extracts a Kotlin Mapper function off the EDT and opens the dialog.
+     */
+    public static void openKotlinMethodConvertDialog(@NotNull Project project,
+                                                     @NotNull SmartPsiElementPointer<PsiElement> functionPointer) {
+        if (project.isDisposed()) {
+            return;
+        }
+        ReadAction.nonBlocking(() -> {
+                if (project.isDisposed()) {
+                    return null;
+                }
+                PsiElement fn = functionPointer.getElement();
+                if (fn == null || !fn.isValid()) {
+                    return null;
+                }
+                MapperMethodSqlExtractor.ExtractedTarget extracted = MapperMethodSqlExtractor.extractKotlin(project, fn);
+                return extracted != null ? new StatementTarget(extracted.source(), extracted.virtualFile()) : null;
+            })
             .expireWith(project)
             .finishOnUiThread(ModalityState.defaultModalityState(), target -> {
                 if (target != null && !project.isDisposed()) {
@@ -110,9 +192,12 @@ public class ConvertXmlToSqlAction extends AnAction implements DumbAware {
     private record StatementTarget(@NotNull SqlStatementSource source, @Nullable VirtualFile virtualFile) {
     }
 
-    static @Nullable XmlTag resolveTargetTag(@NotNull Project project,
-                                             @NotNull Editor rawEditor,
-                                             @Nullable PsiFile eventFile) {
+    record ResolvedTarget(@Nullable XmlTag xmlTag, @Nullable PsiMethod javaMethod, @Nullable PsiElement kotlinFunction) {
+    }
+
+    static @Nullable ResolvedTarget resolveTarget(@NotNull Project project,
+                                                  @NotNull Editor rawEditor,
+                                                  @Nullable PsiFile eventFile) {
         Editor topEditor = InjectedLanguageEditorUtil.getTopLevelEditor(rawEditor);
         PsiFile topFile = null;
         if (eventFile != null) {
@@ -124,6 +209,26 @@ public class ConvertXmlToSqlAction extends AnAction implements DumbAware {
         if (topFile == null) {
             return null;
         }
-        return PsiXmlStatementExtractor.findEnclosingStatementTag(topFile, topEditor.getCaretModel().getOffset());
+        int caretOffset = topEditor.getCaretModel().getOffset();
+        XmlTag tag = PsiXmlStatementExtractor.findEnclosingStatementTag(topFile, caretOffset);
+        if (tag != null) {
+            return new ResolvedTarget(tag, null, null);
+        }
+        PsiMethod javaMethod = MapperMethodSqlExtractor.findEnclosingJavaMapperMethod(topFile, caretOffset);
+        if (javaMethod != null) {
+            return new ResolvedTarget(null, javaMethod, null);
+        }
+        PsiElement ktFn = MapperMethodSqlExtractor.findEnclosingKotlinMapperFunction(topFile, caretOffset);
+        if (ktFn != null) {
+            return new ResolvedTarget(null, null, ktFn);
+        }
+        return null;
+    }
+
+    static @Nullable XmlTag resolveTargetTag(@NotNull Project project,
+                                             @NotNull Editor rawEditor,
+                                             @Nullable PsiFile eventFile) {
+        ResolvedTarget target = resolveTarget(project, rawEditor, eventFile);
+        return target != null ? target.xmlTag() : null;
     }
 }

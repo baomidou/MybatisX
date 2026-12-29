@@ -5,18 +5,24 @@ import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
 import com.baomidou.plugin.idea.mybatisx.injection.IdeaBuiltInSqlInjectionManager;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.DefaultMethodParseMode;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.LogicDeleteConfig;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.LogicDeleteMode;
 import com.intellij.icons.AllIcons;
 import com.intellij.ide.DataManager;
 import com.intellij.openapi.actionSystem.CommonDataKeys;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.project.ProjectManager;
+import com.intellij.openapi.ui.ComboBox;
 import com.intellij.ui.JBColor;
+import com.intellij.ui.SimpleListCellRenderer;
 import com.intellij.ui.TitledSeparator;
 import com.intellij.ui.components.ActionLink;
 import com.intellij.ui.components.JBCheckBox;
 import com.intellij.ui.components.JBLabel;
 import com.intellij.ui.components.JBRadioButton;
+import com.intellij.ui.components.JBTextField;
 import com.intellij.util.ui.FormBuilder;
 import com.intellij.util.ui.JBFont;
 import com.intellij.util.ui.JBUI;
@@ -81,6 +87,25 @@ public final class DataSourceQuerySettingsPanel {
     private final JBCheckBox showXmlDataSourceBarCheckBox = new JBCheckBox("", true);
     private final JBLabel showXmlDataSourceBarHint = new JBLabel();
 
+    private final TitledSeparator methodRunSqlSeparator = new TitledSeparator();
+    private final JBCheckBox showAnnotationSqlInlayCheckBox = new JBCheckBox("", true);
+    private final JBCheckBox showDefaultMethodSqlInlayCheckBox = new JBCheckBox("", true);
+    private final JBCheckBox showXmlBoundMethodSqlInlayCheckBox = new JBCheckBox("", true);
+    private final JBLabel methodInlayHint = new JBLabel();
+    private final JBLabel defaultParseModeLabel = new JBLabel();
+    private final ComboBox<DefaultMethodParseMode> defaultParseModeCombo = new ComboBox<>(DefaultMethodParseMode.values());
+    private final JBLabel defaultParseModeHint = new JBLabel();
+    private final JBLabel logicDeleteModeLabel = new JBLabel();
+    private final ComboBox<LogicDeleteMode> logicDeleteModeCombo = new ComboBox<>(LogicDeleteMode.values());
+    private final JBLabel logicDeleteModeHint = new JBLabel();
+    private final JBLabel logicDeleteFallbackColLabel = new JBLabel();
+    private final JBTextField logicDeleteFallbackColField = new JBTextField(LogicDeleteConfig.DEFAULT_COLUMN, 12);
+    private final JBLabel logicDeleteFallbackNotDelLabel = new JBLabel();
+    private final JBTextField logicDeleteFallbackNotDelField = new JBTextField(LogicDeleteConfig.DEFAULT_NOT_DELETED, 8);
+    private final JBLabel logicDeleteFallbackDelLabel = new JBLabel();
+    private final JBTextField logicDeleteFallbackDelField = new JBTextField(LogicDeleteConfig.DEFAULT_DELETED, 8);
+    private final JBLabel logicDeleteFallbackHint = new JBLabel();
+
     private final TitledSeparator cascadeSeparator = new TitledSeparator();
     private final JBLabel dialogBehaviorStatusLabel = new JBLabel();
     private final JBLabel dataSourcesChildStatusLabel = new JBLabel();
@@ -129,6 +154,17 @@ public final class DataSourceQuerySettingsPanel {
         styleHint(scopeTagHint);
         styleHint(syncIdeaScopeHint);
         styleHint(showXmlDataSourceBarHint);
+        styleHint(methodInlayHint);
+        styleHint(defaultParseModeHint);
+        styleHint(logicDeleteModeHint);
+        styleHint(logicDeleteFallbackHint);
+
+        defaultParseModeCombo.setRenderer(SimpleListCellRenderer.create("", mode ->
+            mode == null ? "" : MybatisXBundle.message(mode.getBundleKey())
+        ));
+        logicDeleteModeCombo.setRenderer(SimpleListCellRenderer.create("", mode ->
+            mode == null ? "" : MybatisXBundle.message(mode.getBundleKey())
+        ));
 
         ideaSqlInjectionPanel.setOpaque(false);
         JPanel injectionTopRow = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0));
@@ -195,6 +231,25 @@ public final class DataSourceQuerySettingsPanel {
         summaryCard.add(buildChildRow(extractorChildStatusLabel, openExtractorLink));
         summaryCard.add(buildChildRow(excelChildStatusLabel, openExcelLink));
 
+        JPanel parseModeRow = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0));
+        parseModeRow.setOpaque(false);
+        parseModeRow.add(defaultParseModeLabel);
+        parseModeRow.add(defaultParseModeCombo);
+
+        JPanel logicDeleteModeRow = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0));
+        logicDeleteModeRow.setOpaque(false);
+        logicDeleteModeRow.add(logicDeleteModeLabel);
+        logicDeleteModeRow.add(logicDeleteModeCombo);
+
+        JPanel logicDeleteFallbackRow = new JPanel(new FlowLayout(FlowLayout.LEFT, JBUI.scale(8), 0));
+        logicDeleteFallbackRow.setOpaque(false);
+        logicDeleteFallbackRow.add(logicDeleteFallbackColLabel);
+        logicDeleteFallbackRow.add(logicDeleteFallbackColField);
+        logicDeleteFallbackRow.add(logicDeleteFallbackNotDelLabel);
+        logicDeleteFallbackRow.add(logicDeleteFallbackNotDelField);
+        logicDeleteFallbackRow.add(logicDeleteFallbackDelLabel);
+        logicDeleteFallbackRow.add(logicDeleteFallbackDelField);
+
         rootPanel = FormBuilder.createFormBuilder()
             .addComponent(envBanner)
             .addVerticalGap(8)
@@ -224,6 +279,21 @@ public final class DataSourceQuerySettingsPanel {
             .addComponent(showXmlDataSourceBarCheckBox)
             .addComponent(indentHint(showXmlDataSourceBarHint))
             .addVerticalGap(12)
+            .addComponent(methodRunSqlSeparator)
+            .addComponent(showAnnotationSqlInlayCheckBox)
+            .addComponent(showDefaultMethodSqlInlayCheckBox)
+            .addComponent(showXmlBoundMethodSqlInlayCheckBox)
+            .addComponent(indentHint(methodInlayHint))
+            .addVerticalGap(6)
+            .addComponent(parseModeRow)
+            .addComponent(indentHint(defaultParseModeHint))
+            .addVerticalGap(6)
+            .addComponent(logicDeleteModeRow)
+            .addComponent(indentHint(logicDeleteModeHint))
+            .addVerticalGap(4)
+            .addComponent(logicDeleteFallbackRow)
+            .addComponent(indentHint(logicDeleteFallbackHint))
+            .addVerticalGap(12)
             .addComponent(validationSeparator)
             .addComponent(validateTagSqlSyntaxCheckBox)
             .addComponent(indentHint(validateTagSqlSyntaxHint))
@@ -240,6 +310,14 @@ public final class DataSourceQuerySettingsPanel {
         setBindingScope(DataSourceBindingScope.PROJECT);
         setSyncIdeaSqlResolutionScope(false);
         setShowMapperXmlDataSourceBar(true);
+        setShowAnnotationSqlInlay(true);
+        setShowDefaultMethodSqlInlay(true);
+        setShowXmlBoundMethodSqlInlay(true);
+        setDefaultMethodParseMode(DefaultMethodParseMode.LENIENT);
+        setDefaultMethodLogicDeleteMode(LogicDeleteMode.AUTO);
+        setDefaultLogicDeleteColumn(LogicDeleteConfig.DEFAULT_COLUMN);
+        setDefaultLogicNotDeletedValue(LogicDeleteConfig.DEFAULT_NOT_DELETED);
+        setDefaultLogicDeletedValue(LogicDeleteConfig.DEFAULT_DELETED);
         applyTexts();
     }
 
@@ -353,6 +431,115 @@ public final class DataSourceQuerySettingsPanel {
         }
     }
 
+    public boolean isShowAnnotationSqlInlay() {
+        return showAnnotationSqlInlayCheckBox.isSelected();
+    }
+
+    public void setShowAnnotationSqlInlay(boolean enabled) {
+        updatingUi = true;
+        try {
+            showAnnotationSqlInlayCheckBox.setSelected(enabled);
+        } finally {
+            updatingUi = false;
+        }
+    }
+
+    public boolean isShowDefaultMethodSqlInlay() {
+        return showDefaultMethodSqlInlayCheckBox.isSelected();
+    }
+
+    public void setShowDefaultMethodSqlInlay(boolean enabled) {
+        updatingUi = true;
+        try {
+            showDefaultMethodSqlInlayCheckBox.setSelected(enabled);
+        } finally {
+            updatingUi = false;
+        }
+    }
+
+    public boolean isShowXmlBoundMethodSqlInlay() {
+        return showXmlBoundMethodSqlInlayCheckBox.isSelected();
+    }
+
+    public void setShowXmlBoundMethodSqlInlay(boolean enabled) {
+        updatingUi = true;
+        try {
+            showXmlBoundMethodSqlInlayCheckBox.setSelected(enabled);
+        } finally {
+            updatingUi = false;
+        }
+    }
+
+    public @NotNull DefaultMethodParseMode getDefaultMethodParseMode() {
+        Object sel = defaultParseModeCombo.getSelectedItem();
+        return sel instanceof DefaultMethodParseMode mode ? mode : DefaultMethodParseMode.LENIENT;
+    }
+
+    public void setDefaultMethodParseMode(@NotNull DefaultMethodParseMode mode) {
+        updatingUi = true;
+        try {
+            defaultParseModeCombo.setSelectedItem(mode);
+        } finally {
+            updatingUi = false;
+        }
+    }
+
+    public @NotNull LogicDeleteMode getDefaultMethodLogicDeleteMode() {
+        Object sel = logicDeleteModeCombo.getSelectedItem();
+        return sel instanceof LogicDeleteMode mode ? mode : LogicDeleteMode.AUTO;
+    }
+
+    public void setDefaultMethodLogicDeleteMode(@NotNull LogicDeleteMode mode) {
+        updatingUi = true;
+        try {
+            logicDeleteModeCombo.setSelectedItem(mode);
+        } finally {
+            updatingUi = false;
+        }
+    }
+
+    public @NotNull String getDefaultLogicDeleteColumn() {
+        String text = logicDeleteFallbackColField.getText();
+        return text == null || text.isBlank() ? LogicDeleteConfig.DEFAULT_COLUMN : text.trim();
+    }
+
+    public void setDefaultLogicDeleteColumn(@Nullable String column) {
+        updatingUi = true;
+        try {
+            logicDeleteFallbackColField.setText(column == null || column.isBlank() ? LogicDeleteConfig.DEFAULT_COLUMN : column.trim());
+        } finally {
+            updatingUi = false;
+        }
+    }
+
+    public @NotNull String getDefaultLogicNotDeletedValue() {
+        String text = logicDeleteFallbackNotDelField.getText();
+        return text == null || text.isBlank() ? LogicDeleteConfig.DEFAULT_NOT_DELETED : text.trim();
+    }
+
+    public void setDefaultLogicNotDeletedValue(@Nullable String value) {
+        updatingUi = true;
+        try {
+            logicDeleteFallbackNotDelField.setText(value == null || value.isBlank() ? LogicDeleteConfig.DEFAULT_NOT_DELETED : value.trim());
+        } finally {
+            updatingUi = false;
+        }
+    }
+
+    public @NotNull String getDefaultLogicDeletedValue() {
+        String text = logicDeleteFallbackDelField.getText();
+        return text == null || text.isBlank() ? LogicDeleteConfig.DEFAULT_DELETED : text.trim();
+    }
+
+    public void setDefaultLogicDeletedValue(@Nullable String value) {
+        updatingUi = true;
+        try {
+            logicDeleteFallbackDelField.setText(value == null || value.isBlank() ? LogicDeleteConfig.DEFAULT_DELETED : value.trim());
+        } finally {
+            updatingUi = false;
+        }
+    }
+
     public void applyTexts() {
         envBannerLabel.setText("<html>" + MybatisXBundle.message(
             databasePluginAvailable
@@ -385,6 +572,22 @@ public final class DataSourceQuerySettingsPanel {
         syncIdeaScopeHint.setText("<html>" + MybatisXBundle.message("dataSource.syncIdeaSqlResolutionScope.hint") + "</html>");
         showXmlDataSourceBarCheckBox.setText(MybatisXBundle.message("dataSource.showXmlDataSourceBar.label"));
         showXmlDataSourceBarHint.setText("<html>" + MybatisXBundle.message("dataSource.showXmlDataSourceBar.hint") + "</html>");
+
+        methodRunSqlSeparator.setText(MybatisXBundle.message("settings.dataSourceQuery.section.methodRunSql"));
+        showAnnotationSqlInlayCheckBox.setText(MybatisXBundle.message("settings.dataSourceQuery.methodInlay.annotation"));
+        showDefaultMethodSqlInlayCheckBox.setText(MybatisXBundle.message("settings.dataSourceQuery.methodInlay.defaultWrapper"));
+        showXmlBoundMethodSqlInlayCheckBox.setText(MybatisXBundle.message("settings.dataSourceQuery.methodInlay.xmlBound"));
+        methodInlayHint.setText("<html>" + MybatisXBundle.message("settings.dataSourceQuery.methodInlay.hint") + "</html>");
+        defaultParseModeLabel.setText(MybatisXBundle.message("settings.dataSourceQuery.defaultParseMode.label"));
+        defaultParseModeHint.setText("<html>" + MybatisXBundle.message("settings.dataSourceQuery.defaultParseMode.hint") + "</html>");
+        defaultParseModeCombo.repaint();
+        logicDeleteModeLabel.setText(MybatisXBundle.message("settings.dataSourceQuery.logicDeleteMode.label"));
+        logicDeleteModeHint.setText("<html>" + MybatisXBundle.message("settings.dataSourceQuery.logicDeleteMode.hint") + "</html>");
+        logicDeleteModeCombo.repaint();
+        logicDeleteFallbackColLabel.setText(MybatisXBundle.message("settings.dataSourceQuery.logicDeleteFallback.column"));
+        logicDeleteFallbackNotDelLabel.setText(MybatisXBundle.message("settings.dataSourceQuery.logicDeleteFallback.notDeleted"));
+        logicDeleteFallbackDelLabel.setText(MybatisXBundle.message("settings.dataSourceQuery.logicDeleteFallback.deleted"));
+        logicDeleteFallbackHint.setText("<html>" + MybatisXBundle.message("settings.dataSourceQuery.logicDeleteFallback.hint") + "</html>");
 
         validationSeparator.setText(MybatisXBundle.message("settings.dataSourceQuery.section.validation"));
         validateTagSqlSyntaxCheckBox.setText(MybatisXBundle.message("dataSource.validateTagSqlSyntax.label"));

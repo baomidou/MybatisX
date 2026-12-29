@@ -389,6 +389,9 @@
         <!-- Mapper XML 语句标签上方行内快捷操作（运行 SQL） -->
         <codeInsight.inlayProvider language="XML"
                                    implementationClass="com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.MapperXmlSqlInlayHintsProvider"/>
+        <!-- Java Mapper 方法（注解 SQL / default Wrapper / 绑定 XML 抽象方法）上方行内快捷操作（运行 SQL） -->
+        <codeInsight.inlayProvider language="JAVA"
+                                   implementationClass="com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.MapperMethodSqlInlayHintsProvider"/>
         <!-- Mapper XML 日期/时间参数实际传参粒度行内提示与推演卡片 -->
         <codeInsight.inlayProvider language="XML"
                                    implementationClass="com.baomidou.plugin.idea.mybatisx.dateparam.MapperXmlDateParamInlayHintsProvider"/>

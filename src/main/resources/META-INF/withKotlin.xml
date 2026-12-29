@@ -7,6 +7,9 @@
         <projectService id="baomidou.KotlinAnnotationSqlFormatter"
                         serviceInterface="com.baomidou.plugin.idea.mybatisx.format.ide.KotlinAnnotationSqlFormatter"
                         serviceImplementation="com.baomidou.plugin.idea.mybatisx.kotlin.format.KotlinAnnotationSqlFormatterImpl"/>
+        <projectService id="baomidou.KotlinMapperMethodSqlSupport"
+                        serviceInterface="com.baomidou.plugin.idea.mybatisx.sqlconvert.method.KotlinMapperMethodSqlSupport"
+                        serviceImplementation="com.baomidou.plugin.idea.mybatisx.kotlin.sqlconvert.KotlinMapperMethodSqlSupportImpl"/>
 
         <multiHostInjector implementation="com.baomidou.plugin.idea.mybatisx.kotlin.injection.KotlinMapperAnnotationInjector"/>
         <annotator language="kotlin"
@@ -18,6 +21,8 @@
                                 implementationClass="com.baomidou.plugin.idea.mybatisx.kotlin.contributor.KotlinMapperMethodCompletionContributor"/>
 
         <codeInsight.lineMarkerProvider language="kotlin" implementationClass="com.baomidou.plugin.idea.mybatisx.provider.MapperLineKotlinMarkerProvider"/>
+        <codeInsight.inlayProvider language="kotlin"
+                                   implementationClass="com.baomidou.plugin.idea.mybatisx.kotlin.sqlconvert.KotlinMapperMethodSqlInlayHintsProvider"/>
 
         <!-- Ctrl+Alt+B 跳转到 Mapper.xml -->
         <definitionsScopedSearch id="baomidou.KotlinMapperClassSearch"

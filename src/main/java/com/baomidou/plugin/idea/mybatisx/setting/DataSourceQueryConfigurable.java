@@ -4,13 +4,17 @@ import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceBindingScope
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
 import com.baomidou.plugin.idea.mybatisx.datasource.storage.MybatisXDataSourceState;
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
 import com.intellij.openapi.options.Configurable;
 import com.intellij.openapi.options.SearchableConfigurable;
+import com.intellij.openapi.project.Project;
+import com.intellij.openapi.project.ProjectManager;
 import org.jetbrains.annotations.Nls;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import javax.swing.JComponent;
+import java.util.Objects;
 
 /**
  * Parent Settings group under {@code Settings -> Tools -> MybatisX -> Data Sources & Query}.
@@ -93,6 +97,14 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
         panel.setSyncIdeaSqlResolutionScope(state.isSyncIdeaSqlResolutionScope());
         panel.setShowMapperXmlDataSourceBar(state.isShowMapperXmlDataSourceBar());
         panel.setValidateTagSqlSyntax(sessionContext.isValidateTagSqlSyntaxDraft());
+        panel.setShowAnnotationSqlInlay(state.isShowAnnotationSqlInlay());
+        panel.setShowDefaultMethodSqlInlay(state.isShowDefaultMethodSqlInlay());
+        panel.setShowXmlBoundMethodSqlInlay(state.isShowXmlBoundMethodSqlInlay());
+        panel.setDefaultMethodParseMode(state.resolveDefaultMethodParseMode());
+        panel.setDefaultMethodLogicDeleteMode(state.resolveDefaultMethodLogicDeleteMode());
+        panel.setDefaultLogicDeleteColumn(state.getDefaultLogicDeleteColumn());
+        panel.setDefaultLogicNotDeletedValue(state.getDefaultLogicNotDeletedValue());
+        panel.setDefaultLogicDeletedValue(state.getDefaultLogicDeletedValue());
         return panel.getRootPanel();
     }
 
@@ -107,7 +119,15 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
             || panel.getSelectedBindingScope() != state.resolveBindingScope()
             || panel.isSyncIdeaSqlResolutionScope() != state.isSyncIdeaSqlResolutionScope()
             || panel.isShowMapperXmlDataSourceBar() != state.isShowMapperXmlDataSourceBar()
-            || panel.isValidateTagSqlSyntax() != state.isValidateTagSqlSyntax();
+            || panel.isValidateTagSqlSyntax() != state.isValidateTagSqlSyntax()
+            || panel.isShowAnnotationSqlInlay() != state.isShowAnnotationSqlInlay()
+            || panel.isShowDefaultMethodSqlInlay() != state.isShowDefaultMethodSqlInlay()
+            || panel.isShowXmlBoundMethodSqlInlay() != state.isShowXmlBoundMethodSqlInlay()
+            || panel.getDefaultMethodParseMode() != state.resolveDefaultMethodParseMode()
+            || panel.getDefaultMethodLogicDeleteMode() != state.resolveDefaultMethodLogicDeleteMode()
+            || !Objects.equals(panel.getDefaultLogicDeleteColumn(), state.getDefaultLogicDeleteColumn())
+            || !Objects.equals(panel.getDefaultLogicNotDeletedValue(), state.getDefaultLogicNotDeletedValue())
+            || !Objects.equals(panel.getDefaultLogicDeletedValue(), state.getDefaultLogicDeletedValue());
     }
 
     @Override
@@ -121,14 +141,33 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
         boolean showXmlDataSourceBar = panel.isShowMapperXmlDataSourceBar();
         boolean validateTagSql = panel.isValidateTagSqlSyntax();
         MybatisXDataSourceState state = MybatisXDataSourceState.getInstance();
+        boolean inlaySettingsChanged = panel.isShowAnnotationSqlInlay() != state.isShowAnnotationSqlInlay()
+            || panel.isShowDefaultMethodSqlInlay() != state.isShowDefaultMethodSqlInlay()
+            || panel.isShowXmlBoundMethodSqlInlay() != state.isShowXmlBoundMethodSqlInlay()
+            || panel.getDefaultMethodParseMode() != state.resolveDefaultMethodParseMode();
         state.setProviderMode(selected);
         state.setBindingScope(bindingScope);
         state.setSyncIdeaSqlResolutionScope(syncIdeaScope);
         state.setShowMapperXmlDataSourceBar(showXmlDataSourceBar);
         state.setValidateTagSqlSyntax(validateTagSql);
+        state.setShowAnnotationSqlInlay(panel.isShowAnnotationSqlInlay());
+        state.setShowDefaultMethodSqlInlay(panel.isShowDefaultMethodSqlInlay());
+        state.setShowXmlBoundMethodSqlInlay(panel.isShowXmlBoundMethodSqlInlay());
+        state.setDefaultMethodParseModeEnum(panel.getDefaultMethodParseMode());
+        state.setDefaultMethodLogicDeleteModeEnum(panel.getDefaultMethodLogicDeleteMode());
+        state.setDefaultLogicDeleteColumn(panel.getDefaultLogicDeleteColumn());
+        state.setDefaultLogicNotDeletedValue(panel.getDefaultLogicNotDeletedValue());
+        state.setDefaultLogicDeletedValue(panel.getDefaultLogicDeletedValue());
         sessionContext.setProviderModeDraft(selected);
         sessionContext.setValidateTagSqlSyntaxDraft(validateTagSql, this);
         state.notifyChanged();
+        if (inlaySettingsChanged) {
+            for (Project project : ProjectManager.getInstance().getOpenProjects()) {
+                if (!project.isDisposed()) {
+                    DaemonCodeAnalyzer.getInstance(project).restart();
+                }
+            }
+        }
     }
 
     @Override
@@ -143,6 +182,14 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
             panel.setSyncIdeaSqlResolutionScope(state.isSyncIdeaSqlResolutionScope());
             panel.setShowMapperXmlDataSourceBar(state.isShowMapperXmlDataSourceBar());
             panel.setValidateTagSqlSyntax(sessionContext.isValidateTagSqlSyntaxDraft());
+            panel.setShowAnnotationSqlInlay(state.isShowAnnotationSqlInlay());
+            panel.setShowDefaultMethodSqlInlay(state.isShowDefaultMethodSqlInlay());
+            panel.setShowXmlBoundMethodSqlInlay(state.isShowXmlBoundMethodSqlInlay());
+            panel.setDefaultMethodParseMode(state.resolveDefaultMethodParseMode());
+            panel.setDefaultMethodLogicDeleteMode(state.resolveDefaultMethodLogicDeleteMode());
+            panel.setDefaultLogicDeleteColumn(state.getDefaultLogicDeleteColumn());
+            panel.setDefaultLogicNotDeletedValue(state.getDefaultLogicNotDeletedValue());
+            panel.setDefaultLogicDeletedValue(state.getDefaultLogicDeletedValue());
         }
     }
 

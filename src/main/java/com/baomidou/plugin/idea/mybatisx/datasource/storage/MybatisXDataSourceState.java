@@ -4,6 +4,9 @@ import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceBindingScope
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DataSourceProviderMode;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.DbmsType;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.MybatisXDataSourceConfig;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.DefaultMethodParseMode;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.LogicDeleteConfig;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.LogicDeleteMode;
 import com.baomidou.plugin.idea.mybatisx.datasource.model.UrlParamEntry;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.components.PersistentStateComponent;
@@ -48,6 +51,14 @@ public final class MybatisXDataSourceState implements PersistentStateComponent<M
     private boolean validateTagSqlSyntax = true;
     private boolean showMapperXmlDataSourceBar = true;
     private boolean showInUltimateWhenDatabasePluginPresent = true;
+    private String defaultMethodLogicDeleteMode = LogicDeleteMode.AUTO.name();
+    private String defaultLogicDeleteColumn = LogicDeleteConfig.DEFAULT_COLUMN;
+    private String defaultLogicNotDeletedValue = LogicDeleteConfig.DEFAULT_NOT_DELETED;
+    private String defaultLogicDeletedValue = LogicDeleteConfig.DEFAULT_DELETED;
+    private String defaultMethodParseMode = DefaultMethodParseMode.LENIENT.name();
+    private boolean showAnnotationSqlInlay = true;
+    private boolean showDefaultMethodSqlInlay = true;
+    private boolean showXmlBoundMethodSqlInlay = true;
 
     @Transient
     private final transient List<Runnable> changeListeners = new CopyOnWriteArrayList<>();
@@ -284,6 +295,202 @@ public final class MybatisXDataSourceState implements PersistentStateComponent<M
 
     public void setShowInUltimateWhenDatabasePluginPresent(boolean showInUltimateWhenDatabasePluginPresent) {
         this.showInUltimateWhenDatabasePluginPresent = showInUltimateWhenDatabasePluginPresent;
+    }
+
+    public @NotNull String getDefaultMethodLogicDeleteMode() {
+        return defaultMethodLogicDeleteMode == null || defaultMethodLogicDeleteMode.isBlank()
+            ? LogicDeleteMode.AUTO.name()
+            : defaultMethodLogicDeleteMode;
+    }
+
+    public void setDefaultMethodLogicDeleteMode(@Nullable String mode) {
+        this.defaultMethodLogicDeleteMode = mode == null || mode.isBlank()
+            ? LogicDeleteMode.AUTO.name()
+            : mode.trim();
+    }
+
+    public @NotNull LogicDeleteMode resolveDefaultMethodLogicDeleteMode() {
+        return LogicDeleteMode.fromName(defaultMethodLogicDeleteMode);
+    }
+
+    public void setDefaultMethodLogicDeleteModeEnum(@NotNull LogicDeleteMode mode) {
+        this.defaultMethodLogicDeleteMode = mode.name();
+    }
+
+    public static @NotNull LogicDeleteMode resolveDefaultMethodLogicDeleteModeSafe() {
+        if (ApplicationManager.getApplication() == null) {
+            return LogicDeleteMode.AUTO;
+        }
+        try {
+            MybatisXDataSourceState state = getInstance();
+            return state == null ? LogicDeleteMode.AUTO : state.resolveDefaultMethodLogicDeleteMode();
+        } catch (RuntimeException ignored) {
+            return LogicDeleteMode.AUTO;
+        }
+    }
+
+    public @NotNull String getDefaultLogicDeleteColumn() {
+        return defaultLogicDeleteColumn == null || defaultLogicDeleteColumn.isBlank()
+            ? LogicDeleteConfig.DEFAULT_COLUMN
+            : defaultLogicDeleteColumn.trim();
+    }
+
+    public void setDefaultLogicDeleteColumn(@Nullable String column) {
+        this.defaultLogicDeleteColumn = column == null || column.isBlank()
+            ? LogicDeleteConfig.DEFAULT_COLUMN
+            : column.trim();
+    }
+
+    public static @NotNull String getDefaultLogicDeleteColumnSafe() {
+        if (ApplicationManager.getApplication() == null) {
+            return LogicDeleteConfig.DEFAULT_COLUMN;
+        }
+        try {
+            MybatisXDataSourceState state = getInstance();
+            return state == null ? LogicDeleteConfig.DEFAULT_COLUMN : state.getDefaultLogicDeleteColumn();
+        } catch (RuntimeException ignored) {
+            return LogicDeleteConfig.DEFAULT_COLUMN;
+        }
+    }
+
+    public @NotNull String getDefaultLogicNotDeletedValue() {
+        return defaultLogicNotDeletedValue == null || defaultLogicNotDeletedValue.isBlank()
+            ? LogicDeleteConfig.DEFAULT_NOT_DELETED
+            : defaultLogicNotDeletedValue.trim();
+    }
+
+    public void setDefaultLogicNotDeletedValue(@Nullable String value) {
+        this.defaultLogicNotDeletedValue = value == null || value.isBlank()
+            ? LogicDeleteConfig.DEFAULT_NOT_DELETED
+            : value.trim();
+    }
+
+    public static @NotNull String getDefaultLogicNotDeletedValueSafe() {
+        if (ApplicationManager.getApplication() == null) {
+            return LogicDeleteConfig.DEFAULT_NOT_DELETED;
+        }
+        try {
+            MybatisXDataSourceState state = getInstance();
+            return state == null ? LogicDeleteConfig.DEFAULT_NOT_DELETED : state.getDefaultLogicNotDeletedValue();
+        } catch (RuntimeException ignored) {
+            return LogicDeleteConfig.DEFAULT_NOT_DELETED;
+        }
+    }
+
+    public @NotNull String getDefaultLogicDeletedValue() {
+        return defaultLogicDeletedValue == null || defaultLogicDeletedValue.isBlank()
+            ? LogicDeleteConfig.DEFAULT_DELETED
+            : defaultLogicDeletedValue.trim();
+    }
+
+    public void setDefaultLogicDeletedValue(@Nullable String value) {
+        this.defaultLogicDeletedValue = value == null || value.isBlank()
+            ? LogicDeleteConfig.DEFAULT_DELETED
+            : value.trim();
+    }
+
+    public static @NotNull String getDefaultLogicDeletedValueSafe() {
+        if (ApplicationManager.getApplication() == null) {
+            return LogicDeleteConfig.DEFAULT_DELETED;
+        }
+        try {
+            MybatisXDataSourceState state = getInstance();
+            return state == null ? LogicDeleteConfig.DEFAULT_DELETED : state.getDefaultLogicDeletedValue();
+        } catch (RuntimeException ignored) {
+            return LogicDeleteConfig.DEFAULT_DELETED;
+        }
+    }
+
+    public @NotNull String getDefaultMethodParseMode() {
+        return defaultMethodParseMode == null || defaultMethodParseMode.isBlank()
+            ? DefaultMethodParseMode.LENIENT.name()
+            : defaultMethodParseMode;
+    }
+
+    public void setDefaultMethodParseMode(@Nullable String mode) {
+        this.defaultMethodParseMode = mode == null || mode.isBlank()
+            ? DefaultMethodParseMode.LENIENT.name()
+            : mode.trim();
+    }
+
+    public @NotNull DefaultMethodParseMode resolveDefaultMethodParseMode() {
+        return DefaultMethodParseMode.fromName(defaultMethodParseMode);
+    }
+
+    public void setDefaultMethodParseModeEnum(@NotNull DefaultMethodParseMode mode) {
+        this.defaultMethodParseMode = mode.name();
+    }
+
+    public static @NotNull DefaultMethodParseMode resolveDefaultMethodParseModeSafe() {
+        if (ApplicationManager.getApplication() == null) {
+            return DefaultMethodParseMode.LENIENT;
+        }
+        try {
+            MybatisXDataSourceState state = getInstance();
+            return state == null ? DefaultMethodParseMode.LENIENT : state.resolveDefaultMethodParseMode();
+        } catch (RuntimeException ignored) {
+            return DefaultMethodParseMode.LENIENT;
+        }
+    }
+
+    public boolean isShowAnnotationSqlInlay() {
+        return showAnnotationSqlInlay;
+    }
+
+    public void setShowAnnotationSqlInlay(boolean showAnnotationSqlInlay) {
+        this.showAnnotationSqlInlay = showAnnotationSqlInlay;
+    }
+
+    public static boolean isShowAnnotationSqlInlaySafe() {
+        if (ApplicationManager.getApplication() == null) {
+            return true;
+        }
+        try {
+            MybatisXDataSourceState state = getInstance();
+            return state == null || state.isShowAnnotationSqlInlay();
+        } catch (RuntimeException ignored) {
+            return true;
+        }
+    }
+
+    public boolean isShowDefaultMethodSqlInlay() {
+        return showDefaultMethodSqlInlay;
+    }
+
+    public void setShowDefaultMethodSqlInlay(boolean showDefaultMethodSqlInlay) {
+        this.showDefaultMethodSqlInlay = showDefaultMethodSqlInlay;
+    }
+
+    public static boolean isShowDefaultMethodSqlInlaySafe() {
+        if (ApplicationManager.getApplication() == null) {
+            return true;
+        }
+        try {
+            MybatisXDataSourceState state = getInstance();
+            return state == null || state.isShowDefaultMethodSqlInlay();
+        } catch (RuntimeException ignored) {
+            return true;
+        }
+    }
+
+    public boolean isShowXmlBoundMethodSqlInlay() {
+        return showXmlBoundMethodSqlInlay;
+    }
+
+    public void setShowXmlBoundMethodSqlInlay(boolean showXmlBoundMethodSqlInlay) {
+        this.showXmlBoundMethodSqlInlay = showXmlBoundMethodSqlInlay;
+    }
+
+    public static boolean isShowXmlBoundMethodSqlInlaySafe() {
+        if (ApplicationManager.getApplication() == null) {
+            return true;
+        }
+        try {
+            MybatisXDataSourceState state = getInstance();
+            return state == null || state.isShowXmlBoundMethodSqlInlay();
+        } catch (RuntimeException ignored) {
+            return true;
+        }
     }
 
     public void addChangeListener(@NotNull Runnable listener) {

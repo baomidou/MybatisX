@@ -38,7 +38,7 @@ public class ConvertXmlToSqlIntention implements IntentionAction, DumbAware {
         if (editor == null || file == null) {
             return false;
         }
-        return ConvertXmlToSqlAction.resolveTargetTag(project, editor, file) != null;
+        return ConvertXmlToSqlAction.resolveTarget(project, editor, file) != null;
     }
 
     @Override
@@ -58,12 +58,7 @@ public class ConvertXmlToSqlIntention implements IntentionAction, DumbAware {
         if (topFile == null) {
             return;
         }
-        XmlTag tag = PsiXmlStatementExtractor.findEnclosingStatementTag(topFile, topEditor.getCaretModel().getOffset());
-        if (tag == null) {
-            return;
-        }
-        SqlStatementSource source = PsiXmlStatementExtractor.extract(project, tag);
-        new ConvertXmlToSqlDialog(project, source, topFile.getVirtualFile()).show();
+        ConvertXmlToSqlAction.openTargetAtOffset(project, topFile, topEditor.getCaretModel().getOffset());
     }
 
     @Override
