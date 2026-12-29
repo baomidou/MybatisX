@@ -620,4 +620,64 @@ public class MybatisSqlReformatTest extends LightJavaCodeInsightFixtureTestCase 
             }
         }
     }
+
+    public void testReformatCodeActionHasTemplatePresentation() {
+        com.intellij.openapi.actionSystem.AnAction reformatAction =
+            com.intellij.openapi.actionSystem.ActionManager.getInstance()
+                .getAction(IdeActions.ACTION_EDITOR_REFORMAT);
+        assertTrue("ReformatCode should be overridden by MybatisReformatCodeAction",
+            reformatAction instanceof com.baomidou.plugin.idea.mybatisx.format.action.MybatisReformatCodeAction);
+
+        com.intellij.openapi.actionSystem.Presentation template = reformatAction.getTemplatePresentation();
+        assertNotNull("ReformatCode template text must not be null", template.getText());
+        assertFalse("ReformatCode template text must not be blank", template.getText().isBlank());
+        assertNotNull("ReformatCode template description must not be null", template.getDescription());
+        assertFalse("ReformatCode template description must not be blank", template.getDescription().isBlank());
+        assertNotNull("ReformatCode template icon must not be null", template.getIcon());
+
+        myFixture.configureByText("MenuCheckMapper.xml", """
+            <?xml version="1.0" encoding="UTF-8" ?>
+            <!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+            <mapper namespace="com.example.MenuCheckMapper">
+                <select id="selectOne">select 1</select>
+            </mapper>
+            """);
+
+        com.intellij.openapi.actionSystem.DataContext editorContext =
+            com.intellij.openapi.actionSystem.impl.SimpleDataContext.builder()
+                .add(com.intellij.openapi.actionSystem.CommonDataKeys.PROJECT, getProject())
+                .add(com.intellij.openapi.actionSystem.CommonDataKeys.EDITOR, myFixture.getEditor())
+                .build();
+        for (String place : new String[]{
+            com.intellij.openapi.actionSystem.ActionPlaces.MAIN_MENU,
+            com.intellij.openapi.actionSystem.ActionPlaces.EDITOR_POPUP
+        }) {
+            com.intellij.openapi.actionSystem.AnActionEvent event =
+                com.intellij.openapi.actionSystem.AnActionEvent.createFromAnAction(
+                    reformatAction, null, place, editorContext);
+            com.intellij.openapi.application.ApplicationManager.getApplication()
+                .runReadAction(() -> reformatAction.update(event));
+            assertTrue("ReformatCode must remain visible in " + place, event.getPresentation().isVisible());
+            assertNotNull("ReformatCode text must not be null in " + place, event.getPresentation().getText());
+            assertFalse("ReformatCode text must not be blank in " + place, event.getPresentation().getText().isBlank());
+        }
+
+        com.intellij.openapi.actionSystem.DataContext projectViewContext =
+            com.intellij.openapi.actionSystem.impl.SimpleDataContext.builder()
+                .add(com.intellij.openapi.actionSystem.CommonDataKeys.PROJECT, getProject())
+                .add(com.intellij.openapi.actionSystem.CommonDataKeys.VIRTUAL_FILE_ARRAY,
+                    new com.intellij.openapi.vfs.VirtualFile[]{myFixture.getFile().getVirtualFile()})
+                .build();
+        com.intellij.openapi.actionSystem.AnActionEvent projectViewEvent =
+            com.intellij.openapi.actionSystem.AnActionEvent.createFromAnAction(
+                reformatAction, null, com.intellij.openapi.actionSystem.ActionPlaces.PROJECT_VIEW_POPUP, projectViewContext);
+        com.intellij.openapi.application.ApplicationManager.getApplication()
+            .runReadAction(() -> reformatAction.update(projectViewEvent));
+        assertTrue("ReformatCode must remain visible in ProjectViewPopup",
+            projectViewEvent.getPresentation().isVisible());
+        assertNotNull("ReformatCode text must not be null in ProjectViewPopup",
+            projectViewEvent.getPresentation().getText());
+        assertFalse("ReformatCode text must not be blank in ProjectViewPopup",
+            projectViewEvent.getPresentation().getText().isBlank());
+    }
 }
