@@ -195,6 +195,48 @@ public final class SqlLanguageResolver {
     }
 
     /**
+     * Returns {@code true} when Java/Kotlin MyBatis statement annotations should inject
+     * {@link MyBatisXSqlLanguage#INSTANCE} (aligned with Mapper XML: active unless highlighting is
+     * {@code DISABLED} or IDEA's built-in MyBatis SQL injection is explicitly kept enabled in Ultimate
+     * {@code AUTO} mode).
+     */
+    public static boolean shouldInjectAnnotationFallbackSql(@Nullable Project project) {
+        return shouldInjectAnnotationFallbackSql(
+            getHighlightingMode(),
+            hasExternalSqlLanguage(),
+            IdeaBuiltInSqlInjectionManager.hasEnabledMybatisMapperSqlInjection(project)
+        );
+    }
+
+    public static boolean shouldInjectAnnotationFallbackSql(@NotNull SqlHighlightingMode mode,
+                                                            boolean hasExternalSqlLanguage,
+                                                            boolean ideaBuiltInMybatisInjectionEnabled) {
+        if (mode == SqlHighlightingMode.DISABLED) {
+            return false;
+        }
+        if (mode == SqlHighlightingMode.ALWAYS) {
+            return true;
+        }
+        return !hasExternalSqlLanguage || !ideaBuiltInMybatisInjectionEnabled;
+    }
+
+    /**
+     * Resolves the target SQL language for Java/Kotlin MyBatis statement annotations
+     * ({@code @Select/@Insert/@Update/@Delete}), preferring {@link MyBatisXSqlLanguage#INSTANCE}
+     * consistently with Mapper XML so MyBatisX drives highlighting, completion, and validation cleanly.
+     */
+    public static @Nullable Language resolveTargetAnnotationSqlLanguage(@Nullable Project project) {
+        SqlHighlightingMode mode = getHighlightingMode();
+        if (mode == SqlHighlightingMode.DISABLED) {
+            return null;
+        }
+        if (shouldInjectAnnotationFallbackSql(project)) {
+            return MyBatisXSqlLanguage.INSTANCE;
+        }
+        return resolveTargetSqlLanguage();
+    }
+
+    /**
      * Returns {@code true} when {@link MyBatisXSqlLanguage#INSTANCE} should be injected inside
      * Mapper XML statement tags ({@code ALWAYS}, no external SQL plugin, or IDEA's built-in
      * MyBatis/iBatis XML SQL injection rules are explicitly disabled).

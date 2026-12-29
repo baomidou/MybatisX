@@ -9,6 +9,7 @@ import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -46,6 +47,11 @@ public final class CompositeSqlExecutionBridge implements SqlExecutionBridge, Di
 
     private @Nullable IdeDatabaseSqlExecutionBridge ideBridge() {
         return IdeDatabaseSqlExecutionBridge.getInstance(project);
+    }
+
+    @TestOnly
+    public @NotNull com.baomidou.plugin.idea.mybatisx.datasource.exec.StandaloneMetadataCache getStandaloneMetadataCacheForTest() {
+        return standaloneBridge.getMetadataCache();
     }
 
     public static boolean isStandaloneId(@Nullable String dataSourceId) {

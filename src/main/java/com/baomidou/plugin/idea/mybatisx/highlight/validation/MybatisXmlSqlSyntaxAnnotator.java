@@ -152,7 +152,7 @@ public class MybatisXmlSqlSyntaxAnnotator implements Annotator, DumbAware {
         return mode != DataSourceProviderMode.NONE;
     }
 
-    private static boolean isMapperTagSqlValidationEnabled() {
+    public static boolean isMapperTagSqlValidationEnabled() {
         if (!MybatisXDataSourceState.isValidateTagSqlSyntaxSafe()) {
             return false;
         }
@@ -179,7 +179,7 @@ public class MybatisXmlSqlSyntaxAnnotator implements Annotator, DumbAware {
             .create();
     }
 
-    private static @NotNull String formatSchemaIssue(@NotNull SqlSchemaIssue issue) {
+    public static @NotNull String formatSchemaIssue(@NotNull SqlSchemaIssue issue) {
         String base = switch (issue.kind()) {
             case UNKNOWN_TABLE -> {
                 String fullName = (issue.qualifier() != null && !issue.qualifier().isBlank())

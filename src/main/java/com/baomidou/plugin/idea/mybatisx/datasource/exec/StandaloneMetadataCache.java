@@ -18,6 +18,7 @@ import com.intellij.openapi.diagnostic.Logger;
 import com.intellij.openapi.project.Project;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.TestOnly;
 
 import java.sql.Connection;
 import java.sql.DatabaseMetaData;
@@ -384,6 +385,29 @@ public final class StandaloneMetadataCache {
     public void invalidateAll() {
         cache.clear();
         detectedVersions.clear();
+    }
+
+    @TestOnly
+    public void putSnapshotForTest(@NotNull String rawDataSourceId,
+                                   @NotNull List<SchemaDescriptor> schemas,
+                                   @NotNull Map<String, List<TableDescriptor>> tablesBySchema,
+                                   @NotNull Map<String, List<ColumnDescriptor>> columnsBySchemaAndTable,
+                                   @Nullable String databaseVersion) {
+        Map<String, List<TableDescriptor>> normTables = new LinkedHashMap<>();
+        Set<String> introspected = new LinkedHashSet<>();
+        for (Map.Entry<String, List<TableDescriptor>> e : tablesBySchema.entrySet()) {
+            String key = normalizeSchemaKey(e.getKey());
+            normTables.put(key, List.copyOf(e.getValue()));
+            introspected.add(key);
+        }
+        Map<String, List<ColumnDescriptor>> normCols = new LinkedHashMap<>();
+        for (Map.Entry<String, List<ColumnDescriptor>> e : columnsBySchemaAndTable.entrySet()) {
+            normCols.put(e.getKey().toLowerCase(Locale.ROOT), List.copyOf(e.getValue()));
+        }
+        cache.put(
+            rawDataSourceId,
+            new DsMetadataSnapshot(schemas, normTables, normCols, Map.of(), introspected, databaseVersion)
+        );
     }
 
     /**

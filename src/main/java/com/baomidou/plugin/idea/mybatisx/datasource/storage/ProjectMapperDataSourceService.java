@@ -9,6 +9,7 @@ import com.baomidou.plugin.idea.mybatisx.format.dialect.SqlKeywordVersionRegistr
 import com.baomidou.plugin.idea.mybatisx.highlight.SqlLanguageResolver;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSchemaMetadata;
 import com.baomidou.plugin.idea.mybatisx.setting.MybatisXSettings;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperAnnotationSqlSupport;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.CompositeSqlExecutionBridge;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.SqlResolutionSyncState;
@@ -16,17 +17,22 @@ import com.intellij.codeInsight.daemon.DaemonCodeAnalyzer;
 import com.intellij.openapi.Disposable;
 import com.intellij.openapi.application.ApplicationManager;
 import com.intellij.openapi.application.ModalityState;
+import com.intellij.openapi.application.ReadAction;
 import com.intellij.openapi.components.PersistentStateComponent;
 import com.intellij.openapi.components.State;
 import com.intellij.openapi.components.Storage;
 import com.intellij.openapi.components.StoragePathMacros;
 import com.intellij.openapi.editor.EditorFactory;
+import com.intellij.openapi.fileEditor.FileEditor;
 import com.intellij.openapi.project.Project;
 import com.intellij.openapi.vfs.VirtualFile;
+import com.intellij.psi.PsiFile;
+import com.intellij.psi.PsiManager;
 import com.intellij.ui.EditorNotifications;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -114,6 +120,7 @@ public final class ProjectMapperDataSourceService
     private State state = new State();
     private final Set<String> autoSyncedKeys = Collections.newSetFromMap(new ConcurrentHashMap<>());
     private final Set<String> autoSyncedIdeaScopeKeys = Collections.newSetFromMap(new ConcurrentHashMap<>());
+    private final Map<String, Boolean> annotationBannerPresence = new ConcurrentHashMap<>();
     private final Runnable globalDataSourceListener;
     private final Runnable languageChangeListener;
 
@@ -131,6 +138,45 @@ public final class ProjectMapperDataSourceService
         }
         try {
             MybatisXSettings.getInstance().addLanguageChangeListener(languageChangeListener);
+        } catch (Throwable ignored) {
+        }
+        subscribeAnnotationBannerRefresh(project);
+    }
+
+    private void subscribeAnnotationBannerRefresh(@NotNull Project project) {
+        try {
+            project.getMessageBus().connect(this).subscribe(
+                DaemonCodeAnalyzer.DAEMON_EVENT_TOPIC,
+                new DaemonCodeAnalyzer.DaemonListener() {
+                    @Override
+                    public void daemonFinished(@NotNull Collection<? extends FileEditor> fileEditors) {
+                        if (project.isDisposed()) {
+                            return;
+                        }
+                        for (FileEditor fileEditor : fileEditors) {
+                            VirtualFile vf = fileEditor.getFile();
+                            if (!MapperAnnotationSqlSupport.isSupportedCodeFile(vf)) {
+                                continue;
+                            }
+                            boolean hasAnn = ReadAction.compute(() -> {
+                                if (project.isDisposed() || !vf.isValid()) {
+                                    return false;
+                                }
+                                PsiFile psiFile = PsiManager.getInstance(project).findFile(vf);
+                                return MapperAnnotationSqlSupport.hasStatementAnnotation(psiFile);
+                            });
+                            String key = normalizeFileKey(vf.getPath());
+                            if (key == null) {
+                                continue;
+                            }
+                            Boolean prev = annotationBannerPresence.put(key, hasAnn);
+                            if (prev != null && prev != hasAnn) {
+                                EditorNotifications.getInstance(project).updateNotifications(vf);
+                            }
+                        }
+                    }
+                }
+            );
         } catch (Throwable ignored) {
         }
     }
@@ -858,5 +904,6 @@ public final class ProjectMapperDataSourceService
         }
         autoSyncedKeys.clear();
         autoSyncedIdeaScopeKeys.clear();
+        annotationBannerPresence.clear();
     }
 }

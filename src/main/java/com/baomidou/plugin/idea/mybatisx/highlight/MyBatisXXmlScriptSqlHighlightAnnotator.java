@@ -38,7 +38,7 @@ public class MyBatisXXmlScriptSqlHighlightAnnotator implements Annotator, DumbAw
         if (!(element instanceof XmlText xmlText)) {
             return;
         }
-        if (!SqlLanguageResolver.shouldInjectFallbackSql(xmlText.getProject())) {
+        if (!SqlLanguageResolver.shouldInjectAnnotationFallbackSql(xmlText.getProject())) {
             return;
         }
         PsiFile containingFile = xmlText.getContainingFile();
@@ -62,7 +62,8 @@ public class MyBatisXXmlScriptSqlHighlightAnnotator implements Annotator, DumbAw
         PsiFile topFile = InjectedLanguageManager.getInstance(xmlText.getProject()).getTopLevelFile(containingFile);
         VirtualFile topVFile = topFile != null ? topFile.getVirtualFile() : null;
         String topPath = topVFile != null ? topVFile.getPath() : null;
-        SqlDialect dialect = SqlLanguageResolver.resolveDialectForContext(xmlText.getProject(), topPath, null);
+        String statementId = MapperXmlSqlInjector.findEnclosingStatementId(xmlText);
+        SqlDialect dialect = SqlLanguageResolver.resolveDialectForContext(xmlText.getProject(), topPath, statementId);
 
         for (TextRange relRange : ranges) {
             int segStart = Math.max(0, relRange.getStartOffset());

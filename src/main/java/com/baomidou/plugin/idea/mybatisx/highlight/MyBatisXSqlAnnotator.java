@@ -6,6 +6,7 @@ import com.baomidou.plugin.idea.mybatisx.format.lexer.SqlLexer.TokenSpan;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSyntaxError;
 import com.baomidou.plugin.idea.mybatisx.highlight.validation.SqlSyntaxValidator;
 import com.baomidou.plugin.idea.mybatisx.injection.MapperXmlSqlInjector;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperAnnotationSqlSupport;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.SqlPreviewCompletionContext;
 import com.intellij.lang.annotation.AnnotationHolder;
 import com.intellij.lang.annotation.Annotator;
@@ -53,6 +54,9 @@ public class MyBatisXSqlAnnotator implements Annotator, DumbAware {
             VirtualFile hostVFile = topFile != null ? topFile.getVirtualFile() : null;
             String filePath = hostVFile != null ? hostVFile.getPath() : null;
             String statementId = host != null ? MapperXmlSqlInjector.findEnclosingStatementId(host) : null;
+            if (statementId == null && host != null) {
+                statementId = MapperAnnotationSqlSupport.findEnclosingStatementId(host);
+            }
             SqlDialect dialect = SqlLanguageResolver.resolveDialectForContext(project, filePath, statementId);
             annotateSqlTokens(text, dialect, holder);
             return;
