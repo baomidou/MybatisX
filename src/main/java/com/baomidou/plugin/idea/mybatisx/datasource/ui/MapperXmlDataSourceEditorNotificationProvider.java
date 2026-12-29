@@ -13,6 +13,7 @@ import com.baomidou.plugin.idea.mybatisx.injection.IdeaBuiltInSqlInjectionManage
 import com.baomidou.plugin.idea.mybatisx.setting.DataSourceQueryConfigurable;
 import com.baomidou.plugin.idea.mybatisx.setting.SettingsSessionContext;
 import com.baomidou.plugin.idea.mybatisx.setting.SqlHighlightingConfigurable;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.completion.MapperAnnotationSqlSupport;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.DataSourceDescriptor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.db.SqlExecutionBridge.SchemaDescriptor;
@@ -87,6 +88,7 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
         @NotNull DataSourceProviderMode mode,
         @NotNull DataSourceBindingScope bindingScope,
         @NotNull VirtualFile file,
+        boolean isAnnotationFile,
         @Nullable String activeStatementId,
         @Nullable DataSourceBindingScope bindingSourceScope,
         boolean databasePluginAvailable,
@@ -110,17 +112,21 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
         if (project.isDisposed() || !file.isValid() || file.isDirectory()) {
             return fileEditor -> null;
         }
-        if (!"xml".equalsIgnoreCase(file.getExtension())) {
+        boolean isXmlFile = "xml".equalsIgnoreCase(file.getExtension());
+        boolean isAnnotationFile = !isXmlFile && MapperAnnotationSqlSupport.isSupportedCodeFile(file);
+        if (!isXmlFile && !isAnnotationFile) {
             return fileEditor -> null;
         }
-        boolean isMapperXml = ReadAction.compute(() -> {
+        boolean supported = ReadAction.compute(() -> {
             if (project.isDisposed()) {
                 return false;
             }
             PsiFile psiFile = PsiManager.getInstance(project).findFile(file);
-            return DomUtils.isMybatisFile(psiFile);
+            return isXmlFile
+                ? DomUtils.isMybatisFile(psiFile)
+                : MapperAnnotationSqlSupport.hasStatementAnnotation(psiFile);
         });
-        if (!isMapperXml) {
+        if (!supported) {
             return fileEditor -> null;
         }
 
@@ -170,7 +176,8 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
                 loadedTableCount = ReadAction.compute(() -> bridge.getLoadedTableCount(dsId, effectiveSchemaKey));
             }
 
-            boolean ideaBuiltInSqlInjectionEnabled = IdeaBuiltInSqlInjectionManager.hasEnabledMybatisMapperSqlInjection(project);
+            boolean ideaBuiltInSqlInjectionEnabled = !isAnnotationFile
+                && IdeaBuiltInSqlInjectionManager.hasEnabledMybatisMapperSqlInjection(project);
             ResolvedDialectInfo dialectInfo = selectedDs != null
                 ? service.resolveEffectiveDialectInfo(file.getPath(), activeStatementId)
                 : null;
@@ -179,6 +186,7 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
                 mode,
                 bindingScope,
                 file,
+                isAnnotationFile,
                 activeStatementId,
                 sourceScope,
                 dbAvailable,
@@ -236,6 +244,9 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
             PsiFile psiFile = PsiManager.getInstance(project).findFile(file);
             if (psiFile == null) {
                 return null;
+            }
+            if (!"xml".equalsIgnoreCase(file.getExtension())) {
+                return MapperAnnotationSqlSupport.resolveStatementIdAtOffset(psiFile, offset);
             }
             int safeOffset = Math.max(0, Math.min(offset, Math.max(0, psiFile.getTextLength() - 1)));
             PsiElement leaf = psiFile.findElementAt(safeOffset);
@@ -508,18 +519,29 @@ public final class MapperXmlDataSourceEditorNotificationProvider implements Edit
     private static @NotNull String buildScopeBadgeText(@NotNull BannerSnapshot snapshot) {
         return switch (snapshot.bindingScope()) {
             case PROJECT -> MybatisXBundle.message("xmlDataSource.scope.project");
-            case XML_FILE -> MybatisXBundle.message("xmlDataSource.scope.xmlFile");
+            case XML_FILE -> MybatisXBundle.message(
+                snapshot.isAnnotationFile() ? "xmlDataSource.scope.codeFile" : "xmlDataSource.scope.xmlFile"
+            );
             case TAG -> snapshot.activeStatementId() != null
-                ? MybatisXBundle.message("xmlDataSource.scope.tag", snapshot.activeStatementId())
-                : MybatisXBundle.message("xmlDataSource.scope.xmlFile");
+                ? MybatisXBundle.message(
+                    snapshot.isAnnotationFile() ? "xmlDataSource.scope.method" : "xmlDataSource.scope.tag",
+                    snapshot.activeStatementId()
+                )
+                : MybatisXBundle.message(
+                    snapshot.isAnnotationFile() ? "xmlDataSource.scope.codeFile" : "xmlDataSource.scope.xmlFile"
+                );
         };
     }
 
     private static @NotNull String buildScopeTooltip(@NotNull BannerSnapshot snapshot) {
         String base = switch (snapshot.bindingScope()) {
             case PROJECT -> MybatisXBundle.message("xmlDataSource.bar.sharedProjectTooltip");
-            case XML_FILE -> MybatisXBundle.message("xmlDataSource.bar.xmlFileScopeTooltip");
-            case TAG -> MybatisXBundle.message("xmlDataSource.bar.tagScopeTooltip");
+            case XML_FILE -> MybatisXBundle.message(
+                snapshot.isAnnotationFile() ? "xmlDataSource.bar.codeFileScopeTooltip" : "xmlDataSource.bar.xmlFileScopeTooltip"
+            );
+            case TAG -> MybatisXBundle.message(
+                snapshot.isAnnotationFile() ? "xmlDataSource.bar.methodScopeTooltip" : "xmlDataSource.bar.tagScopeTooltip"
+            );
         };
         if (snapshot.bindingSourceScope() != null && snapshot.bindingSourceScope() != snapshot.bindingScope()) {
             String inheritedFrom = MybatisXBundle.message(snapshot.bindingSourceScope().getBundleKey());
