@@ -23,7 +23,7 @@
         DELETE
         FROM t_blog
         WHERE id = #{id,jdbcType=NUMERIC}
-            AND age > #{age,jdbcType=NUMERIC}
+            AND age &gt; #{age,jdbcType=NUMERIC}
     </delete>
     <delete id="delByIdIn">
         DELETE FROM t_blog
@@ -74,11 +74,11 @@
     </delete>
     <delete id="delByIdGreaterThan">
         DELETE FROM t_blog
-        WHERE id > #{id,jdbcType=NUMERIC}
+        WHERE id &gt; #{id,jdbcType=NUMERIC}
     </delete>
     <delete id="delByIdGreaterThanEqual">
         DELETE FROM t_blog
-        WHERE id >= #{id,jdbcType=NUMERIC}
+        WHERE id &gt;= #{id,jdbcType=NUMERIC}
     </delete>
 
     <delete id="deleteAll">
