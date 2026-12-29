@@ -231,19 +231,26 @@ public class OgnlUtils {
         return null;
     }
 
+    private static final ThreadLocal<Set<XmlAttributeValue>> RESOLVING_VAR_TYPES = new ThreadLocal<>();
+
     /**
      * Collects enclosing {@code <foreach>} tags visible at the given PSI context, ordered from innermost to outermost.
+     * Excludes the {@code <foreach>} tag whose attribute contains {@code context}, since its {@code item}/{@code index}
+     * variables are only visible inside the tag body.
      */
     @NotNull
     public static List<XmlTag> findVisibleForeachTags(@NotNull PsiElement context) {
         List<XmlTag> result = new ArrayList<>();
-        PsiElement current = resolveXmlScopeContext(context);
+        PsiElement xmlContext = resolveXmlScopeContext(context);
+        XmlAttribute enclosingAttr = PsiTreeUtil.getParentOfType(xmlContext, XmlAttribute.class, false);
+        XmlTag skipTag = enclosingAttr != null ? enclosingAttr.getParent() : null;
+        PsiElement current = xmlContext;
         while (current != null) {
             if (current instanceof XmlTag tag) {
                 if ("mapper".equals(tag.getName())) {
                     break;
                 }
-                if ("foreach".equals(tag.getName())) {
+                if ("foreach".equals(tag.getName()) && tag != skipTag) {
                     result.add(tag);
                 }
             }
@@ -740,13 +747,29 @@ public class OgnlUtils {
         XmlTag tag = attribute.getParent();
         if (tag == null) return null;
 
-        if ("foreach".equals(tag.getName())) {
-            return getForeachVariableType(attributeValue, tag, attribute.getName());
+        Set<XmlAttributeValue> resolving = RESOLVING_VAR_TYPES.get();
+        boolean owner = resolving == null;
+        if (owner) {
+            resolving = new HashSet<>();
+            RESOLVING_VAR_TYPES.set(resolving);
         }
-        if ("bind".equals(tag.getName()) && "name".equals(attribute.getName())) {
-            return getBindVariableType(attributeValue, tag);
+        if (!resolving.add(attributeValue)) {
+            return null;
         }
-        return null;
+        try {
+            if ("foreach".equals(tag.getName())) {
+                return getForeachVariableType(attributeValue, tag, attribute.getName());
+            }
+            if ("bind".equals(tag.getName()) && "name".equals(attribute.getName())) {
+                return getBindVariableType(attributeValue, tag);
+            }
+            return null;
+        } finally {
+            resolving.remove(attributeValue);
+            if (owner) {
+                RESOLVING_VAR_TYPES.remove();
+            }
+        }
     }
 
     @Nullable
