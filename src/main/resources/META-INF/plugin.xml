@@ -215,6 +215,15 @@
                          groupName="Mybatis"
                          hasStaticDescription="true"
                          implementationClass="com.baomidou.plugin.idea.mybatisx.inspection.MapperAnnotationParameterInspection"/>
+        <localInspection language="JAVA" shortName="MybatisXMapperAnnotationTextBlockInspection"
+                         enabledByDefault="true"
+                         level="WEAK WARNING"
+                         id="baomidou.MybatisMapperAnnotationTextBlockInspection"
+                         bundle="messages.MybatisXBundle"
+                         key="mapperAnnotation.inspection.textBlock.displayName"
+                         groupName="Mybatis"
+                         hasStaticDescription="true"
+                         implementationClass="com.baomidou.plugin.idea.mybatisx.inspection.MapperAnnotationTextBlockInspection"/>
         <localInspection language="XML" shortName="MybatisXMapperXmlDateParamInspection"
                          enabledByDefault="true"
                          level="WARNING"
