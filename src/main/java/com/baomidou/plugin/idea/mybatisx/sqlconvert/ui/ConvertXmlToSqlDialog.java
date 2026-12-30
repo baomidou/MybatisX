@@ -1251,9 +1251,11 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
         try {
             if (sqlEditor != null && !sqlEditor.isDisposed()) {
                 String normalized = StringUtilRt.convertLineSeparators(sql);
-                ApplicationManager.getApplication().runWriteAction(() -> sqlEditor.getDocument().setText(normalized));
-                sqlEditor.getCaretModel().moveToOffset(0);
-                sqlEditor.getScrollingModel().scrollToCaret(ScrollType.RELATIVE);
+                ApplicationManager.getApplication().runWriteAction(() -> {
+                    sqlEditor.getDocument().setText(normalized);
+                    sqlEditor.getCaretModel().moveToOffset(0);
+                    sqlEditor.getScrollingModel().scrollToCaret(ScrollType.RELATIVE);
+                });
             } else if (fallbackSqlArea != null) {
                 fallbackSqlArea.setText(sql);
                 fallbackSqlArea.setCaretPosition(0);
