@@ -434,10 +434,24 @@ public final class DataExtractorRegistry {
         return out;
     }
 
+    public static @NotNull ExtractorDescriptor createDtoExtractor() {
+        return new ExtractorDescriptor(
+            ExtractorDescriptor.ID_BUILTIN_DTO,
+            MybatisXBundle.message("sqlConvert.extractor.builtin.dto"),
+            ExtractorDescriptor.Kind.BUILTIN_DTO,
+            ExtractorDescriptor.Source.BUILTIN,
+            null,
+            null,
+            true,
+            null
+        );
+    }
+
     public static @NotNull List<ExtractorDescriptor> listAllExtractors() {
         List<ExtractorDescriptor> all = new ArrayList<>();
         all.addAll(listCsvExtractors());
         all.addAll(listScriptExtractors());
+        all.add(createDtoExtractor());
         return all;
     }
 

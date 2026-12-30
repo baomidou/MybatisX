@@ -2897,6 +2897,10 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
             return;
         }
         ExtractorDescriptor extractor = extractorSelectorButton.getActiveExtractor();
+        if (extractor.isInteractiveDto()) {
+            copySelectedResultAsDto(selection);
+            return;
+        }
         if (!extractor.available()) {
             String reason = extractor.unavailableReason() != null
                 ? extractor.unavailableReason()
@@ -2957,6 +2961,37 @@ public final class ConvertXmlToSqlDialog extends DialogWrapper {
                 MybatisXBundle.message("sqlConvert.extractor.menuTitle")
             );
         }
+    }
+
+    private void copySelectedResultAsDto(@NotNull ResultSelectionData selection) {
+        Map<String, Map<String, String>> commentsSnapshot;
+        synchronized (cachedTableComments) {
+            commentsSnapshot = new LinkedHashMap<>();
+            for (Map.Entry<String, Map<String, String>> entry : cachedTableComments.entrySet()) {
+                commentsSnapshot.put(entry.getKey(), new LinkedHashMap<>(entry.getValue()));
+            }
+        }
+        DtoCopyDialog dialog = new DtoCopyDialog(
+            project,
+            selection,
+            source.getStatementId(),
+            sourceFile,
+            commentsSnapshot
+        );
+        if (!dialog.showAndGet()) {
+            return;
+        }
+        String code = dialog.getGeneratedInstantiationCode();
+        if (code.isBlank()) {
+            return;
+        }
+        CopyPasteManager.getInstance().setContents(new StringSelection(code));
+        showFeedbackMessage(MybatisXBundle.message(
+            "sqlConvert.feedback.copiedExtracted",
+            "DTO (" + dialog.getTargetClassName() + ")",
+            selection.getRowCount(),
+            selection.getColumnCount()
+        ), SUCCESS_FG);
     }
 
     private void showFeedbackMessage(@NotNull String text) {

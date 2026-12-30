@@ -36,6 +36,7 @@ public final class DataExtractorEngine {
             case BUILTIN_XML -> BuiltInResultFormatters.formatXml(selection);
             case BUILTIN_PRETTY -> BuiltInResultFormatters.formatPretty(selection);
             case BUILTIN_ONE_ROW -> BuiltInResultFormatters.formatOneRow(selection);
+            case BUILTIN_DTO -> "";
             case CSV_FORMAT -> {
                 CsvFormatSpec spec = extractor.csvFormat() != null
                     ? extractor.csvFormat()

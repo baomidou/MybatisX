@@ -29,6 +29,7 @@ public record ExtractorDescriptor(
     public static final String ID_BUILTIN_XML = "builtin:xml";
     public static final String ID_BUILTIN_PRETTY = "builtin:pretty";
     public static final String ID_BUILTIN_ONE_ROW = "builtin:one_row";
+    public static final String ID_BUILTIN_DTO = "builtin:dto";
 
     public enum Kind {
         BUILTIN_SQL_INSERT,
@@ -42,6 +43,7 @@ public record ExtractorDescriptor(
         BUILTIN_XML,
         BUILTIN_PRETTY,
         BUILTIN_ONE_ROW,
+        BUILTIN_DTO,
         CSV_FORMAT,
         GROOVY_SCRIPT,
         JS_SCRIPT
@@ -67,6 +69,10 @@ public record ExtractorDescriptor(
 
     public boolean isCsv() {
         return kind == Kind.CSV_FORMAT;
+    }
+
+    public boolean isInteractiveDto() {
+        return kind == Kind.BUILTIN_DTO;
     }
 
     public @Nullable BundledExtractorCatalog.BundledExtractorEntry bundledEntry() {

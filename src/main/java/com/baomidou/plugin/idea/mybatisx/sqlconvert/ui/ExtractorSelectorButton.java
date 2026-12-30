@@ -203,6 +203,7 @@ public class ExtractorSelectorButton extends JButton {
                 group.add(buildExtractorAction(d));
             }
         }
+        group.add(buildExtractorAction(DataExtractorRegistry.createDtoExtractor()));
 
         if (includeActions) {
             group.add(UiActions.action(
