@@ -4,31 +4,67 @@
     <vendor email="jobob@qq.com" url="https://gitee.com/baomidou/MybatisX">MybatisX</vendor>
 
     <description><![CDATA[
-          MybatisX plugin
-          Features:
-       <ul>
-          <li>mapper and xml can jump back and forth</li>
-          <li>mybatis.xml,mapper.xml prompt</li>
-          <li>mapper and xml support auto prompt like jpa (reference  MybatisCodeHelperPro)</li>
-          <li>integrate mybatis generator Gui (copy from free mybatis plugin)</li>
+      <p><b>MyBatisX</b> — 辅助 IntelliJ IDEA 快速开发 MyBatis / MyBatis-Plus 的效率插件。</p>
+
+      <h3>核心功能与使用方式</h3>
+      <ul>
+          <li><b>双向跳转与代码生成</b>：点击编辑器行号槽小鸟图标在 Mapper 接口与 XML 间来回跳转；在 Mapper 接口中输入 SmartJPA 方法名或按 <code>Alt+Enter</code> 生成方法、<code>@Param</code> 与 XML；支持参数与 <code>#{}</code>/<code>${}</code>/<code>&lt;if test&gt;</code> 双向跳转（<code>Ctrl+B</code> / <code>Ctrl+Click</code>），以及 GUI 代码生成。</li>
+          <li><b>运行与转换 SQL</b>：在 Mapper XML 语句标签或 Java/Kotlin Mapper 方法上方点击行内「运行 SQL」，或使用快捷键 <code>Ctrl+Alt+Shift+Q</code>（macOS：<code>Cmd+Alt+Shift+Q</code>）将动态 SQL 转换为可执行 SQL、执行查询并导出 Excel/CSV。</li>
+          <li><b>SQL 格式化与注解重构</b>：使用 <code>Ctrl+Alt+L</code>（macOS：<code>Cmd+Alt+L</code>）或右键 <code>Format SQL (MyBatisX)</code> 格式化 SQL 与 Mapper XML，支持项目级 <code>.sqlformat</code> 合并覆盖全局配置；模块 JDK &gt; 17 时可通过行内提示或 <code>Alt+Enter</code> 一键将注解 SQL 转为文本块（Text Block）。</li>
+          <li><b>数据源与个性化设置</b>：打开 <code>Settings/Preferences -&gt; Tools -&gt; MybatisX</code>，配置界面中英文切换、独立数据源（支持 SSH 隧道与 Navicat/DBeaver 导入导出）、SQL 方言与着色校验、智能补全规则及 Excel 导出选项。</li>
       </ul>
 
-      wechat: wx153666 join the group of mybatisx
+      <h3>近期版本更新（最新 3 个版本）</h3>
+      <h4>2.1.0</h4>
+      <ul>
+          <li>支持在 Java/Kotlin Mapper 方法上方行内直接运行 SQL（涵盖注解 SQL、<code>default</code> Wrapper 与绑定 XML 方法）。</li>
+          <li>统一 Java/Kotlin 注解 SQL 的补全、自动触发、高亮、语法校验与顶部数据源状态栏联动（支持文件/方法作用域）。</li>
+          <li><code>#{}</code> / <code>${}</code> 占位符补全选中后自动补齐收尾大括号，并支持回车/Tab 跳出大括号。</li>
+          <li>支持注解 SQL 行内一键转换为文本块（Text Block）及整文件/文件夹批量转换。</li>
+          <li>SQL 转换支持 Lombok Builder、同类实体构造辅助方法内联解析及静态工厂/值对象常量求值；修复定时重生成 SQL 时的读锁异常。</li>
+      </ul>
+      <h4>2.0.2</h4>
+      <ul>
+          <li>新增模块 JDK &gt; 17 时 MyBatis 注解 SQL 转换为文本块（Text Block）的检查与快速修复。</li>
+          <li>修复 IntelliJ 2026.x 兼容性问题与 Kotlin 兼容声明告警，移除内部 API 调用以通过插件市场校验。</li>
+          <li>修复 <code>foreach</code> 变量解析自递归 <code>StackOverflowError</code>、数组注解 <code>&lt;script&gt;</code> 注入异常及 <code>ReformatCode</code> 菜单文案/图标缺失。</li>
+          <li>优化 Mapper 形参跳转与 Find Usages，屏蔽 <code>@param</code> 注释并去重 XML 引用；默认隐藏自定义 SQL 方言与校验规则配置区。</li>
+      </ul>
+      <h4>2.0.0</h4>
+      <ul>
+          <li>新增独立数据源管理（SSH 隧道、动态 JDBC 驱动），支持 Navicat（<code>.ncx</code>）/ DBeaver 导入导出及与 DataGrip 三级作用域融合。</li>
+          <li>增强 Mapper XML 转 SQL 弹窗与查询结果体系（DataGrip 风格表格、内置 Groovy 提取器、分页 <code>LIMIT</code> 联动、Excel 导出与字段注释溯源）。</li>
+          <li>重构多级分组设置树，支持外部 Druid 动态加载、声明式 SQL 校验规则引擎及按数据库版本高亮关键字。</li>
+          <li>增强智能补全与校验（派生表/CTE 列补全、<code>resultType</code> 推断、<code>&lt;foreach&gt;</code>/动态标签补全、日期参数粒度推演、OGNL 与参数校验）。</li>
+          <li>优化 Mapper/XML 增量索引跳转性能，支持参数与字段到 XML <code>#{}</code>/<code>${}</code> 及动态标签的双向跳转。</li>
+      </ul>
+
+      <p>文档与反馈：<a href="https://baomidou.com/guides/mybatis-x/">使用文档</a> · 微信交流群：<code>wx153666</code>（备注 mybatisX）</p>
       ]]>
     </description>
 
     <change-notes><![CDATA[
-      <h4>1.4.8</h4>
+      <h4>2.1.0</h4>
       <ul>
-          <li>change style of generate code by templates</li>
-          <li>fixed some bugs</li>
+          <li>支持在 Java/Kotlin Mapper 方法上方行内直接运行 SQL（注解 SQL、<code>default</code> Wrapper 与绑定 XML 方法）。</li>
+          <li>统一 Java/Kotlin 注解 SQL 的补全、自动触发、高亮、语法校验与顶部数据源状态栏联动。</li>
+          <li><code>#{}</code> / <code>${}</code> 占位符补全选中后自动补齐收尾大括号，支持回车/Tab 跳出大括号。</li>
+          <li>支持注解 SQL 行内一键转换文本块及整文件/文件夹批量转换。</li>
+          <li>支持 Lombok Builder 与静态工厂/值对象常量求值；修复定时重生成 SQL 时的读锁异常。</li>
       </ul>
-       <h4>1.3.6</h4>
+      <h4>2.0.2</h4>
       <ul>
-          <li>fixed some bugs</li>
-          <li>fixed advance tip for jpa</li>
-          <li>fixed xml generate for multi module</li>
-          <li>fixed alias scan for springboot</li>
+          <li>新增模块 JDK &gt; 17 时注解 SQL 转换为文本块的检查与快速修复。</li>
+          <li>修复 IntelliJ 2026.x 兼容性问题、Kotlin 兼容声明告警及插件市场内部 API 校验。</li>
+          <li>修复 <code>foreach</code> 解析自递归异常、数组注解 <code>&lt;script&gt;</code> 注入异常及 <code>ReformatCode</code> 菜单文案/图标。</li>
+          <li>优化形参跳转与 Find Usages，屏蔽 <code>@param</code> 注释并去重 XML 引用。</li>
+      </ul>
+      <h4>2.0.0</h4>
+      <ul>
+          <li>新增独立数据源管理（SSH 隧道、动态驱动），支持 Navicat/DBeaver 导入导出与 DataGrip 融合。</li>
+          <li>增强 SQL 转换弹窗与结果展示（Groovy 提取器、Excel 导出、分页 <code>LIMIT</code> 联动）。</li>
+          <li>重构设置树，支持外部 Druid 热切换、声明式 SQL 校验及按数据库版本高亮。</li>
+          <li>增强智能补全与校验，优化增量索引跳转与参数双向跳转。</li>
       </ul>
       ]]>
     </change-notes>
