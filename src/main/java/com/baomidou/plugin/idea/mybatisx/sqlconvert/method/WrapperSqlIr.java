@@ -21,12 +21,14 @@ public record WrapperSqlIr(
     @NotNull List<String> allEntityColumns,
     @NotNull List<String> explicitSelectColumns,
     boolean distinct,
+    @NotNull List<UpdateAssignment> insertAssignments,
     @NotNull List<UpdateAssignment> updateAssignments,
     @NotNull List<ConditionNode> whereConditions,
     @NotNull List<String> groupByColumns,
     @Nullable String havingSql,
     @NotNull List<OrderByItem> orderByItems,
     @Nullable Integer limit,
+    @Nullable PaginationSpec pagination,
     @Nullable String rawLastSql,
     @NotNull LogicDeleteConfig logicDeleteConfig,
     @NotNull Map<String, SqlVariableType> javaTypeHints,
@@ -36,7 +38,58 @@ public record WrapperSqlIr(
     boolean hasUnsupportedLogic
 ) {
 
+    public WrapperSqlIr(
+        @NotNull String namespace,
+        @NotNull String methodName,
+        @Nullable String filePath,
+        @NotNull OperationKind operation,
+        @NotNull String tableName,
+        @NotNull List<String> allEntityColumns,
+        @NotNull List<String> explicitSelectColumns,
+        boolean distinct,
+        @NotNull List<UpdateAssignment> updateAssignments,
+        @NotNull List<ConditionNode> whereConditions,
+        @NotNull List<String> groupByColumns,
+        @Nullable String havingSql,
+        @NotNull List<OrderByItem> orderByItems,
+        @Nullable Integer limit,
+        @Nullable String rawLastSql,
+        @NotNull LogicDeleteConfig logicDeleteConfig,
+        @NotNull Map<String, SqlVariableType> javaTypeHints,
+        @NotNull Map<String, SqlVariableType> collectionElementHints,
+        @NotNull Map<String, String> javaTypeDisplayNames,
+        @NotNull List<String> warnings,
+        boolean hasUnsupportedLogic
+    ) {
+        this(
+            namespace,
+            methodName,
+            filePath,
+            operation,
+            tableName,
+            allEntityColumns,
+            explicitSelectColumns,
+            distinct,
+            List.of(),
+            updateAssignments,
+            whereConditions,
+            groupByColumns,
+            havingSql,
+            orderByItems,
+            limit,
+            null,
+            rawLastSql,
+            logicDeleteConfig,
+            javaTypeHints,
+            collectionElementHints,
+            javaTypeDisplayNames,
+            warnings,
+            hasUnsupportedLogic
+        );
+    }
+
     public enum OperationKind {
+        INSERT,
         SELECT_LIST,
         SELECT_ONE,
         SELECT_FIRST_ONE,
@@ -45,6 +98,12 @@ public record WrapperSqlIr(
         SELECT_PAGE,
         UPDATE,
         DELETE
+    }
+
+    public record PaginationSpec(
+        @NotNull ValueExpr limit,
+        @Nullable ValueExpr offset
+    ) {
     }
 
     public enum CompareOp {
@@ -225,6 +284,7 @@ public record WrapperSqlIr(
     public WrapperSqlIr {
         allEntityColumns = List.copyOf(allEntityColumns);
         explicitSelectColumns = List.copyOf(explicitSelectColumns);
+        insertAssignments = List.copyOf(insertAssignments);
         updateAssignments = List.copyOf(updateAssignments);
         whereConditions = List.copyOf(whereConditions);
         groupByColumns = List.copyOf(groupByColumns);

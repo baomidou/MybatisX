@@ -7,6 +7,7 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.WrapperSqlIr.Conditio
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.WrapperSqlIr.DynamicGuard;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.WrapperSqlIr.OperationKind;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.WrapperSqlIr.OrderByItem;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.WrapperSqlIr.PaginationSpec;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.WrapperSqlIr.UpdateAssignment;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.WrapperSqlIr.ValueExpr;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlStatementSource;
@@ -42,6 +43,12 @@ public final class WrapperSqlRenderer {
 
     public static @NotNull SqlStatementSource toStatementSource(@NotNull WrapperSqlIr ir,
                                                                 @NotNull LogicDeleteMode initialMode) {
+        return toStatementSource(ir, initialMode, SqlStatementSource.SourceKind.DEFAULT_WRAPPER);
+    }
+
+    public static @NotNull SqlStatementSource toStatementSource(@NotNull WrapperSqlIr ir,
+                                                                @NotNull LogicDeleteMode initialMode,
+                                                                @NotNull SqlStatementSource.SourceKind sourceKind) {
         RenderedStatement initial = render(ir, initialMode);
         return new SqlStatementSource(
             ir.statementKey(),
@@ -54,7 +61,7 @@ public final class WrapperSqlRenderer {
             ir.collectionElementHints(),
             ir.javaTypeDisplayNames(),
             ir.filePath(),
-            SqlStatementSource.SourceKind.DEFAULT_WRAPPER,
+            sourceKind,
             initial.warnings(),
             initialMode,
             mode -> {
@@ -74,6 +81,10 @@ public final class WrapperSqlRenderer {
         OperationKind op = ir.operation();
 
         switch (op) {
+            case INSERT -> {
+                tagName = "insert";
+                appendInsertStatement(sb, ir, effectiveWarnings);
+            }
             case DELETE -> {
                 if (logicDelete.enabled()) {
                     tagName = "update";
@@ -126,7 +137,9 @@ public final class WrapperSqlRenderer {
                 appendWhereClause(sb, ir.whereConditions(), logicDelete.enabled() ? logicDelete : null);
                 appendGroupByAndHaving(sb, ir);
                 appendOrderBy(sb, ir.orderByItems());
-                if (ir.limit() != null && ir.limit() > 0) {
+                if (ir.pagination() != null) {
+                    appendPagination(sb, ir.pagination());
+                } else if (ir.limit() != null && ir.limit() > 0) {
                     sb.append("\nLIMIT ").append(ir.limit());
                 } else if (op == OperationKind.SELECT_FIRST_ONE && (ir.rawLastSql() == null || ir.rawLastSql().isBlank())) {
                     sb.append("\nLIMIT 1");
@@ -138,6 +151,63 @@ public final class WrapperSqlRenderer {
         }
 
         return new RenderedStatement(tagName, sb.toString(), List.copyOf(effectiveWarnings));
+    }
+
+    private static void appendInsertStatement(@NotNull StringBuilder sb,
+                                              @NotNull WrapperSqlIr ir,
+                                              @NotNull List<String> warnings) {
+        List<UpdateAssignment> inserts = ir.insertAssignments();
+        if (inserts.isEmpty()) {
+            warnings.add("No entity columns detected for INSERT; please fill columns and values before executing.");
+            sb.append("INSERT INTO ").append(ir.tableName()).append(" (/* TODO: columns */)\nVALUES (/* TODO: values */)");
+            return;
+        }
+        boolean anyGuarded = inserts.stream().anyMatch(item -> !(item.guard() instanceof DynamicGuard.Always));
+        if (!anyGuarded) {
+            List<String> cols = new ArrayList<>(inserts.size());
+            List<String> vals = new ArrayList<>(inserts.size());
+            for (UpdateAssignment item : inserts) {
+                if (item.value() == null) {
+                    continue;
+                }
+                cols.add(item.column());
+                vals.add(renderValueExpr(item.value()));
+            }
+            sb.append("INSERT INTO ").append(ir.tableName())
+                .append(" (").append(String.join(", ", cols)).append(")\nVALUES (")
+                .append(String.join(", ", vals)).append(")");
+            return;
+        }
+        sb.append("INSERT INTO ").append(ir.tableName());
+        sb.append("\n<trim prefix=\"(\" suffix=\")\" suffixOverrides=\",\">");
+        for (UpdateAssignment item : inserts) {
+            if (item.value() == null) {
+                continue;
+            }
+            sb.append('\n');
+            appendWithGuard(sb, item.guard(), item.column() + ",", "    ");
+        }
+        sb.append("\n</trim>");
+        sb.append("\n<trim prefix=\"VALUES (\" suffix=\")\" suffixOverrides=\",\">");
+        for (UpdateAssignment item : inserts) {
+            if (item.value() == null) {
+                continue;
+            }
+            sb.append('\n');
+            appendWithGuard(sb, item.guard(), renderValueExpr(item.value()) + ",", "    ");
+        }
+        sb.append("\n</trim>");
+    }
+
+    private static void appendPagination(@NotNull StringBuilder sb, @NotNull PaginationSpec pagination) {
+        sb.append("\nLIMIT ").append(renderValueExpr(pagination.limit()));
+        ValueExpr offset = pagination.offset();
+        if (offset != null) {
+            if (offset instanceof ValueExpr.Literal lit && "0".equals(lit.sqlLiteral().trim())) {
+                return;
+            }
+            sb.append(" OFFSET ").append(renderValueExpr(offset));
+        }
     }
 
     private static void appendSetClause(@NotNull StringBuilder sb,

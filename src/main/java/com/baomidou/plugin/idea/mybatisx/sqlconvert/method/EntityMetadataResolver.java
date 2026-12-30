@@ -12,7 +12,9 @@ import com.intellij.psi.PsiClassType;
 import com.intellij.psi.PsiConstantEvaluationHelper;
 import com.intellij.psi.PsiField;
 import com.intellij.psi.PsiLiteralExpression;
+import com.intellij.psi.PsiMethod;
 import com.intellij.psi.PsiModifier;
+import com.intellij.psi.PsiParameter;
 import com.intellij.psi.PsiSubstitutor;
 import com.intellij.psi.PsiType;
 import com.intellij.psi.PsiTypeParameter;
@@ -59,6 +61,44 @@ public final class EntityMetadataResolver {
         "jakarta.persistence.Transient"
     );
 
+    private static final Set<String> BASE_MAPPER_FQNS = Set.of(
+        "com.baomidou.mybatisplus.core.mapper.BaseMapper",
+        "com.baomidou.mybatisplus.mapper.BaseMapper",
+        "com.baomidou.mybatisplus.core.mapper.Mapper",
+        "com.baomidou.mybatisplus.mapper.Mapper"
+    );
+
+    private static final Set<String> SERVICE_FQNS = Set.of(
+        "com.baomidou.mybatisplus.extension.service.IService",
+        "com.baomidou.mybatisplus.extension.service.impl.ServiceImpl",
+        "com.baomidou.mybatisplus.service.IService",
+        "com.baomidou.mybatisplus.service.impl.ServiceImpl"
+    );
+
+    private static final Set<String> CHAIN_WRAPPER_FQNS = Set.of(
+        "com.baomidou.mybatisplus.extension.conditions.ChainWrapper",
+        "com.baomidou.mybatisplus.extension.conditions.AbstractChainWrapper",
+        "com.baomidou.mybatisplus.extension.conditions.query.ChainQuery",
+        "com.baomidou.mybatisplus.extension.conditions.update.ChainUpdate",
+        "com.baomidou.mybatisplus.extension.conditions.query.LambdaQueryChainWrapper",
+        "com.baomidou.mybatisplus.extension.conditions.query.QueryChainWrapper",
+        "com.baomidou.mybatisplus.extension.conditions.update.LambdaUpdateChainWrapper",
+        "com.baomidou.mybatisplus.extension.conditions.update.UpdateChainWrapper",
+        "com.baomidou.mybatisplus.extension.kotlin.KtQueryChainWrapper",
+        "com.baomidou.mybatisplus.extension.kotlin.KtUpdateChainWrapper",
+        "com.baomidou.mybatisplus.extension.service.additional.query.impl.LambdaQueryChainWrapper",
+        "com.baomidou.mybatisplus.extension.service.additional.query.impl.QueryChainWrapper",
+        "com.baomidou.mybatisplus.extension.service.additional.update.impl.LambdaUpdateChainWrapper",
+        "com.baomidou.mybatisplus.extension.service.additional.update.impl.UpdateChainWrapper",
+        "com.baomidou.mybatisplus.extension.service.additional.ChainWrapper"
+    );
+
+    public record ResolvedMapperContext(
+        @Nullable PsiClass mapperClass,
+        @Nullable PsiClass entityClass
+    ) {
+    }
+
     public record EntityMetadata(
         @Nullable PsiClass entityClass,
         @NotNull String tableName,
@@ -100,15 +140,17 @@ public final class EntityMetadataResolver {
 
         List<PsiClass> hierarchy = collectClassHierarchy(entityClass);
         for (PsiClass cls : hierarchy) {
+            Map<String, List<PsiAnnotation>> extraPropAnnotations = collectConstructorAndGetterAnnotations(cls);
             for (PsiField field : cls.getFields()) {
                 String fieldName = field.getName();
                 if (fieldName.isBlank() || !seenFieldNames.add(fieldName)) {
                     continue;
                 }
-                if (isNonPersistentField(field)) {
+                List<PsiAnnotation> allAnns = mergeFieldAnnotations(field, extraPropAnnotations.get(fieldName));
+                if (isNonPersistentField(field, allAnns)) {
                     continue;
                 }
-                String column = resolveFieldColumnName(field);
+                String column = resolveFieldColumnName(field, allAnns);
                 columns.add(column);
                 propertyToColumn.put(fieldName, column);
                 // Handle boolean isXxx fields accessed via isXxx() or getIsXxx()
@@ -116,7 +158,7 @@ public final class EntityMetadataResolver {
                     String stripped = Character.toLowerCase(fieldName.charAt(2)) + fieldName.substring(3);
                     propertyToColumn.putIfAbsent(stripped, column);
                 }
-                if (primaryKeyColumn == null && isPrimaryKeyField(field)) {
+                if (primaryKeyColumn == null && isPrimaryKeyField(allAnns)) {
                     primaryKeyColumn = column;
                 }
             }
@@ -195,14 +237,227 @@ public final class EntityMetadataResolver {
         return fallbackGenericArg;
     }
 
-    private static boolean isKnownBaseMapper(@NotNull String simpleName, @NotNull String qName) {
-        return qName.equals("com.baomidou.mybatisplus.core.mapper.BaseMapper")
-            || qName.equals("com.baomidou.mybatisplus.mapper.BaseMapper")
+    public static boolean isKnownBaseMapper(@NotNull String simpleName, @NotNull String qName) {
+        return BASE_MAPPER_FQNS.contains(qName)
             || simpleName.equals("BaseMapper")
             || simpleName.equals("BaseMapperX")
             || simpleName.equals("MPJBaseMapper")
             || simpleName.endsWith("BaseMapper")
             || simpleName.endsWith("BaseMapperX");
+    }
+
+    public static boolean isKnownBaseMapperClass(@Nullable PsiClass psiClass) {
+        if (psiClass == null) {
+            return false;
+        }
+        String simple = psiClass.getName() == null ? "" : psiClass.getName();
+        String qName = psiClass.getQualifiedName() == null ? "" : psiClass.getQualifiedName();
+        return isKnownBaseMapper(simple, qName);
+    }
+
+    public static boolean isInheritorOfBaseMapper(@Nullable PsiClass psiClass) {
+        if (psiClass == null) {
+            return false;
+        }
+        if (isKnownBaseMapperClass(psiClass)) {
+            return true;
+        }
+        Set<PsiClass> visited = new HashSet<>();
+        Deque<PsiClass> queue = new ArrayDeque<>();
+        queue.add(psiClass);
+        while (!queue.isEmpty()) {
+            PsiClass cur = queue.poll();
+            if (cur == null || !visited.add(cur)) {
+                continue;
+            }
+            if (isKnownBaseMapperClass(cur)) {
+                return true;
+            }
+            for (PsiClass sup : cur.getInterfaces()) {
+                queue.add(sup);
+            }
+            PsiClass superCls = cur.getSuperClass();
+            if (superCls != null && !CommonClassNames.JAVA_LANG_OBJECT.equals(superCls.getQualifiedName())) {
+                queue.add(superCls);
+            }
+        }
+        return false;
+    }
+
+    public static boolean isChainWrapperClass(@Nullable PsiClass psiClass) {
+        if (psiClass == null) {
+            return false;
+        }
+        Set<PsiClass> visited = new HashSet<>();
+        Deque<PsiClass> queue = new ArrayDeque<>();
+        queue.add(psiClass);
+        while (!queue.isEmpty()) {
+            PsiClass cur = queue.poll();
+            if (cur == null || !visited.add(cur)) {
+                continue;
+            }
+            String qName = cur.getQualifiedName() == null ? "" : cur.getQualifiedName();
+            String simple = cur.getName() == null ? "" : cur.getName();
+            if (CHAIN_WRAPPER_FQNS.contains(qName)
+                || simple.endsWith("ChainWrapper")
+                || simple.equals("ChainQuery")
+                || simple.equals("ChainUpdate")) {
+                return true;
+            }
+            for (PsiClass sup : cur.getInterfaces()) {
+                queue.add(sup);
+            }
+            PsiClass superCls = cur.getSuperClass();
+            if (superCls != null && !CommonClassNames.JAVA_LANG_OBJECT.equals(superCls.getQualifiedName())) {
+                queue.add(superCls);
+            }
+        }
+        return false;
+    }
+
+    public static boolean isChainWrapperType(@Nullable PsiType psiType) {
+        if (!(psiType instanceof PsiClassType classType)) {
+            return false;
+        }
+        PsiClass resolved = classType.resolve();
+        if (resolved != null) {
+            return isChainWrapperClass(resolved);
+        }
+        String text = classType.getPresentableText();
+        return text.contains("ChainWrapper") || text.startsWith("ChainQuery") || text.startsWith("ChainUpdate");
+    }
+
+    /**
+     * Resolves {@link ResolvedMapperContext} (mapper interface and/or entity class) from a
+     * call-site receiver {@link PsiType} (such as a concrete {@code UserMapper}, parameterized
+     * {@code BaseMapper<User>}, {@code ServiceImpl<UserMapper, User>}, {@code IService<User>},
+     * or {@code LambdaQueryChainWrapper<User>}).
+     */
+    public static @NotNull ResolvedMapperContext resolveMapperAndEntityFromType(@NotNull Project project,
+                                                                                @Nullable PsiType receiverType) {
+        if (!(receiverType instanceof PsiClassType rootClassType)) {
+            return new ResolvedMapperContext(null, null);
+        }
+        PsiClassType.ClassResolveResult rootRes = rootClassType.resolveGenerics();
+        PsiClass rootCls = rootRes.getElement();
+        if (rootCls == null) {
+            return new ResolvedMapperContext(null, null);
+        }
+
+        // Direct concrete Mapper interface (e.g. BlogSelectMapper)
+        if (rootCls.isInterface() && !isKnownBaseMapperClass(rootCls) && !isServiceClassSingle(rootCls) && !isChainWrapperClass(rootCls)) {
+            PsiClass entity = findEntityClassFromMapper(project, rootCls);
+            if (entity == null) {
+                entity = extractFirstConcreteTypeArg(rootRes);
+            }
+            return new ResolvedMapperContext(rootCls, entity);
+        }
+
+        // Traverse super-types carrying generic substitutions (handles parameterized BaseMapper<T>, ServiceImpl<M,T>, ChainWrapper<T>)
+        PsiClass foundMapper = rootCls.isInterface() && isKnownBaseMapperClass(rootCls) ? rootCls : null;
+        PsiClass foundEntity = null;
+
+        Set<PsiClass> visited = new HashSet<>();
+        Deque<PsiClassType> queue = new ArrayDeque<>();
+        queue.add(rootClassType);
+
+        while (!queue.isEmpty()) {
+            PsiClassType curType = queue.poll();
+            PsiClassType.ClassResolveResult res = curType.resolveGenerics();
+            PsiClass cls = res.getElement();
+            if (cls == null || !visited.add(cls)) {
+                continue;
+            }
+            PsiSubstitutor sub = res.getSubstitutor();
+            PsiTypeParameter[] tps = cls.getTypeParameters();
+            String simple = cls.getName() == null ? "" : cls.getName();
+            String qName = cls.getQualifiedName() == null ? "" : cls.getQualifiedName();
+
+            if (isKnownBaseMapper(simple, qName)) {
+                if (foundMapper == null) {
+                    foundMapper = cls;
+                }
+                if (foundEntity == null && tps.length >= 1) {
+                    foundEntity = extractConcreteClass(sub.substitute(tps[0]));
+                }
+            } else if (isServiceImplSingle(simple, qName)) {
+                // ServiceImpl<M extends BaseMapper<T>, T>
+                if (tps.length >= 2) {
+                    PsiClass mCls = extractConcreteClass(sub.substitute(tps[0]));
+                    if (mCls != null && mCls.isInterface()) {
+                        foundMapper = mCls;
+                    }
+                    if (foundEntity == null) {
+                        foundEntity = extractConcreteClass(sub.substitute(tps[1]));
+                    }
+                }
+            } else if (isServiceClassSingle(cls) || isChainWrapperSingle(simple, qName)) {
+                if (foundEntity == null && tps.length >= 1) {
+                    foundEntity = extractConcreteClass(sub.substitute(tps[0]));
+                }
+            }
+
+            if (foundMapper != null && !isKnownBaseMapperClass(foundMapper) && foundEntity != null) {
+                break;
+            }
+
+            for (PsiClassType supType : cls.getSuperTypes()) {
+                PsiType substituted = sub.substitute(supType);
+                if (substituted instanceof PsiClassType nextCt) {
+                    queue.add(nextCt);
+                } else {
+                    queue.add(supType);
+                }
+            }
+        }
+
+        if (foundEntity == null && foundMapper != null && !isKnownBaseMapperClass(foundMapper)) {
+            foundEntity = findEntityClassFromMapper(project, foundMapper);
+        }
+        return new ResolvedMapperContext(foundMapper, foundEntity);
+    }
+
+    public static @NotNull ResolvedMapperContext resolveMapperAndEntityFromEnclosingClass(@NotNull Project project,
+                                                                                          @Nullable PsiClass enclosingClass) {
+        if (enclosingClass == null) {
+            return new ResolvedMapperContext(null, null);
+        }
+        PsiClassType classType = JavaPsiFacade.getElementFactory(project).createType(enclosingClass);
+        return resolveMapperAndEntityFromType(project, classType);
+    }
+
+    private static @Nullable PsiClass extractFirstConcreteTypeArg(@NotNull PsiClassType.ClassResolveResult res) {
+        PsiClass cls = res.getElement();
+        if (cls == null) {
+            return null;
+        }
+        for (PsiTypeParameter tp : cls.getTypeParameters()) {
+            PsiClass arg = extractConcreteClass(res.getSubstitutor().substitute(tp));
+            if (arg != null) {
+                return arg;
+            }
+        }
+        return null;
+    }
+
+    private static boolean isServiceImplSingle(@NotNull String simple, @NotNull String qName) {
+        return qName.equals("com.baomidou.mybatisplus.extension.service.impl.ServiceImpl")
+            || qName.equals("com.baomidou.mybatisplus.service.impl.ServiceImpl")
+            || simple.equals("ServiceImpl")
+            || simple.endsWith("ServiceImpl");
+    }
+
+    private static boolean isServiceClassSingle(@NotNull PsiClass cls) {
+        String qName = cls.getQualifiedName() == null ? "" : cls.getQualifiedName();
+        String simple = cls.getName() == null ? "" : cls.getName();
+        return SERVICE_FQNS.contains(qName) || simple.equals("IService");
+    }
+
+    private static boolean isChainWrapperSingle(@NotNull String simple, @NotNull String qName) {
+        return CHAIN_WRAPPER_FQNS.contains(qName)
+            || simple.endsWith("ChainWrapper")
+            || simple.equals("ChainQuery")
+            || simple.equals("ChainUpdate");
     }
 
     private static @Nullable PsiClass extractConcreteClass(@Nullable PsiType type) {
@@ -248,13 +503,17 @@ public final class EntityMetadataResolver {
     }
 
     public static boolean isNonPersistentField(@NotNull PsiField field) {
+        return isNonPersistentField(field, List.of(field.getAnnotations()));
+    }
+
+    public static boolean isNonPersistentField(@NotNull PsiField field, @NotNull List<PsiAnnotation> annotations) {
         if (field.hasModifierProperty(PsiModifier.STATIC) || field.hasModifierProperty(PsiModifier.TRANSIENT)) {
             return true;
         }
-        if ("serialVersionUID".equals(field.getName())) {
+        if ("serialVersionUID".equals(field.getName()) || "Companion".equals(field.getName())) {
             return true;
         }
-        for (PsiAnnotation ann : field.getAnnotations()) {
+        for (PsiAnnotation ann : annotations) {
             if (matchesAnnotation(ann, TABLE_FIELD_ANNOTATIONS, Set.of("TableField"))) {
                 Boolean exist = readBooleanAttribute(ann, "exist");
                 if (Boolean.FALSE.equals(exist)) {
@@ -269,7 +528,11 @@ public final class EntityMetadataResolver {
     }
 
     public static boolean isPrimaryKeyField(@NotNull PsiField field) {
-        for (PsiAnnotation ann : field.getAnnotations()) {
+        return isPrimaryKeyField(List.of(field.getAnnotations()));
+    }
+
+    public static boolean isPrimaryKeyField(@NotNull List<PsiAnnotation> annotations) {
+        for (PsiAnnotation ann : annotations) {
             if (matchesAnnotation(ann, TABLE_ID_ANNOTATIONS, Set.of("TableId"))
                 || matchesAnnotation(ann, Set.of("javax.persistence.Id", "jakarta.persistence.Id"), Set.of("Id"))) {
                 return true;
@@ -279,7 +542,12 @@ public final class EntityMetadataResolver {
     }
 
     public static @NotNull String resolveFieldColumnName(@NotNull PsiField field) {
-        for (PsiAnnotation ann : field.getAnnotations()) {
+        return resolveFieldColumnName(field, List.of(field.getAnnotations()));
+    }
+
+    public static @NotNull String resolveFieldColumnName(@NotNull PsiField field,
+                                                         @NotNull List<PsiAnnotation> annotations) {
+        for (PsiAnnotation ann : annotations) {
             if (matchesAnnotation(ann, TABLE_ID_ANNOTATIONS, Set.of("TableId"))
                 || matchesAnnotation(ann, TABLE_FIELD_ANNOTATIONS, Set.of("TableField"))) {
                 String value = readStringAttribute(ann, "value");
@@ -295,6 +563,58 @@ public final class EntityMetadataResolver {
             }
         }
         return camelToUnderline(field.getName());
+    }
+
+    /**
+     * Collects annotations placed on primary-constructor parameters or property getters (e.g. Kotlin
+     * {@code data class Blog(@TableField("create_time") var createTime: Date?)}) where annotations
+     * do not land on the synthetic backing {@link PsiField} unless {@code @field:} was specified.
+     */
+    public static @NotNull Map<String, List<PsiAnnotation>> collectConstructorAndGetterAnnotations(@NotNull PsiClass cls) {
+        Map<String, List<PsiAnnotation>> result = new LinkedHashMap<>();
+        for (PsiMethod ctor : cls.getConstructors()) {
+            for (PsiParameter param : ctor.getParameterList().getParameters()) {
+                String pName = param.getName();
+                PsiAnnotation[] anns = param.getAnnotations();
+                if (!pName.isBlank() && anns.length > 0) {
+                    List<PsiAnnotation> list = result.computeIfAbsent(pName, k -> new ArrayList<>());
+                    for (PsiAnnotation ann : anns) {
+                        list.add(ann);
+                    }
+                }
+            }
+        }
+        for (PsiMethod method : cls.getMethods()) {
+            if (method.getParameterList().getParametersCount() != 0) {
+                continue;
+            }
+            String mName = method.getName();
+            if ((mName.startsWith("get") && mName.length() > 3) || (mName.startsWith("is") && mName.length() > 2)) {
+                PsiAnnotation[] anns = method.getAnnotations();
+                if (anns.length > 0) {
+                    String prop = extractPropertyNameFromAccessor(mName);
+                    List<PsiAnnotation> list = result.computeIfAbsent(prop, k -> new ArrayList<>());
+                    for (PsiAnnotation ann : anns) {
+                        list.add(ann);
+                    }
+                }
+            }
+        }
+        return result;
+    }
+
+    public static @NotNull List<PsiAnnotation> mergeFieldAnnotations(@NotNull PsiField field,
+                                                                     @Nullable List<PsiAnnotation> extra) {
+        PsiAnnotation[] direct = field.getAnnotations();
+        if (extra == null || extra.isEmpty()) {
+            return List.of(direct);
+        }
+        List<PsiAnnotation> merged = new ArrayList<>(direct.length + extra.size());
+        for (PsiAnnotation ann : direct) {
+            merged.add(ann);
+        }
+        merged.addAll(extra);
+        return merged;
     }
 
     public static @NotNull List<PsiClass> collectClassHierarchy(@NotNull PsiClass entityClass) {

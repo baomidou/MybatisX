@@ -81,12 +81,17 @@ public final class LogicDeleteResolver {
         PsiClass entityClass = entityMeta.entityClass();
         if (entityClass != null) {
             for (PsiClass cls : EntityMetadataResolver.collectClassHierarchy(entityClass)) {
+                java.util.Map<String, List<PsiAnnotation>> extraAnns =
+                    EntityMetadataResolver.collectConstructorAndGetterAnnotations(cls);
                 for (PsiField field : cls.getFields()) {
-                    PsiAnnotation logicAnn = findTableLogicAnnotation(field);
+                    List<PsiAnnotation> allAnns = EntityMetadataResolver.mergeFieldAnnotations(
+                        field, extraAnns.get(field.getName())
+                    );
+                    PsiAnnotation logicAnn = findTableLogicAnnotation(allAnns);
                     if (logicAnn == null) {
                         continue;
                     }
-                    String column = EntityMetadataResolver.resolveFieldColumnName(field);
+                    String column = EntityMetadataResolver.resolveFieldColumnName(field, allAnns);
                     String notDel = EntityMetadataResolver.readStringAttribute(logicAnn, "value");
                     String delVal = EntityMetadataResolver.readStringAttribute(logicAnn, "delval");
                     if ((notDel == null || notDel.isBlank()) || (delVal == null || delVal.isBlank())) {
@@ -158,8 +163,8 @@ public final class LogicDeleteResolver {
         return null;
     }
 
-    private static @Nullable PsiAnnotation findTableLogicAnnotation(@NotNull PsiField field) {
-        for (PsiAnnotation ann : field.getAnnotations()) {
+    private static @Nullable PsiAnnotation findTableLogicAnnotation(@NotNull List<PsiAnnotation> annotations) {
+        for (PsiAnnotation ann : annotations) {
             if (EntityMetadataResolver.matchesAnnotation(ann, TABLE_LOGIC_ANNOTATIONS, Set.of("TableLogic"))) {
                 return ann;
             }

@@ -93,6 +93,15 @@ public final class SqlVariableExtractor {
         @Nullable Map<String, SqlVariableValue> previousValues,
         int defaultMaxRows
     ) {
+        return buildInitialValues(specs, previousValues, defaultMaxRows, null);
+    }
+
+    public static @NotNull Map<String, SqlVariableValue> buildInitialValues(
+        @NotNull List<SqlVariableSpec> specs,
+        @Nullable Map<String, SqlVariableValue> previousValues,
+        int defaultMaxRows,
+        @Nullable Map<String, String> callerDefaults
+    ) {
         Map<String, SqlVariableValue> result = new LinkedHashMap<>();
         boolean manyVariables = specs.size() > 5;
         boolean hasAnyRequired = specs.stream().anyMatch(SqlVariableSpec::isRequired);
@@ -101,6 +110,11 @@ public final class SqlVariableExtractor {
         for (SqlVariableSpec spec : specs) {
             if (previousValues != null && previousValues.containsKey(spec.getName())) {
                 result.put(spec.getName(), previousValues.get(spec.getName()).copy());
+                continue;
+            }
+            String callerVal = resolveCallerDefaultForSpec(spec.getName(), callerDefaults);
+            if (callerVal != null) {
+                result.put(spec.getName(), new SqlVariableValue(true, spec.getType(), callerVal));
                 continue;
             }
             boolean enabled;
@@ -117,6 +131,17 @@ public final class SqlVariableExtractor {
             result.put(spec.getName(), new SqlVariableValue(enabled, spec.getType(), spec.buildDefaultSampleValue(defaultMaxRows)));
         }
         return result;
+    }
+
+    private static @Nullable String resolveCallerDefaultForSpec(@NotNull String specName,
+                                                                @Nullable Map<String, String> callerDefaults) {
+        if (callerDefaults == null || callerDefaults.isEmpty()) {
+            return null;
+        }
+        if (callerDefaults.containsKey(specName)) {
+            return callerDefaults.get(specName);
+        }
+        return null;
     }
 
     /**

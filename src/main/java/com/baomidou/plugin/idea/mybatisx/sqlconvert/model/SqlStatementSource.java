@@ -6,10 +6,12 @@ import org.jetbrains.annotations.Nullable;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Pure snapshot of a MyBatis SQL statement extracted from a Mapper XML tag,
@@ -21,7 +23,8 @@ public final class SqlStatementSource {
     public enum SourceKind {
         XML,
         ANNOTATION,
-        DEFAULT_WRAPPER
+        DEFAULT_WRAPPER,
+        CALLER_MP
     }
 
     public record RenderedVariant(
@@ -62,6 +65,8 @@ public final class SqlStatementSource {
     private final List<String> extractionWarnings;
     private final @Nullable LogicDeleteMode logicDeleteMode;
     private final @Nullable LogicDeleteVariantRenderer logicDeleteVariantRenderer;
+    private final Map<String, String> initialVariableDefaults;
+    private final Set<String> extraDsHints;
 
     public SqlStatementSource(@NotNull String statementKey,
                               @NotNull String namespace,
@@ -105,6 +110,42 @@ public final class SqlStatementSource {
                               @Nullable List<String> extractionWarnings,
                               @Nullable LogicDeleteMode logicDeleteMode,
                               @Nullable LogicDeleteVariantRenderer logicDeleteVariantRenderer) {
+        this(
+            statementKey,
+            namespace,
+            statementId,
+            tagName,
+            rawXmlBody,
+            sqlFragments,
+            javaTypeHints,
+            collectionElementHints,
+            javaTypeDisplayNames,
+            filePath,
+            sourceKind,
+            extractionWarnings,
+            logicDeleteMode,
+            logicDeleteVariantRenderer,
+            null,
+            null
+        );
+    }
+
+    public SqlStatementSource(@NotNull String statementKey,
+                              @NotNull String namespace,
+                              @NotNull String statementId,
+                              @NotNull String tagName,
+                              @NotNull String rawXmlBody,
+                              @Nullable Map<String, String> sqlFragments,
+                              @Nullable Map<String, SqlVariableType> javaTypeHints,
+                              @Nullable Map<String, SqlVariableType> collectionElementHints,
+                              @Nullable Map<String, String> javaTypeDisplayNames,
+                              @Nullable String filePath,
+                              @NotNull SourceKind sourceKind,
+                              @Nullable List<String> extractionWarnings,
+                              @Nullable LogicDeleteMode logicDeleteMode,
+                              @Nullable LogicDeleteVariantRenderer logicDeleteVariantRenderer,
+                              @Nullable Map<String, String> initialVariableDefaults,
+                              @Nullable Set<String> extraDsHints) {
         this.statementKey = statementKey;
         this.namespace = namespace;
         this.statementId = statementId;
@@ -119,6 +160,12 @@ public final class SqlStatementSource {
         this.extractionWarnings = extractionWarnings == null ? List.of() : List.copyOf(extractionWarnings);
         this.logicDeleteMode = logicDeleteMode;
         this.logicDeleteVariantRenderer = logicDeleteVariantRenderer;
+        this.initialVariableDefaults = initialVariableDefaults == null || initialVariableDefaults.isEmpty()
+            ? Collections.emptyMap()
+            : Collections.unmodifiableMap(new LinkedHashMap<>(initialVariableDefaults));
+        this.extraDsHints = extraDsHints == null || extraDsHints.isEmpty()
+            ? Collections.emptySet()
+            : Collections.unmodifiableSet(new LinkedHashSet<>(extraDsHints));
     }
 
     public @NotNull String getStatementKey() {
@@ -181,6 +228,45 @@ public final class SqlStatementSource {
         return logicDeleteVariantRenderer != null;
     }
 
+    public @NotNull Map<String, String> getInitialVariableDefaults() {
+        return initialVariableDefaults;
+    }
+
+    public @NotNull Set<String> getExtraDsHints() {
+        return extraDsHints;
+    }
+
+    public @NotNull SqlStatementSource withCallerContext(@Nullable String overrideStatementKey,
+                                                         @Nullable Map<String, String> callerDefaults,
+                                                         @Nullable Set<String> callerDsHints) {
+        Map<String, String> mergedDefaults = new LinkedHashMap<>(this.initialVariableDefaults);
+        if (callerDefaults != null) {
+            mergedDefaults.putAll(callerDefaults);
+        }
+        Set<String> mergedDs = new LinkedHashSet<>(this.extraDsHints);
+        if (callerDsHints != null) {
+            mergedDs.addAll(callerDsHints);
+        }
+        return new SqlStatementSource(
+            overrideStatementKey != null && !overrideStatementKey.isBlank() ? overrideStatementKey : statementKey,
+            namespace,
+            statementId,
+            tagName,
+            rawXmlBody,
+            sqlFragments,
+            javaTypeHints,
+            collectionElementHints,
+            javaTypeDisplayNames,
+            filePath,
+            sourceKind,
+            extractionWarnings,
+            logicDeleteMode,
+            logicDeleteVariantRenderer,
+            mergedDefaults,
+            mergedDs
+        );
+    }
+
     public @NotNull SqlStatementSource withLogicDeleteMode(@NotNull LogicDeleteMode mode) {
         if (logicDeleteVariantRenderer == null) {
             return this;
@@ -200,7 +286,9 @@ public final class SqlStatementSource {
             sourceKind,
             variant.warnings(),
             mode,
-            logicDeleteVariantRenderer
+            logicDeleteVariantRenderer,
+            initialVariableDefaults,
+            extraDsHints
         );
     }
 
@@ -214,6 +302,7 @@ public final class SqlStatementSource {
         String badge = switch (sourceKind) {
             case ANNOTATION -> "@" + capitalize(tagName);
             case DEFAULT_WRAPPER -> "default";
+            case CALLER_MP -> "MP";
             case XML -> "<" + tagName + ">";
         };
         return name.isBlank() ? badge : name + " (" + badge + ")";

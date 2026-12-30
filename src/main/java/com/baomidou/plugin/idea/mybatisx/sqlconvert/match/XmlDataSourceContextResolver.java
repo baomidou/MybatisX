@@ -87,7 +87,8 @@ public final class XmlDataSourceContextResolver {
         String relativeXmlPath = buildRelativePath(engineeringRoot, sourceFile);
 
         List<SqlTableRef> referencedTables = SqlTableReferenceExtractor.extract(statementSource);
-        Set<String> dsAnnotations = resolveDsAnnotations(project, statementSource);
+        Set<String> dsAnnotations = new LinkedHashSet<>(statementSource.getExtraDsHints());
+        dsAnnotations.addAll(resolveDsAnnotations(project, statementSource));
 
         // Discover tiered modules belonging to the XML's owning engineering project
         Map<Module, Integer> tieredModules = discoverRelatedModules(project, owningModule, engineeringRoot);
