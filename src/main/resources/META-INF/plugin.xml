@@ -15,9 +15,16 @@
       </ul>
 
       <h3>近期版本更新（最新 3 个版本）</h3>
+      <h4>2.2.0</h4>
+      <ul>
+          <li>支持在 Java/Kotlin 调用方（MyBatis-Plus 2/3 <code>BaseMapper</code> 公共方法、自定义 Mapper 方法与 Service Lambda / <code>ChainWrapper</code> 链式调用）左侧行号槽点击「运行 SQL」，支持同行多调用聚合弹窗、<code>Alt+Enter</code> 意图与设置开关。</li>
+          <li>兼容 K1/K2 的 Kotlin 调用方解析，支持 <code>KtQueryWrapper</code>、<code>apply {}</code> 构造、命名参数预填及 Kotlin 实体构造参数/Getter 注解识别；扩展 <code>INSERT</code> 与 <code>LIMIT/OFFSET</code> 分页 SQL 渲染。</li>
+          <li>升级 XML 转 SQL 参数区为双行卡片与 Chips 切换（粘贴值/历史/库值/内置预设分层合并与跨重启持久化），新增数据库最近记录联合采样与网页智能粘贴对齐（JSON/URL/键值/TSV）。</li>
+          <li>新增查询结果 DTO 类型复制与建文件能力（<code>builtin:dto</code>），支持 Setter、Lombok <code>@Builder</code>、全参构造/Record 三种风格、新建或探测已有 DTO 及实时预览。</li>
+      </ul>
       <h4>2.1.0</h4>
       <ul>
-          <li>支持在 Java/Kotlin Mapper 方法上方行内直接运行 SQL（涵盖注解 SQL、<code>default</code> Wrapper 与绑定 XML 方法）。</li>
+          <li>支持在 Java/Kotlin Mapper 方法上方行内直接运行 SQL（注解 SQL、<code>default</code> Wrapper 与绑定 XML 方法）。</li>
           <li>统一 Java/Kotlin 注解 SQL 的补全、自动触发、高亮、语法校验与顶部数据源状态栏联动（支持文件/方法作用域）。</li>
           <li><code>#{}</code> / <code>${}</code> 占位符补全选中后自动补齐收尾大括号，并支持回车/Tab 跳出大括号。</li>
           <li>支持注解 SQL 行内一键转换为文本块（Text Block）及整文件/文件夹批量转换。</li>
@@ -30,20 +37,19 @@
           <li>修复 <code>foreach</code> 变量解析自递归 <code>StackOverflowError</code>、数组注解 <code>&lt;script&gt;</code> 注入异常及 <code>ReformatCode</code> 菜单文案/图标缺失。</li>
           <li>优化 Mapper 形参跳转与 Find Usages，屏蔽 <code>@param</code> 注释并去重 XML 引用；默认隐藏自定义 SQL 方言与校验规则配置区。</li>
       </ul>
-      <h4>2.0.0</h4>
-      <ul>
-          <li>新增独立数据源管理（SSH 隧道、动态 JDBC 驱动），支持 Navicat（<code>.ncx</code>）/ DBeaver 导入导出及与 DataGrip 三级作用域融合。</li>
-          <li>增强 Mapper XML 转 SQL 弹窗与查询结果体系（DataGrip 风格表格、内置 Groovy 提取器、分页 <code>LIMIT</code> 联动、Excel 导出与字段注释溯源）。</li>
-          <li>重构多级分组设置树，支持外部 Druid 动态加载、声明式 SQL 校验规则引擎及按数据库版本高亮关键字。</li>
-          <li>增强智能补全与校验（派生表/CTE 列补全、<code>resultType</code> 推断、<code>&lt;foreach&gt;</code>/动态标签补全、日期参数粒度推演、OGNL 与参数校验）。</li>
-          <li>优化 Mapper/XML 增量索引跳转性能，支持参数与字段到 XML <code>#{}</code>/<code>${}</code> 及动态标签的双向跳转。</li>
-      </ul>
 
       <p>文档与反馈：<a href="https://baomidou.com/guides/mybatis-x/">使用文档</a> · 微信交流群：<code>wx153666</code>（备注 mybatisX）</p>
       ]]>
     </description>
 
     <change-notes><![CDATA[
+      <h4>2.2.0</h4>
+      <ul>
+          <li>支持在 Java/Kotlin 调用方（<code>BaseMapper</code> 公共方法、自定义 Mapper 与 Service 链式调用）左侧行号槽运行 SQL，支持同行聚合弹窗与设置开关。</li>
+          <li>兼容 K1/K2 的 Kotlin 调用方解析（<code>KtQueryWrapper</code>、<code>apply {}</code>、命名参数预填与构造参数注解）；扩展 <code>INSERT</code> 与分页 SQL 渲染。</li>
+          <li>升级 XML 转 SQL 参数区为双行卡片 Chips 切换，新增数据库最近记录采样与网页智能粘贴对齐。</li>
+          <li>新增查询结果 DTO 类型复制与建文件能力（<code>builtin:dto</code>），支持 Setter、Lombok <code>@Builder</code> 与全参构造/Record 风格。</li>
+      </ul>
       <h4>2.1.0</h4>
       <ul>
           <li>支持在 Java/Kotlin Mapper 方法上方行内直接运行 SQL（注解 SQL、<code>default</code> Wrapper 与绑定 XML 方法）。</li>
@@ -58,13 +64,6 @@
           <li>修复 IntelliJ 2026.x 兼容性问题、Kotlin 兼容声明告警及插件市场内部 API 校验。</li>
           <li>修复 <code>foreach</code> 解析自递归异常、数组注解 <code>&lt;script&gt;</code> 注入异常及 <code>ReformatCode</code> 菜单文案/图标。</li>
           <li>优化形参跳转与 Find Usages，屏蔽 <code>@param</code> 注释并去重 XML 引用。</li>
-      </ul>
-      <h4>2.0.0</h4>
-      <ul>
-          <li>新增独立数据源管理（SSH 隧道、动态驱动），支持 Navicat/DBeaver 导入导出与 DataGrip 融合。</li>
-          <li>增强 SQL 转换弹窗与结果展示（Groovy 提取器、Excel 导出、分页 <code>LIMIT</code> 联动）。</li>
-          <li>重构设置树，支持外部 Druid 热切换、声明式 SQL 校验及按数据库版本高亮。</li>
-          <li>增强智能补全与校验，优化增量索引跳转与参数双向跳转。</li>
       </ul>
       ]]>
     </change-notes>
