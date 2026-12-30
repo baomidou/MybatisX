@@ -13,6 +13,9 @@
         <projectService id="baomidou.KotlinMapperMethodSqlSupport"
                         serviceInterface="com.baomidou.plugin.idea.mybatisx.sqlconvert.method.KotlinMapperMethodSqlSupport"
                         serviceImplementation="com.baomidou.plugin.idea.mybatisx.kotlin.sqlconvert.KotlinMapperMethodSqlSupportImpl"/>
+        <projectService id="baomidou.KotlinCallerSqlSupport"
+                        serviceInterface="com.baomidou.plugin.idea.mybatisx.sqlconvert.method.KotlinCallerSqlSupport"
+                        serviceImplementation="com.baomidou.plugin.idea.mybatisx.kotlin.sqlconvert.KotlinCallerSqlSupportImpl"/>
 
         <multiHostInjector implementation="com.baomidou.plugin.idea.mybatisx.kotlin.injection.KotlinMapperAnnotationInjector"
                            order="first"/>
@@ -29,6 +32,7 @@
                                 implementationClass="com.baomidou.plugin.idea.mybatisx.kotlin.contributor.KotlinMapperMethodCompletionContributor"/>
 
         <codeInsight.lineMarkerProvider language="kotlin" implementationClass="com.baomidou.plugin.idea.mybatisx.provider.MapperLineKotlinMarkerProvider"/>
+        <codeInsight.lineMarkerProvider language="kotlin" implementationClass="com.baomidou.plugin.idea.mybatisx.kotlin.sqlconvert.KotlinCallerRunSqlLineMarkerProvider"/>
         <codeInsight.inlayProvider language="kotlin"
                                    implementationClass="com.baomidou.plugin.idea.mybatisx.kotlin.sqlconvert.KotlinMapperMethodSqlInlayHintsProvider"/>
 
