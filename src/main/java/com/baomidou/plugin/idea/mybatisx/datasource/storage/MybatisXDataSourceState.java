@@ -59,6 +59,7 @@ public final class MybatisXDataSourceState implements PersistentStateComponent<M
     private boolean showAnnotationSqlInlay = true;
     private boolean showDefaultMethodSqlInlay = true;
     private boolean showXmlBoundMethodSqlInlay = true;
+    private boolean showCallerRunSqlGutter = true;
 
     @Transient
     private final transient List<Runnable> changeListeners = new CopyOnWriteArrayList<>();
@@ -488,6 +489,26 @@ public final class MybatisXDataSourceState implements PersistentStateComponent<M
         try {
             MybatisXDataSourceState state = getInstance();
             return state == null || state.isShowXmlBoundMethodSqlInlay();
+        } catch (RuntimeException ignored) {
+            return true;
+        }
+    }
+
+    public boolean isShowCallerRunSqlGutter() {
+        return showCallerRunSqlGutter;
+    }
+
+    public void setShowCallerRunSqlGutter(boolean showCallerRunSqlGutter) {
+        this.showCallerRunSqlGutter = showCallerRunSqlGutter;
+    }
+
+    public static boolean isShowCallerRunSqlGutterSafe() {
+        if (ApplicationManager.getApplication() == null) {
+            return true;
+        }
+        try {
+            MybatisXDataSourceState state = getInstance();
+            return state == null || state.isShowCallerRunSqlGutter();
         } catch (RuntimeException ignored) {
             return true;
         }

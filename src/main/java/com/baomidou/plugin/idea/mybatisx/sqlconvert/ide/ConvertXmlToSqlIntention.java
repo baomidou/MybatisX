@@ -23,9 +23,13 @@ import org.jetbrains.annotations.NotNull;
  */
 public class ConvertXmlToSqlIntention implements IntentionAction, DumbAware {
 
+    private volatile boolean nonXmlTarget = false;
+
     @Override
     public @NotNull String getText() {
-        return MybatisXBundle.message("intention.mybatisx.convertXmlToSql.text");
+        return MybatisXBundle.message(
+            nonXmlTarget ? "intention.mybatisx.runCallerSql.text" : "intention.mybatisx.convertXmlToSql.text"
+        );
     }
 
     @Override
@@ -36,9 +40,12 @@ public class ConvertXmlToSqlIntention implements IntentionAction, DumbAware {
     @Override
     public boolean isAvailable(@NotNull Project project, Editor editor, PsiFile file) {
         if (editor == null || file == null) {
+            nonXmlTarget = false;
             return false;
         }
-        return ConvertXmlToSqlAction.resolveTarget(project, editor, file) != null;
+        ConvertXmlToSqlAction.ResolvedTarget target = ConvertXmlToSqlAction.resolveTarget(project, editor, file);
+        nonXmlTarget = target != null && target.xmlTag() == null;
+        return target != null;
     }
 
     @Override

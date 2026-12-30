@@ -91,6 +91,7 @@ public final class DataSourceQuerySettingsPanel {
     private final JBCheckBox showAnnotationSqlInlayCheckBox = new JBCheckBox("", true);
     private final JBCheckBox showDefaultMethodSqlInlayCheckBox = new JBCheckBox("", true);
     private final JBCheckBox showXmlBoundMethodSqlInlayCheckBox = new JBCheckBox("", true);
+    private final JBCheckBox showCallerRunSqlGutterCheckBox = new JBCheckBox("", true);
     private final JBLabel methodInlayHint = new JBLabel();
     private final JBLabel defaultParseModeLabel = new JBLabel();
     private final ComboBox<DefaultMethodParseMode> defaultParseModeCombo = new ComboBox<>(DefaultMethodParseMode.values());
@@ -283,6 +284,7 @@ public final class DataSourceQuerySettingsPanel {
             .addComponent(showAnnotationSqlInlayCheckBox)
             .addComponent(showDefaultMethodSqlInlayCheckBox)
             .addComponent(showXmlBoundMethodSqlInlayCheckBox)
+            .addComponent(showCallerRunSqlGutterCheckBox)
             .addComponent(indentHint(methodInlayHint))
             .addVerticalGap(6)
             .addComponent(parseModeRow)
@@ -313,6 +315,7 @@ public final class DataSourceQuerySettingsPanel {
         setShowAnnotationSqlInlay(true);
         setShowDefaultMethodSqlInlay(true);
         setShowXmlBoundMethodSqlInlay(true);
+        setShowCallerRunSqlGutter(true);
         setDefaultMethodParseMode(DefaultMethodParseMode.LENIENT);
         setDefaultMethodLogicDeleteMode(LogicDeleteMode.AUTO);
         setDefaultLogicDeleteColumn(LogicDeleteConfig.DEFAULT_COLUMN);
@@ -470,6 +473,19 @@ public final class DataSourceQuerySettingsPanel {
         }
     }
 
+    public boolean isShowCallerRunSqlGutter() {
+        return showCallerRunSqlGutterCheckBox.isSelected();
+    }
+
+    public void setShowCallerRunSqlGutter(boolean enabled) {
+        updatingUi = true;
+        try {
+            showCallerRunSqlGutterCheckBox.setSelected(enabled);
+        } finally {
+            updatingUi = false;
+        }
+    }
+
     public @NotNull DefaultMethodParseMode getDefaultMethodParseMode() {
         Object sel = defaultParseModeCombo.getSelectedItem();
         return sel instanceof DefaultMethodParseMode mode ? mode : DefaultMethodParseMode.LENIENT;
@@ -577,6 +593,7 @@ public final class DataSourceQuerySettingsPanel {
         showAnnotationSqlInlayCheckBox.setText(MybatisXBundle.message("settings.dataSourceQuery.methodInlay.annotation"));
         showDefaultMethodSqlInlayCheckBox.setText(MybatisXBundle.message("settings.dataSourceQuery.methodInlay.defaultWrapper"));
         showXmlBoundMethodSqlInlayCheckBox.setText(MybatisXBundle.message("settings.dataSourceQuery.methodInlay.xmlBound"));
+        showCallerRunSqlGutterCheckBox.setText(MybatisXBundle.message("settings.dataSourceQuery.callerGutter.label"));
         methodInlayHint.setText("<html>" + MybatisXBundle.message("settings.dataSourceQuery.methodInlay.hint") + "</html>");
         defaultParseModeLabel.setText(MybatisXBundle.message("settings.dataSourceQuery.defaultParseMode.label"));
         defaultParseModeHint.setText("<html>" + MybatisXBundle.message("settings.dataSourceQuery.defaultParseMode.hint") + "</html>");

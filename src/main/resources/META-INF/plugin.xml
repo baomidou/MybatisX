@@ -434,6 +434,9 @@
         <!-- Java Mapper 方法（注解 SQL / default Wrapper / 绑定 XML 抽象方法）上方行内快捷操作（运行 SQL） -->
         <codeInsight.inlayProvider language="JAVA"
                                    implementationClass="com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.MapperMethodSqlInlayHintsProvider"/>
+        <!-- Java 调用方（MP2/MP3 BaseMapper 公共方法 / 自定义 Mapper 方法 / Service Lambda 链式调用）左侧行号槽快捷运行 SQL 图标 -->
+        <codeInsight.lineMarkerProvider language="JAVA"
+                                        implementationClass="com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.CallerRunSqlLineMarkerProvider"/>
         <!-- Mapper XML 日期/时间参数实际传参粒度行内提示与推演卡片 -->
         <codeInsight.inlayProvider language="XML"
                                    implementationClass="com.baomidou.plugin.idea.mybatisx.dateparam.MapperXmlDateParamInlayHintsProvider"/>

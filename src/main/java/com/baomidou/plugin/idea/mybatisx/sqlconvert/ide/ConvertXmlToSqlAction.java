@@ -1,6 +1,7 @@
 package com.baomidou.plugin.idea.mybatisx.sqlconvert.ide;
 
 import com.baomidou.plugin.idea.mybatisx.i18n.MybatisXBundle;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.CallerSqlExtractor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.MapperMethodSqlExtractor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlStatementSource;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ui.ConvertXmlToSqlDialog;
@@ -51,6 +52,10 @@ public class ConvertXmlToSqlAction extends AnAction implements DumbAware {
             return;
         }
         ResolvedTarget target = resolveTarget(project, rawEditor, e.getData(CommonDataKeys.PSI_FILE));
+        if (target != null && target.xmlTag() == null) {
+            e.getPresentation().setText(MybatisXBundle.message("action.mybatisx.runCallerSql.text"));
+            e.getPresentation().setDescription(MybatisXBundle.message("action.mybatisx.runCallerSql.description"));
+        }
         e.getPresentation().setEnabledAndVisible(target != null);
     }
 
@@ -81,6 +86,11 @@ public class ConvertXmlToSqlAction extends AnAction implements DumbAware {
         if (tag != null) {
             SqlStatementSource source = PsiXmlStatementExtractor.extract(project, tag);
             new ConvertXmlToSqlDialog(project, source, topFile.getVirtualFile()).show();
+            return;
+        }
+        CallerSqlExtractor.CallerTarget callerTarget = CallerSqlExtractor.findEnclosingCallerTarget(topFile, caretOffset);
+        if (callerTarget != null) {
+            openCallerConvertDialog(project, callerTarget.callPointer());
             return;
         }
         PsiMethod javaMethod = MapperMethodSqlExtractor.findEnclosingJavaMapperMethod(topFile, caretOffset);
@@ -174,6 +184,35 @@ public class ConvertXmlToSqlAction extends AnAction implements DumbAware {
             .submit(AppExecutorUtil.getAppExecutorService());
     }
 
+    /**
+     * Asynchronously extracts a caller-site Mapper or Service ChainWrapper call (Java or Kotlin)
+     * off the EDT and opens the interactive Run SQL dialog.
+     */
+    public static void openCallerConvertDialog(@NotNull Project project,
+                                               @NotNull SmartPsiElementPointer<PsiElement> callPointer) {
+        if (project.isDisposed()) {
+            return;
+        }
+        ReadAction.nonBlocking(() -> {
+                if (project.isDisposed()) {
+                    return null;
+                }
+                PsiElement callEl = callPointer.getElement();
+                if (callEl == null || !callEl.isValid()) {
+                    return null;
+                }
+                MapperMethodSqlExtractor.ExtractedTarget extracted = CallerSqlExtractor.extract(project, callEl);
+                return extracted != null ? new StatementTarget(extracted.source(), extracted.virtualFile()) : null;
+            })
+            .expireWith(project)
+            .finishOnUiThread(ModalityState.defaultModalityState(), target -> {
+                if (target != null && !project.isDisposed()) {
+                    new ConvertXmlToSqlDialog(project, target.source(), target.virtualFile()).show();
+                }
+            })
+            .submit(AppExecutorUtil.getAppExecutorService());
+    }
+
     private static @Nullable StatementTarget extractStatementTarget(@NotNull Project project,
                                                                     @NotNull SmartPsiElementPointer<XmlTag> tagPointer) {
         if (project.isDisposed()) {
@@ -192,7 +231,10 @@ public class ConvertXmlToSqlAction extends AnAction implements DumbAware {
     private record StatementTarget(@NotNull SqlStatementSource source, @Nullable VirtualFile virtualFile) {
     }
 
-    record ResolvedTarget(@Nullable XmlTag xmlTag, @Nullable PsiMethod javaMethod, @Nullable PsiElement kotlinFunction) {
+    record ResolvedTarget(@Nullable XmlTag xmlTag,
+                          @Nullable CallerSqlExtractor.CallerTarget callerTarget,
+                          @Nullable PsiMethod javaMethod,
+                          @Nullable PsiElement kotlinFunction) {
     }
 
     static @Nullable ResolvedTarget resolveTarget(@NotNull Project project,
@@ -212,15 +254,19 @@ public class ConvertXmlToSqlAction extends AnAction implements DumbAware {
         int caretOffset = topEditor.getCaretModel().getOffset();
         XmlTag tag = PsiXmlStatementExtractor.findEnclosingStatementTag(topFile, caretOffset);
         if (tag != null) {
-            return new ResolvedTarget(tag, null, null);
+            return new ResolvedTarget(tag, null, null, null);
+        }
+        CallerSqlExtractor.CallerTarget callerTarget = CallerSqlExtractor.findEnclosingCallerTarget(topFile, caretOffset);
+        if (callerTarget != null) {
+            return new ResolvedTarget(null, callerTarget, null, null);
         }
         PsiMethod javaMethod = MapperMethodSqlExtractor.findEnclosingJavaMapperMethod(topFile, caretOffset);
         if (javaMethod != null) {
-            return new ResolvedTarget(null, javaMethod, null);
+            return new ResolvedTarget(null, null, javaMethod, null);
         }
         PsiElement ktFn = MapperMethodSqlExtractor.findEnclosingKotlinMapperFunction(topFile, caretOffset);
         if (ktFn != null) {
-            return new ResolvedTarget(null, null, ktFn);
+            return new ResolvedTarget(null, null, null, ktFn);
         }
         return null;
     }

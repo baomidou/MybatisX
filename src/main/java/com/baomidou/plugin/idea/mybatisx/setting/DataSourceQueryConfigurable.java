@@ -100,6 +100,7 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
         panel.setShowAnnotationSqlInlay(state.isShowAnnotationSqlInlay());
         panel.setShowDefaultMethodSqlInlay(state.isShowDefaultMethodSqlInlay());
         panel.setShowXmlBoundMethodSqlInlay(state.isShowXmlBoundMethodSqlInlay());
+        panel.setShowCallerRunSqlGutter(state.isShowCallerRunSqlGutter());
         panel.setDefaultMethodParseMode(state.resolveDefaultMethodParseMode());
         panel.setDefaultMethodLogicDeleteMode(state.resolveDefaultMethodLogicDeleteMode());
         panel.setDefaultLogicDeleteColumn(state.getDefaultLogicDeleteColumn());
@@ -123,6 +124,7 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
             || panel.isShowAnnotationSqlInlay() != state.isShowAnnotationSqlInlay()
             || panel.isShowDefaultMethodSqlInlay() != state.isShowDefaultMethodSqlInlay()
             || panel.isShowXmlBoundMethodSqlInlay() != state.isShowXmlBoundMethodSqlInlay()
+            || panel.isShowCallerRunSqlGutter() != state.isShowCallerRunSqlGutter()
             || panel.getDefaultMethodParseMode() != state.resolveDefaultMethodParseMode()
             || panel.getDefaultMethodLogicDeleteMode() != state.resolveDefaultMethodLogicDeleteMode()
             || !Objects.equals(panel.getDefaultLogicDeleteColumn(), state.getDefaultLogicDeleteColumn())
@@ -144,6 +146,7 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
         boolean inlaySettingsChanged = panel.isShowAnnotationSqlInlay() != state.isShowAnnotationSqlInlay()
             || panel.isShowDefaultMethodSqlInlay() != state.isShowDefaultMethodSqlInlay()
             || panel.isShowXmlBoundMethodSqlInlay() != state.isShowXmlBoundMethodSqlInlay()
+            || panel.isShowCallerRunSqlGutter() != state.isShowCallerRunSqlGutter()
             || panel.getDefaultMethodParseMode() != state.resolveDefaultMethodParseMode();
         state.setProviderMode(selected);
         state.setBindingScope(bindingScope);
@@ -153,6 +156,7 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
         state.setShowAnnotationSqlInlay(panel.isShowAnnotationSqlInlay());
         state.setShowDefaultMethodSqlInlay(panel.isShowDefaultMethodSqlInlay());
         state.setShowXmlBoundMethodSqlInlay(panel.isShowXmlBoundMethodSqlInlay());
+        state.setShowCallerRunSqlGutter(panel.isShowCallerRunSqlGutter());
         state.setDefaultMethodParseModeEnum(panel.getDefaultMethodParseMode());
         state.setDefaultMethodLogicDeleteModeEnum(panel.getDefaultMethodLogicDeleteMode());
         state.setDefaultLogicDeleteColumn(panel.getDefaultLogicDeleteColumn());
@@ -185,6 +189,7 @@ public class DataSourceQueryConfigurable implements SearchableConfigurable, Conf
             panel.setShowAnnotationSqlInlay(state.isShowAnnotationSqlInlay());
             panel.setShowDefaultMethodSqlInlay(state.isShowDefaultMethodSqlInlay());
             panel.setShowXmlBoundMethodSqlInlay(state.isShowXmlBoundMethodSqlInlay());
+            panel.setShowCallerRunSqlGutter(state.isShowCallerRunSqlGutter());
             panel.setDefaultMethodParseMode(state.resolveDefaultMethodParseMode());
             panel.setDefaultMethodLogicDeleteMode(state.resolveDefaultMethodLogicDeleteMode());
             panel.setDefaultLogicDeleteColumn(state.getDefaultLogicDeleteColumn());
