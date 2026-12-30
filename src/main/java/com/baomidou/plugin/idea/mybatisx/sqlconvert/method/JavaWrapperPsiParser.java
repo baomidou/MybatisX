@@ -8,6 +8,7 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.WrapperSqlIr.Conditio
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.WrapperSqlIr.DynamicGuard;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.WrapperSqlIr.OperationKind;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.WrapperSqlIr.OrderByItem;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.WrapperSqlIr.PaginationSpec;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.WrapperSqlIr.UpdateAssignment;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.WrapperSqlIr.ValueExpr;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.model.SqlVariableType;
@@ -18,9 +19,11 @@ import com.intellij.psi.JavaTokenType;
 import com.intellij.psi.PsiAnnotation;
 import com.intellij.psi.PsiArrayInitializerExpression;
 import com.intellij.psi.PsiArrayType;
+import com.intellij.psi.PsiAssignmentExpression;
 import com.intellij.psi.PsiBinaryExpression;
 import com.intellij.psi.PsiBlockStatement;
 import com.intellij.psi.PsiClass;
+import com.intellij.psi.PsiClassObjectAccessExpression;
 import com.intellij.psi.PsiClassType;
 import com.intellij.psi.PsiCodeBlock;
 import com.intellij.psi.PsiConstantEvaluationHelper;
@@ -44,6 +47,7 @@ import com.intellij.psi.PsiNewExpression;
 import com.intellij.psi.PsiParameter;
 import com.intellij.psi.PsiParenthesizedExpression;
 import com.intellij.psi.PsiPrefixExpression;
+import com.intellij.psi.PsiRecordComponent;
 import com.intellij.psi.PsiReferenceExpression;
 import com.intellij.psi.PsiReturnStatement;
 import com.intellij.psi.PsiStatement;
@@ -92,17 +96,33 @@ public final class JavaWrapperPsiParser {
         "(?i)^\\s*limit\\s+(\\d+)\\s*$"
     );
 
-    private static final Set<String> TERMINAL_METHOD_NAMES = Set.of(
+    public static final Set<String> TERMINAL_METHOD_NAMES = Set.of(
+        "insert", "insertAllColumn", "insertOrUpdate",
         "selectList", "selectOne", "selectFirstOne", "selectCount", "exists",
-        "selectPage", "selectById", "selectBatchIds", "selectObjs", "selectMaps",
-        "delete", "deleteById", "deleteBatchIds", "update", "updateById"
+        "selectPage", "selectMapsPage", "selectById", "selectBatchIds", "selectByIds",
+        "selectByMap", "selectObjs", "selectMaps",
+        "delete", "deleteById", "deleteBatchIds", "deleteByIds", "deleteByMap",
+        "update", "updateById", "updateAllColumnById", "updateForSet"
+    );
+
+    public static final Set<String> CHAIN_TERMINAL_METHOD_NAMES = Set.of(
+        "list", "one", "oneOpt", "count", "exists", "page", "update", "remove"
+    );
+
+    public static final Set<String> CHAIN_STARTER_METHOD_NAMES = Set.of(
+        "lambdaQuery", "query", "lambdaUpdate", "update", "ktQuery", "ktUpdate",
+        "lambdaQueryChain", "queryChain", "lambdaUpdateChain", "updateChain", "ktQueryChain", "ktUpdateChain"
     );
 
     private static final Set<String> WRAPPER_KEYWORDS = Set.of(
         "LambdaQueryWrapper", "LambdaUpdateWrapper", "QueryWrapper", "UpdateWrapper",
-        "Wrappers", "selectList", "selectOne", "selectFirstOne", "selectCount",
-        "selectPage", "selectById", "selectBatchIds", "selectObjs", "selectMaps",
-        "exists", "delete(", "deleteById", "deleteBatchIds", "update(", "updateById"
+        "EntityWrapper", "Condition", "Wrappers", "ChainWrappers",
+        "insert(", "insertAllColumn", "insertOrUpdate",
+        "selectList", "selectOne", "selectFirstOne", "selectCount",
+        "selectPage", "selectMapsPage", "selectById", "selectBatchIds", "selectByIds",
+        "selectByMap", "selectObjs", "selectMaps",
+        "exists", "delete(", "deleteById", "deleteBatchIds", "deleteByIds", "deleteByMap",
+        "update(", "updateById", "updateAllColumnById", "updateForSet"
     );
 
     private static final Map<String, CompareOp> COMPARE_METHODS = Map.ofEntries(
@@ -189,21 +209,59 @@ public final class JavaWrapperPsiParser {
         if (body == null || mapperClass == null) {
             return Optional.empty();
         }
-        ParserContext ctx = new ParserContext(method.getProject(), mapperClass, method);
+        ParserContext ctx = new ParserContext(method.getProject(), mapperClass, method, method.getName(), false);
         ctx.analyzeBlock(body, DynamicGuard.ALWAYS, false);
-        return ctx.buildIr();
+        return ctx.buildIr(method.getContainingFile());
+    }
+
+    /**
+     * Parses a specific Mapper or Service ChainWrapper terminal call at a caller site
+     * (e.g. inside a Service/Manager/Controller/Test method), tracking local {@code Wrapper},
+     * {@code Entity}, {@code Map}, {@code Page}/{@code RowBounds} variables and conditional
+     * {@code if (...)} mutations preceding {@code targetCall}.
+     */
+    public static @NotNull Optional<WrapperSqlIr> parseAtCallSite(@NotNull PsiMethodCallExpression targetCall,
+                                                                  @Nullable PsiClass mapperClass,
+                                                                  @Nullable PsiClass explicitEntityClass,
+                                                                  @NotNull String statementMethodName) {
+        if (!targetCall.isValid()) {
+            return Optional.empty();
+        }
+        Project project = targetCall.getProject();
+        PsiMethod enclosingMethod = PsiTreeUtil.getParentOfType(targetCall, PsiMethod.class, true);
+        ParserContext ctx = new ParserContext(project, mapperClass, enclosingMethod, statementMethodName, true);
+        ctx.noteEntityClass(explicitEntityClass);
+
+        PsiCodeBlock enclosingBlock = enclosingMethod != null
+            ? enclosingMethod.getBody()
+            : PsiTreeUtil.getParentOfType(targetCall, PsiCodeBlock.class, true);
+        if (enclosingBlock != null) {
+            ctx.analyzeBlockUpToTarget(enclosingBlock, targetCall, DynamicGuard.ALWAYS);
+        }
+
+        ParserContext.TerminalResult term = ctx.tryParseChainTerminalCall(targetCall, DynamicGuard.ALWAYS);
+        if (term == null) {
+            term = ctx.tryParseDirectTerminalCall(targetCall, DynamicGuard.ALWAYS, true);
+        }
+        if (term == null) {
+            return Optional.empty();
+        }
+        ctx.terminalResult = term;
+        return ctx.buildIr(targetCall.getContainingFile());
     }
 
     private static final class WrapperState {
         final List<ConditionNode> currentAndGroup = new ArrayList<>();
         final List<List<ConditionNode>> orGroups = new ArrayList<>();
         final List<String> explicitSelectColumns = new ArrayList<>();
+        final List<UpdateAssignment> insertAssignments = new ArrayList<>();
         final List<UpdateAssignment> updateAssignments = new ArrayList<>();
         final List<String> groupByColumns = new ArrayList<>();
         final List<OrderByItem> orderByItems = new ArrayList<>();
         @Nullable PsiClass explicitEntityClass;
         @Nullable String havingSql;
         @Nullable Integer limit;
+        @Nullable PaginationSpec pagination;
         @Nullable String rawLastSql;
         boolean hasFlatOr;
 
@@ -250,6 +308,7 @@ public final class JavaWrapperPsiParser {
             List<ConditionNode> otherConds = other.buildConditions();
             this.currentAndGroup.addAll(otherConds);
             this.explicitSelectColumns.addAll(other.explicitSelectColumns);
+            this.insertAssignments.addAll(other.insertAssignments);
             this.updateAssignments.addAll(other.updateAssignments);
             this.groupByColumns.addAll(other.groupByColumns);
             this.orderByItems.addAll(other.orderByItems);
@@ -258,6 +317,9 @@ public final class JavaWrapperPsiParser {
             }
             if (this.limit == null) {
                 this.limit = other.limit;
+            }
+            if (this.pagination == null) {
+                this.pagination = other.pagination;
             }
             if (this.rawLastSql == null) {
                 this.rawLastSql = other.rawLastSql;
@@ -270,14 +332,31 @@ public final class JavaWrapperPsiParser {
         @Nullable PsiClass entityClass;
     }
 
+    private static final class MapVarState {
+        record EntrySpec(@NotNull String column, @NotNull ValueExpr value, @NotNull DynamicGuard guard) {
+        }
+
+        final List<EntrySpec> entries = new ArrayList<>();
+    }
+
+    private static final class PageVarState {
+        @Nullable PsiExpression currentOrOffset;
+        @Nullable PsiExpression sizeOrLimit;
+        boolean isRowBounds;
+    }
+
     private static final class ParserContext {
         final Project project;
-        final PsiClass mapperClass;
-        final PsiMethod method;
+        @Nullable PsiClass mapperClass;
+        final @Nullable PsiMethod method;
+        final String statementMethodName;
+        final boolean callSiteMode;
         final Map<String, PsiParameter> paramsByName = new LinkedHashMap<>();
         final Map<String, String> paramSqlNames = new LinkedHashMap<>();
         final Map<String, WrapperState> wrapperVars = new HashMap<>();
         final Map<String, EntityVarState> entityVars = new HashMap<>();
+        final Map<String, MapVarState> mapVars = new HashMap<>();
+        final Map<String, PageVarState> pageVars = new HashMap<>();
         final Map<String, PsiExpression> simpleLocalVars = new HashMap<>();
         final Map<String, TerminalResult> resultVars = new HashMap<>();
         final Map<String, SqlVariableType> javaTypeHints = new LinkedHashMap<>();
@@ -298,14 +377,28 @@ public final class JavaWrapperPsiParser {
         ) {
         }
 
-        ParserContext(@NotNull Project project, @NotNull PsiClass mapperClass, @NotNull PsiMethod method) {
+        ParserContext(@NotNull Project project,
+                      @Nullable PsiClass mapperClass,
+                      @Nullable PsiMethod method,
+                      @NotNull String statementMethodName,
+                      boolean callSiteMode) {
             this.project = project;
             this.mapperClass = mapperClass;
             this.method = method;
-            for (PsiParameter param : method.getParameterList().getParameters()) {
-                String javaName = param.getName();
-                paramsByName.put(javaName, param);
-                paramSqlNames.put(javaName, resolveParamSqlName(param));
+            this.statementMethodName = statementMethodName;
+            this.callSiteMode = callSiteMode;
+            if (method != null) {
+                for (PsiParameter param : method.getParameterList().getParameters()) {
+                    String javaName = param.getName();
+                    paramsByName.put(javaName, param);
+                    paramSqlNames.put(javaName, resolveParamSqlName(param));
+                }
+            }
+        }
+
+        void noteMapperClass(@Nullable PsiClass candidate) {
+            if (candidate != null && (this.mapperClass == null || EntityMetadataResolver.isKnownBaseMapperClass(this.mapperClass))) {
+                this.mapperClass = candidate;
             }
         }
 
@@ -336,6 +429,44 @@ public final class JavaWrapperPsiParser {
         void analyzeBlock(@NotNull PsiCodeBlock block, @NotNull DynamicGuard activeGuard, boolean insideConditional) {
             for (PsiStatement stmt : block.getStatements()) {
                 analyzeStatement(stmt, activeGuard, insideConditional);
+            }
+        }
+
+        void analyzeBlockUpToTarget(@NotNull PsiCodeBlock block,
+                                    @NotNull PsiMethodCallExpression targetCall,
+                                    @NotNull DynamicGuard activeGuard) {
+            int targetStart = targetCall.getTextRange().getStartOffset();
+            for (PsiStatement stmt : block.getStatements()) {
+                int stmtStart = stmt.getTextRange().getStartOffset();
+                int stmtEnd = stmt.getTextRange().getEndOffset();
+                if (stmtEnd <= targetStart) {
+                    analyzeStatement(stmt, activeGuard, false);
+                } else if (PsiTreeUtil.isAncestor(stmt, targetCall, false)) {
+                    analyzeAncestorStatementUpToTarget(stmt, targetCall, activeGuard);
+                    break;
+                } else if (stmtStart > targetStart) {
+                    break;
+                }
+            }
+        }
+
+        private void analyzeAncestorStatementUpToTarget(@NotNull PsiStatement stmt,
+                                                        @NotNull PsiMethodCallExpression targetCall,
+                                                        @NotNull DynamicGuard activeGuard) {
+            if (stmt instanceof PsiBlockStatement blockStmt) {
+                analyzeBlockUpToTarget(blockStmt.getCodeBlock(), targetCall, activeGuard);
+            } else if (stmt instanceof PsiIfStatement ifStmt) {
+                PsiStatement thenBranch = ifStmt.getThenBranch();
+                PsiStatement elseBranch = ifStmt.getElseBranch();
+                if (thenBranch != null && PsiTreeUtil.isAncestor(thenBranch, targetCall, false)) {
+                    analyzeAncestorStatementUpToTarget(thenBranch, targetCall, activeGuard);
+                } else if (elseBranch != null && PsiTreeUtil.isAncestor(elseBranch, targetCall, false)) {
+                    analyzeAncestorStatementUpToTarget(elseBranch, targetCall, activeGuard);
+                }
+            } else if (stmt instanceof PsiTryStatement tryStmt) {
+                if (tryStmt.getTryBlock() != null && PsiTreeUtil.isAncestor(tryStmt.getTryBlock(), targetCall, false)) {
+                    analyzeBlockUpToTarget(tryStmt.getTryBlock(), targetCall, activeGuard);
+                }
             }
         }
 
@@ -381,26 +512,41 @@ public final class JavaWrapperPsiParser {
         private void handleLocalVariable(@NotNull PsiLocalVariable var, @NotNull DynamicGuard activeGuard) {
             String varName = var.getName();
             PsiExpression init = unwrapParens(var.getInitializer());
-            if (init == null) {
-                return;
-            }
-            if (isWrapperType(var.getType()) || isWrapperExpression(init)) {
+            if (isWrapperType(var.getType()) || EntityMetadataResolver.isChainWrapperType(var.getType())
+                || (init != null && isWrapperExpression(init))) {
                 WrapperState state = new WrapperState();
                 extractWrapperGenericEntity(var.getType()).ifPresent(cls -> {
                     state.explicitEntityClass = cls;
                     noteEntityClass(cls);
                 });
-                parseWrapperExpression(init, state, activeGuard);
+                if (init != null) {
+                    parseWrapperExpression(init, state, activeGuard);
+                }
                 wrapperVars.put(varName, state);
                 return;
             }
-            TerminalResult term = tryParseTerminalWithPostProcessing(init, activeGuard);
-            if (term != null) {
-                resultVars.put(varName, term);
-                if (terminalResult == null) {
-                    terminalResult = term;
-                }
+            if (init == null) {
                 return;
+            }
+            MapVarState mapState = tryParseMapInitializer(init, var.getType(), activeGuard);
+            if (mapState != null) {
+                mapVars.put(varName, mapState);
+                return;
+            }
+            PageVarState pageState = tryParsePageInitializer(init, var.getType());
+            if (pageState != null) {
+                pageVars.put(varName, pageState);
+                return;
+            }
+            if (!callSiteMode) {
+                TerminalResult term = tryParseTerminalWithPostProcessing(init, activeGuard);
+                if (term != null) {
+                    resultVars.put(varName, term);
+                    if (terminalResult == null) {
+                        terminalResult = term;
+                    }
+                    return;
+                }
             }
             EntityVarState entityState = tryParseEntityBuilder(init, var.getType(), activeGuard);
             if (entityState != null) {
@@ -415,8 +561,33 @@ public final class JavaWrapperPsiParser {
             if (expr == null) {
                 return;
             }
+            if (expr instanceof PsiAssignmentExpression assign
+                && assign.getLExpression() instanceof PsiReferenceExpression lRef
+                && lRef.getQualifierExpression() == null) {
+                String varName = lRef.getReferenceName();
+                PsiExpression rhs = unwrapParens(assign.getRExpression());
+                if (varName != null && rhs != null) {
+                    if (wrapperVars.containsKey(varName) || isWrapperExpression(rhs) || isWrapperType(rhs.getType())) {
+                        WrapperState st = wrapperVars.computeIfAbsent(varName, k -> new WrapperState());
+                        parseWrapperExpression(rhs, st, activeGuard);
+                        return;
+                    }
+                    PageVarState ps = tryParsePageInitializer(rhs, rhs.getType());
+                    if (ps != null) {
+                        pageVars.put(varName, ps);
+                        return;
+                    }
+                    EntityVarState es = tryParseEntityBuilder(rhs, rhs.getType(), activeGuard);
+                    if (es != null) {
+                        entityVars.put(varName, es);
+                        return;
+                    }
+                    simpleLocalVars.put(varName, rhs);
+                }
+                return;
+            }
             if (expr instanceof PsiMethodCallExpression call) {
-                // Check if mutating a tracked Wrapper variable: wrapper.eq(...).eqIfPresent(...)
+                // Check if mutating a tracked Wrapper / Entity / Map / Page variable
                 String rootVar = findRootVariableName(call);
                 if (rootVar != null && wrapperVars.containsKey(rootVar)) {
                     parseWrapperExpression(call, wrapperVars.get(rootVar), activeGuard);
@@ -426,10 +597,19 @@ public final class JavaWrapperPsiParser {
                     parseEntitySetterChain(call, entityVars.get(rootVar), activeGuard);
                     return;
                 }
-                TerminalResult term = tryParseTerminalWithPostProcessing(call, activeGuard);
-                if (term != null) {
-                    terminalResult = term;
+                if (rootVar != null && mapVars.containsKey(rootVar)) {
+                    parseMapMutationChain(call, mapVars.get(rootVar), activeGuard);
                     return;
+                }
+                if (rootVar != null && pageVars.containsKey(rootVar)) {
+                    parsePageMutationChain(call, pageVars.get(rootVar));
+                    return;
+                }
+                if (!callSiteMode) {
+                    TerminalResult term = tryParseTerminalWithPostProcessing(call, activeGuard);
+                    if (term != null) {
+                        terminalResult = term;
+                    }
                 }
             }
         }
@@ -437,6 +617,9 @@ public final class JavaWrapperPsiParser {
         private void handleReturnStatement(@NotNull PsiReturnStatement retStmt,
                                            @NotNull DynamicGuard activeGuard,
                                            boolean insideConditional) {
+            if (callSiteMode) {
+                return;
+            }
             PsiExpression val = unwrapParens(retStmt.getReturnValue());
             if (val == null) {
                 return;
@@ -636,10 +819,74 @@ public final class JavaWrapperPsiParser {
 
         private @Nullable TerminalResult tryParseDirectTerminalCall(@NotNull PsiMethodCallExpression call,
                                                                     @NotNull DynamicGuard activeGuard) {
-            PsiExpression qual = unwrapParens(call.getMethodExpression().getQualifierExpression());
-            // Terminal calls on BaseMapper/BaseMapperX are unqualified (`selectList(...)`) or `this.selectList(...)`
-            if (qual != null && !"this".equals(qual.getText())) {
+            TerminalResult chainTerm = tryParseChainTerminalCall(call, activeGuard);
+            if (chainTerm != null) {
+                return chainTerm;
+            }
+            return tryParseDirectTerminalCall(call, activeGuard, false);
+        }
+
+        private @Nullable TerminalResult tryParseChainTerminalCall(@NotNull PsiMethodCallExpression call,
+                                                                   @NotNull DynamicGuard activeGuard) {
+            String name = call.getMethodExpression().getReferenceName();
+            if (name == null || !CHAIN_TERMINAL_METHOD_NAMES.contains(name)) {
                 return null;
+            }
+            PsiExpression qual = unwrapParens(call.getMethodExpression().getQualifierExpression());
+            if (qual == null) {
+                return null;
+            }
+            if (!EntityMetadataResolver.isChainWrapperType(qual.getType()) && !looksLikeChainStarterExpression(qual)) {
+                return null;
+            }
+            EntityMetadataResolver.ResolvedMapperContext rx =
+                EntityMetadataResolver.resolveMapperAndEntityFromType(project, qual.getType());
+            noteMapperClass(rx.mapperClass());
+            noteEntityClass(rx.entityClass());
+
+            WrapperState ws = new WrapperState();
+            if (rx.entityClass() != null) {
+                ws.explicitEntityClass = rx.entityClass();
+            }
+            parseWrapperExpression(qual, ws, activeGuard);
+
+            PsiExpression[] args = call.getArgumentList().getExpressions();
+            return switch (name) {
+                case "list" -> new TerminalResult(OperationKind.SELECT_LIST, ws, false);
+                case "one", "oneOpt" -> new TerminalResult(OperationKind.SELECT_ONE, ws, false);
+                case "count" -> new TerminalResult(OperationKind.SELECT_COUNT, ws, false);
+                case "exists" -> new TerminalResult(OperationKind.SELECT_EXISTS, ws, false);
+                case "page" -> {
+                    if (args.length >= 1) {
+                        ws.pagination = resolvePaginationSpec(args[0]);
+                    }
+                    yield new TerminalResult(OperationKind.SELECT_PAGE, ws, false);
+                }
+                case "update" -> {
+                    if (args.length == 1) {
+                        extractUpdateEntityAssignments(args[0], ws, activeGuard, false);
+                    }
+                    yield new TerminalResult(OperationKind.UPDATE, ws, false);
+                }
+                case "remove" -> new TerminalResult(OperationKind.DELETE, ws, false);
+                default -> null;
+            };
+        }
+
+        private @Nullable TerminalResult tryParseDirectTerminalCall(@NotNull PsiMethodCallExpression call,
+                                                                    @NotNull DynamicGuard activeGuard,
+                                                                    boolean allowAnyMapperQualifier) {
+            PsiExpression qual = unwrapParens(call.getMethodExpression().getQualifierExpression());
+            if (!allowAnyMapperQualifier) {
+                // In default methods on BaseMapper/BaseMapperX, terminal calls are unqualified or `this.xxx(...)`
+                if (qual != null && !"this".equals(qual.getText())) {
+                    return null;
+                }
+            } else if (qual != null) {
+                EntityMetadataResolver.ResolvedMapperContext rx =
+                    EntityMetadataResolver.resolveMapperAndEntityFromType(project, qual.getType());
+                noteMapperClass(rx.mapperClass());
+                noteEntityClass(rx.entityClass());
             }
             String name = call.getMethodExpression().getReferenceName();
             if (name == null || !TERMINAL_METHOD_NAMES.contains(name)) {
@@ -649,6 +896,23 @@ public final class JavaWrapperPsiParser {
             WrapperState ws = new WrapperState();
 
             switch (name) {
+                case "insert", "insertOrUpdate" -> {
+                    if (args.length == 1) {
+                        extractInsertEntityAssignments(args[0], ws, activeGuard, false);
+                        if ("insertOrUpdate".equals(name)) {
+                            warn("insertOrUpdate rendered as INSERT preview.", false);
+                        }
+                        return new TerminalResult(OperationKind.INSERT, ws, false);
+                    }
+                    return null;
+                }
+                case "insertAllColumn" -> {
+                    if (args.length == 1) {
+                        extractInsertEntityAssignments(args[0], ws, activeGuard, true);
+                        return new TerminalResult(OperationKind.INSERT, ws, false);
+                    }
+                    return null;
+                }
                 case "selectList" -> {
                     if (args.length == 0) {
                         return new TerminalResult(OperationKind.SELECT_LIST, ws, false);
@@ -656,6 +920,11 @@ public final class JavaWrapperPsiParser {
                     if (args.length == 1) {
                         resolveWrapperArg(args[0], ws, activeGuard);
                         return new TerminalResult(OperationKind.SELECT_LIST, ws, false);
+                    }
+                    if (args.length == 2 && isPaginationArg(args[0])) {
+                        ws.pagination = resolvePaginationSpec(args[0]);
+                        resolveWrapperArg(args[1], ws, activeGuard);
+                        return new TerminalResult(OperationKind.SELECT_PAGE, ws, false);
                     }
                     if (args.length == 2 || args.length == 4) {
                         parseShortcutEqualityPairs(args, ws, activeGuard);
@@ -665,7 +934,11 @@ public final class JavaWrapperPsiParser {
                 }
                 case "selectOne" -> {
                     if (args.length == 1) {
-                        resolveWrapperArg(args[0], ws, activeGuard);
+                        if (isMp2EntitySelectOneCall(call, args[0])) {
+                            applyEntityWhereConditions(args[0], ws, activeGuard);
+                        } else {
+                            resolveWrapperArg(args[0], ws, activeGuard);
+                        }
                         return new TerminalResult(OperationKind.SELECT_ONE, ws, false);
                     }
                     if (args.length == 2 && isWrapperOrNullArg(args[0]) && isBooleanArg(args[1])) {
@@ -710,8 +983,9 @@ public final class JavaWrapperPsiParser {
                     }
                     return null;
                 }
-                case "selectPage" -> {
+                case "selectPage", "selectMapsPage" -> {
                     if (args.length >= 2) {
+                        ws.pagination = resolvePaginationSpec(args[0]);
                         resolveWrapperArg(args[args.length - 1], ws, activeGuard);
                         return new TerminalResult(OperationKind.SELECT_PAGE, ws, false);
                     }
@@ -721,6 +995,11 @@ public final class JavaWrapperPsiParser {
                     if (args.length == 1) {
                         resolveWrapperArg(args[0], ws, activeGuard);
                         return new TerminalResult(OperationKind.SELECT_LIST, ws, false);
+                    }
+                    if (args.length == 2 && isPaginationArg(args[0])) {
+                        ws.pagination = resolvePaginationSpec(args[0]);
+                        resolveWrapperArg(args[1], ws, activeGuard);
+                        return new TerminalResult(OperationKind.SELECT_PAGE, ws, false);
                     }
                     return null;
                 }
@@ -733,11 +1012,18 @@ public final class JavaWrapperPsiParser {
                     }
                     return null;
                 }
-                case "selectBatchIds" -> {
+                case "selectBatchIds", "selectByIds" -> {
                     if (args.length == 1) {
                         String pk = resolvePrimaryKeyColumn();
-                        ValueExpr val = resolveValueExpr(args[0], "ids");
+                        ValueExpr val = resolveCollectionArgValue(args[0], "ids");
                         ws.currentAndGroup.add(new ConditionNode.In(pk, false, val, activeGuard));
+                        return new TerminalResult(OperationKind.SELECT_LIST, ws, false);
+                    }
+                    return null;
+                }
+                case "selectByMap" -> {
+                    if (args.length == 1) {
+                        applyColumnMapConditions(args[0], ws, activeGuard);
                         return new TerminalResult(OperationKind.SELECT_LIST, ws, false);
                     }
                     return null;
@@ -754,19 +1040,26 @@ public final class JavaWrapperPsiParser {
                     return null;
                 }
                 case "deleteById" -> {
-                    if (args.length == 1) {
+                    if (args.length == 1 || (args.length == 2 && isBooleanArg(args[1]))) {
                         String pk = resolvePrimaryKeyColumn();
-                        ValueExpr val = resolveValueExpr(args[0], "id");
+                        ValueExpr val = resolvePkOrEntityIdValue(args[0]);
                         ws.currentAndGroup.add(new ConditionNode.Comparison(pk, CompareOp.EQ, val, activeGuard));
                         return new TerminalResult(OperationKind.DELETE, ws, false);
                     }
                     return null;
                 }
-                case "deleteBatchIds" -> {
-                    if (args.length == 1) {
+                case "deleteBatchIds", "deleteByIds" -> {
+                    if (args.length == 1 || (args.length == 2 && isBooleanArg(args[1]))) {
                         String pk = resolvePrimaryKeyColumn();
-                        ValueExpr val = resolveValueExpr(args[0], "ids");
+                        ValueExpr val = resolveCollectionArgValue(args[0], "ids");
                         ws.currentAndGroup.add(new ConditionNode.In(pk, false, val, activeGuard));
+                        return new TerminalResult(OperationKind.DELETE, ws, false);
+                    }
+                    return null;
+                }
+                case "deleteByMap" -> {
+                    if (args.length == 1) {
+                        applyColumnMapConditions(args[0], ws, activeGuard);
                         return new TerminalResult(OperationKind.DELETE, ws, false);
                     }
                     return null;
@@ -777,21 +1070,35 @@ public final class JavaWrapperPsiParser {
                         return new TerminalResult(OperationKind.UPDATE, ws, false);
                     }
                     if (args.length == 2) {
-                        extractUpdateEntityAssignments(args[0], ws, activeGuard);
+                        extractUpdateEntityAssignments(args[0], ws, activeGuard, false);
                         resolveWrapperArg(args[1], ws, activeGuard);
                         return new TerminalResult(OperationKind.UPDATE, ws, false);
                     }
                     return null;
                 }
-                case "updateById" -> {
+                case "updateForSet" -> {
+                    if (args.length == 2) {
+                        String setSql = resolveStringLiteral(args[0]);
+                        if (setSql != null && !setSql.isBlank()) {
+                            ws.updateAssignments.add(new UpdateAssignment("", null, setSql.trim(), activeGuard));
+                        } else {
+                            ValueExpr setVar = resolveValueExpr(args[0], "setSql");
+                            if (setVar instanceof ValueExpr.Variable v) {
+                                javaTypeHints.put(v.name(), SqlVariableType.RAW);
+                                ws.updateAssignments.add(new UpdateAssignment("", null, "${" + v.name() + "}", activeGuard));
+                            }
+                        }
+                        resolveWrapperArg(args[1], ws, activeGuard);
+                        return new TerminalResult(OperationKind.UPDATE, ws, false);
+                    }
+                    return null;
+                }
+                case "updateById", "updateAllColumnById" -> {
                     if (args.length == 1) {
-                        extractUpdateEntityAssignments(args[0], ws, activeGuard);
+                        boolean allColumns = "updateAllColumnById".equals(name);
+                        extractUpdateEntityAssignments(args[0], ws, activeGuard, allColumns);
                         String pk = resolvePrimaryKeyColumn();
-                        PsiExpression entityExpr = unwrapParens(args[0]);
-                        String pkVar = (entityExpr instanceof PsiReferenceExpression ref && ref.getQualifierExpression() == null)
-                            ? resolveVarDisplayName(ref.getReferenceName()) + "." + resolvePrimaryKeyProperty()
-                            : "id";
-                        ValueExpr pkExpr = new ValueExpr.Variable(pkVar, null, null, null);
+                        ValueExpr pkExpr = resolveEntityPrimaryKeyExpr(args[0]);
                         ws.currentAndGroup.add(new ConditionNode.Comparison(pk, CompareOp.EQ, pkExpr, activeGuard));
                         return new TerminalResult(OperationKind.UPDATE, ws, false);
                     }
@@ -817,51 +1124,300 @@ public final class JavaWrapperPsiParser {
             }
         }
 
-        private void extractUpdateEntityAssignments(@NotNull PsiExpression rawEntityArg,
+        private @NotNull ValueExpr resolveCollectionArgValue(@NotNull PsiExpression rawArg, @NotNull String fallbackHint) {
+            ValueExpr val = resolveValueExpr(rawArg, fallbackHint);
+            if (val instanceof ValueExpr.Variable v) {
+                javaTypeHints.put(v.name(), SqlVariableType.COLLECTION);
+            }
+            return val;
+        }
+
+        private boolean isMp2EntitySelectOneCall(@NotNull PsiMethodCallExpression call, @NotNull PsiExpression rawArg) {
+            PsiExpression arg = unwrapParens(rawArg);
+            if (arg == null || isNullLiteral(arg)) {
+                return false;
+            }
+            if (isWrapperOrNullArg(arg)) {
+                return false;
+            }
+            PsiMethod resolved = call.resolveMethod();
+            if (resolved != null && resolved.getParameterList().getParametersCount() == 1) {
+                PsiType paramType = resolved.getParameterList().getParameters()[0].getType();
+                if (isWrapperType(paramType)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private @NotNull ValueExpr resolvePkOrEntityIdValue(@NotNull PsiExpression rawArg) {
+            PsiExpression arg = unwrapParens(rawArg);
+            if (arg == null) {
+                return new ValueExpr.Literal("NULL");
+            }
+            if (arg instanceof PsiReferenceExpression ref && ref.getQualifierExpression() == null) {
+                String varName = ref.getReferenceName();
+                if (varName != null && entityVars.containsKey(varName)) {
+                    return resolveEntityPrimaryKeyExpr(arg);
+                }
+            }
+            EntityMetadata meta = entityMeta();
+            PsiClass argCls = resolveClassFromType(arg.getType());
+            if (argCls != null && meta.entityClass() != null
+                && (argCls.isEquivalentTo(meta.entityClass()) || argCls.isInheritor(meta.entityClass(), true))) {
+                return resolveEntityPrimaryKeyExpr(arg);
+            }
+            return resolveValueExpr(arg, "id");
+        }
+
+        private @NotNull ValueExpr resolveEntityPrimaryKeyExpr(@NotNull PsiExpression rawEntityArg) {
+            PsiExpression entityExpr = unwrapParens(rawEntityArg);
+            String pkCol = resolvePrimaryKeyColumn();
+            if (entityExpr instanceof PsiReferenceExpression ref && ref.getQualifierExpression() == null) {
+                String varName = ref.getReferenceName();
+                if (varName != null && entityVars.containsKey(varName)) {
+                    EntityVarState st = entityVars.get(varName);
+                    for (int i = st.assignments.size() - 1; i >= 0; i--) {
+                        UpdateAssignment assign = st.assignments.get(i);
+                        if (pkCol.equals(assign.column()) && assign.value() != null) {
+                            return assign.value();
+                        }
+                    }
+                }
+                String pkVar = resolveVarDisplayName(varName) + "." + resolvePrimaryKeyProperty();
+                return createVariableWithType(pkVar, resolveEntityFieldType(resolvePrimaryKeyProperty()));
+            }
+            EntityVarState inline = entityExpr != null ? tryParseEntityBuilder(entityExpr, entityExpr.getType(), DynamicGuard.ALWAYS) : null;
+            if (inline != null) {
+                for (int i = inline.assignments.size() - 1; i >= 0; i--) {
+                    UpdateAssignment assign = inline.assignments.get(i);
+                    if (pkCol.equals(assign.column()) && assign.value() != null) {
+                        return assign.value();
+                    }
+                }
+            }
+            return createVariableWithType("id", resolveEntityFieldType(resolvePrimaryKeyProperty()));
+        }
+
+        private @Nullable PsiType resolveEntityFieldType(@NotNull String propertyName) {
+            PsiClass entityCls = entityMeta().entityClass();
+            if (entityCls == null) {
+                return null;
+            }
+            PsiField field = entityCls.findFieldByName(propertyName, true);
+            return field != null ? field.getType() : null;
+        }
+
+        private void extractInsertEntityAssignments(@NotNull PsiExpression rawEntityArg,
                                                     @NotNull WrapperState ws,
-                                                    @NotNull DynamicGuard activeGuard) {
+                                                    @NotNull DynamicGuard activeGuard,
+                                                    boolean allColumns) {
             PsiExpression entityArg = unwrapParens(rawEntityArg);
             if (entityArg == null || isNullLiteral(entityArg)) {
                 return;
             }
+            EntityVarState tracked = resolveTrackedOrInlineEntity(entityArg, activeGuard);
+            if (tracked != null) {
+                noteEntityClass(tracked.entityClass);
+                if (!allColumns && !tracked.assignments.isEmpty()) {
+                    ws.insertAssignments.addAll(tracked.assignments);
+                    return;
+                }
+                if (allColumns && !tracked.assignments.isEmpty()) {
+                    Map<String, UpdateAssignment> byCol = new LinkedHashMap<>();
+                    for (UpdateAssignment a : tracked.assignments) {
+                        byCol.put(a.column(), a);
+                    }
+                    for (String col : entityMeta().columns()) {
+                        UpdateAssignment explicit = byCol.get(col);
+                        if (explicit != null) {
+                            ws.insertAssignments.add(new UpdateAssignment(col, explicit.value(), null, activeGuard));
+                        } else {
+                            ws.insertAssignments.add(new UpdateAssignment(col, new ValueExpr.Literal("NULL"), null, activeGuard));
+                        }
+                    }
+                    return;
+                }
+            }
+
+            String varPrefix = extractCleanVarBaseName(entityArg, "entity");
+            PsiClass argCls = resolveClassFromType(entityArg.getType());
+            if (argCls != null && !isNonEntityHelperClass(argCls)) {
+                noteEntityClass(argCls);
+            }
+            EntityMetadata meta = entityMeta();
+            Set<String> seenCols = new HashSet<>();
+            for (Map.Entry<String, String> entry : meta.propertyToColumn().entrySet()) {
+                String prop = entry.getKey();
+                String col = entry.getValue();
+                if (!seenCols.add(col)) {
+                    continue;
+                }
+                String fullVar = varPrefix + "." + prop;
+                ValueExpr.Variable valVar = createVariableWithType(fullVar, resolveEntityFieldType(prop));
+                DynamicGuard guard = allColumns
+                    ? activeGuard
+                    : DynamicGuard.And.combine(activeGuard, new DynamicGuard.NotNull(fullVar));
+                ws.insertAssignments.add(new UpdateAssignment(col, valVar, null, guard));
+            }
+        }
+
+        private void applyEntityWhereConditions(@NotNull PsiExpression rawEntityArg,
+                                                @NotNull WrapperState ws,
+                                                @NotNull DynamicGuard activeGuard) {
+            PsiExpression entityArg = unwrapParens(rawEntityArg);
+            if (entityArg == null || isNullLiteral(entityArg)) {
+                return;
+            }
+            EntityVarState tracked = resolveTrackedOrInlineEntity(entityArg, activeGuard);
+            if (tracked != null) {
+                noteEntityClass(tracked.entityClass);
+                if (!tracked.assignments.isEmpty()) {
+                    for (UpdateAssignment a : tracked.assignments) {
+                        if (a.value() != null) {
+                            ws.currentAndGroup.add(new ConditionNode.Comparison(a.column(), CompareOp.EQ, a.value(), a.guard()));
+                        }
+                    }
+                    return;
+                }
+            }
+            PsiClass argCls = resolveClassFromType(entityArg.getType());
+            if (argCls != null && !isNonEntityHelperClass(argCls)) {
+                noteEntityClass(argCls);
+            }
+            String varPrefix = extractCleanVarBaseName(entityArg, "entity");
+            EntityMetadata meta = entityMeta();
+            Set<String> seenCols = new HashSet<>();
+            for (Map.Entry<String, String> entry : meta.propertyToColumn().entrySet()) {
+                String prop = entry.getKey();
+                String col = entry.getValue();
+                if (!seenCols.add(col)) {
+                    continue;
+                }
+                String fullVar = varPrefix + "." + prop;
+                ValueExpr.Variable valVar = createVariableWithType(fullVar, resolveEntityFieldType(prop));
+                DynamicGuard guard = DynamicGuard.And.combine(activeGuard, new DynamicGuard.NotNull(fullVar));
+                ws.currentAndGroup.add(new ConditionNode.Comparison(col, CompareOp.EQ, valVar, guard));
+            }
+        }
+
+        private void applyColumnMapConditions(@NotNull PsiExpression rawMapArg,
+                                              @NotNull WrapperState ws,
+                                              @NotNull DynamicGuard activeGuard) {
+            PsiExpression mapArg = unwrapParens(rawMapArg);
+            if (mapArg == null || isNullLiteral(mapArg)) {
+                return;
+            }
+            MapVarState tracked = null;
+            if (mapArg instanceof PsiReferenceExpression ref && ref.getQualifierExpression() == null) {
+                String varName = ref.getReferenceName();
+                if (varName != null) {
+                    tracked = mapVars.get(varName);
+                }
+            }
+            if (tracked == null) {
+                tracked = tryParseMapInitializer(mapArg, mapArg.getType(), activeGuard);
+            }
+            if (tracked != null && !tracked.entries.isEmpty()) {
+                for (MapVarState.EntrySpec entry : tracked.entries) {
+                    ws.currentAndGroup.add(new ConditionNode.Comparison(
+                        entry.column(), CompareOp.EQ, entry.value(),
+                        DynamicGuard.And.combine(activeGuard, entry.guard())
+                    ));
+                }
+                return;
+            }
+            String mapPrefix = extractCleanVarBaseName(mapArg, "columnMap");
+            EntityMetadata meta = entityMeta();
+            Set<String> seenCols = new HashSet<>();
+            for (Map.Entry<String, String> entry : meta.propertyToColumn().entrySet()) {
+                String col = entry.getValue();
+                if (!seenCols.add(col)) {
+                    continue;
+                }
+                String fullVar = mapPrefix + "." + col;
+                ValueExpr.Variable valVar = createVariableWithType(fullVar, resolveEntityFieldType(entry.getKey()));
+                DynamicGuard guard = DynamicGuard.And.combine(activeGuard, new DynamicGuard.NotNull(fullVar));
+                ws.currentAndGroup.add(new ConditionNode.Comparison(col, CompareOp.EQ, valVar, guard));
+            }
+            warn("Map parameter '" + mapPrefix + "' expanded to optional column equality conditions.", false);
+        }
+
+        private @Nullable EntityVarState resolveTrackedOrInlineEntity(@NotNull PsiExpression entityArg,
+                                                                      @NotNull DynamicGuard activeGuard) {
             if (entityArg instanceof PsiReferenceExpression ref && ref.getQualifierExpression() == null) {
                 String varName = ref.getReferenceName();
                 if (varName != null && entityVars.containsKey(varName)) {
-                    EntityVarState st = entityVars.get(varName);
-                    noteEntityClass(st.entityClass);
-                    ws.updateAssignments.addAll(st.assignments);
+                    return entityVars.get(varName);
+                }
+            }
+            return tryParseEntityBuilder(entityArg, entityArg.getType(), activeGuard);
+        }
+
+        private void extractUpdateEntityAssignments(@NotNull PsiExpression rawEntityArg,
+                                                    @NotNull WrapperState ws,
+                                                    @NotNull DynamicGuard activeGuard,
+                                                    boolean allColumns) {
+            PsiExpression entityArg = unwrapParens(rawEntityArg);
+            if (entityArg == null || isNullLiteral(entityArg)) {
+                return;
+            }
+            EntityVarState tracked = resolveTrackedOrInlineEntity(entityArg, activeGuard);
+            if (tracked != null) {
+                noteEntityClass(tracked.entityClass);
+                if (!allColumns && !tracked.assignments.isEmpty()) {
+                    ws.updateAssignments.addAll(tracked.assignments);
                     return;
                 }
-                if (varName != null && paramsByName.containsKey(varName)) {
-                    // Method parameter entity: expand dynamic SET columns for non-PK fields
-                    String sqlParam = paramSqlNames.getOrDefault(varName, varName);
-                    EntityMetadata meta = entityMeta();
-                    String pk = meta.primaryKeyColumn();
-                    for (Map.Entry<String, String> entry : meta.propertyToColumn().entrySet()) {
-                        String prop = entry.getKey();
-                        String col = entry.getValue();
+                if (allColumns && !tracked.assignments.isEmpty()) {
+                    Map<String, UpdateAssignment> byCol = new LinkedHashMap<>();
+                    for (UpdateAssignment a : tracked.assignments) {
+                        byCol.put(a.column(), a);
+                    }
+                    String pk = entityMeta().primaryKeyColumn();
+                    for (String col : entityMeta().columns()) {
                         if (col.equals(pk)) {
                             continue;
                         }
-                        String fullVar = sqlParam + "." + prop;
-                        ws.updateAssignments.add(new UpdateAssignment(
-                            col,
-                            new ValueExpr.Variable(fullVar, null, null, null),
-                            null,
-                            DynamicGuard.And.combine(activeGuard, new DynamicGuard.NotNull(fullVar))
-                        ));
+                        UpdateAssignment explicit = byCol.get(col);
+                        if (explicit != null) {
+                            ws.updateAssignments.add(new UpdateAssignment(col, explicit.value(), null, activeGuard));
+                        } else {
+                            ws.updateAssignments.add(new UpdateAssignment(col, new ValueExpr.Literal("NULL"), null, activeGuard));
+                        }
                     }
-                    warn("Entity parameter '" + varName + "' expanded to dynamic SET clauses (MyBatis-Plus @TableField(fill=...) auto-fill is not simulated).", false);
                     return;
                 }
             }
-            EntityVarState inlineState = tryParseEntityBuilder(entityArg, entityArg.getType(), activeGuard);
-            if (inlineState != null && !inlineState.assignments.isEmpty()) {
-                noteEntityClass(inlineState.entityClass);
-                ws.updateAssignments.addAll(inlineState.assignments);
-            } else {
-                warn("Could not extract SET assignments from entity argument: " + summarizeExpr(entityArg), true);
+
+            PsiClass argCls = resolveClassFromType(entityArg.getType());
+            if (argCls != null && !isNonEntityHelperClass(argCls)) {
+                noteEntityClass(argCls);
             }
+            String sqlParam = extractCleanVarBaseName(entityArg, "entity");
+            EntityMetadata meta = entityMeta();
+            String pk = meta.primaryKeyColumn();
+            Set<String> seenCols = new HashSet<>();
+            if (!meta.propertyToColumn().isEmpty()) {
+                for (Map.Entry<String, String> entry : meta.propertyToColumn().entrySet()) {
+                    String prop = entry.getKey();
+                    String col = entry.getValue();
+                    if (col.equals(pk) || !seenCols.add(col)) {
+                        continue;
+                    }
+                    String fullVar = sqlParam + "." + prop;
+                    ValueExpr.Variable valVar = createVariableWithType(fullVar, resolveEntityFieldType(prop));
+                    DynamicGuard guard = allColumns
+                        ? activeGuard
+                        : DynamicGuard.And.combine(activeGuard, new DynamicGuard.NotNull(fullVar));
+                    ws.updateAssignments.add(new UpdateAssignment(col, valVar, null, guard));
+                }
+                if (!allColumns) {
+                    warn("Entity '" + sqlParam + "' expanded to dynamic SET clauses (MyBatis-Plus @TableField(fill=...) auto-fill is not simulated).", false);
+                }
+                return;
+            }
+            warn("Could not extract SET assignments from entity argument: " + summarizeExpr(entityArg), true);
         }
 
         private @Nullable EntityVarState tryParseEntityBuilder(@NotNull PsiExpression expr,
@@ -870,7 +1426,7 @@ public final class JavaWrapperPsiParser {
             PsiExpression unwrapped = unwrapParens(expr);
             if (unwrapped instanceof PsiNewExpression newExpr) {
                 PsiClass cls = resolveClassFromType(newExpr.getType());
-                if (cls != null && !isWrapperClass(cls)) {
+                if (cls != null && !isNonEntityHelperClass(cls)) {
                     EntityVarState state = new EntityVarState();
                     state.entityClass = cls;
                     return state;
@@ -885,7 +1441,7 @@ public final class JavaWrapperPsiParser {
                 PsiExpression root = unwrapParens(chain.get(0).getMethodExpression().getQualifierExpression());
                 if (root instanceof PsiNewExpression newExpr) {
                     PsiClass cls = resolveClassFromType(newExpr.getType());
-                    if (cls != null && !isWrapperClass(cls)) {
+                    if (cls != null && !isNonEntityHelperClass(cls)) {
                         EntityVarState state = new EntityVarState();
                         state.entityClass = cls;
                         noteEntityClass(cls);
@@ -894,6 +1450,214 @@ public final class JavaWrapperPsiParser {
                         }
                         return state;
                     }
+                }
+            }
+            return null;
+        }
+
+        private boolean isNonEntityHelperClass(@NotNull PsiClass cls) {
+            if (isWrapperClass(cls) || EntityMetadataResolver.isChainWrapperClass(cls)) {
+                return true;
+            }
+            String qName = cls.getQualifiedName() == null ? "" : cls.getQualifiedName();
+            String simple = cls.getName() == null ? "" : cls.getName();
+            if (qName.startsWith("java.") || qName.startsWith("javax.") || qName.startsWith("jakarta.")
+                || qName.startsWith("kotlin.")) {
+                return true;
+            }
+            return isPaginationClassName(simple, qName)
+                || "Map".equals(simple) || simple.endsWith("Map");
+        }
+
+        private @Nullable MapVarState tryParseMapInitializer(@NotNull PsiExpression expr,
+                                                             @Nullable PsiType expectedType,
+                                                             @NotNull DynamicGuard activeGuard) {
+            PsiExpression unwrapped = unwrapParens(expr);
+            if (unwrapped == null) {
+                return null;
+            }
+            if (unwrapped instanceof PsiNewExpression newExpr) {
+                if (isMapType(newExpr.getType()) || isMapType(expectedType)) {
+                    return new MapVarState();
+                }
+                return null;
+            }
+            if (unwrapped instanceof PsiMethodCallExpression call) {
+                String mName = call.getMethodExpression().getReferenceName();
+                PsiExpression qual = unwrapParens(call.getMethodExpression().getQualifierExpression());
+                String qualText = qual != null ? qual.getText() : "";
+                PsiExpression[] args = call.getArgumentList().getExpressions();
+                if ("newHashMap".equals(mName) || "newLinkedHashMap".equals(mName)) {
+                    return new MapVarState();
+                }
+                if ("singletonMap".equals(mName) && args.length == 2) {
+                    MapVarState st = new MapVarState();
+                    addMapEntryIfResolvable(st, args[0], args[1], activeGuard);
+                    return st;
+                }
+                if ("of".equals(mName) && (isMapType(call.getType()) || isMapType(expectedType)
+                    || qualText.endsWith("Map") || qualText.endsWith("ImmutableMap"))
+                    && args.length % 2 == 0) {
+                    MapVarState st = new MapVarState();
+                    for (int i = 0; i + 1 < args.length; i += 2) {
+                        addMapEntryIfResolvable(st, args[i], args[i + 1], activeGuard);
+                    }
+                    return st;
+                }
+            }
+            return null;
+        }
+
+        private void parseMapMutationChain(@NotNull PsiMethodCallExpression call,
+                                           @NotNull MapVarState state,
+                                           @NotNull DynamicGuard activeGuard) {
+            for (PsiMethodCallExpression step : collectCallChain(call)) {
+                String name = step.getMethodExpression().getReferenceName();
+                PsiExpression[] args = step.getArgumentList().getExpressions();
+                if (("put".equals(name) || "putIfAbsent".equals(name)) && args.length == 2) {
+                    addMapEntryIfResolvable(state, args[0], args[1], activeGuard);
+                }
+            }
+        }
+
+        private void addMapEntryIfResolvable(@NotNull MapVarState state,
+                                             @NotNull PsiExpression keyExpr,
+                                             @NotNull PsiExpression valExpr,
+                                             @NotNull DynamicGuard activeGuard) {
+            String key = resolveStringLiteral(keyExpr);
+            if (key != null && !key.isBlank()) {
+                String col = key.trim();
+                ValueExpr val = resolveValueExpr(valExpr, col);
+                state.entries.add(new MapVarState.EntrySpec(col, val, activeGuard));
+            }
+        }
+
+        private @Nullable PageVarState tryParsePageInitializer(@NotNull PsiExpression expr,
+                                                               @Nullable PsiType expectedType) {
+            PsiExpression unwrapped = unwrapParens(expr);
+            if (unwrapped instanceof PsiNewExpression newExpr) {
+                PsiType type = newExpr.getType() != null ? newExpr.getType() : expectedType;
+                if (!isPaginationType(type)) {
+                    return null;
+                }
+                PageVarState st = new PageVarState();
+                st.isRowBounds = isRowBoundsType(type);
+                PsiExpressionList argList = newExpr.getArgumentList();
+                if (argList != null) {
+                    PsiExpression[] args = argList.getExpressions();
+                    if (args.length >= 2) {
+                        st.currentOrOffset = args[0];
+                        st.sizeOrLimit = args[1];
+                    }
+                }
+                return st;
+            }
+            if (unwrapped instanceof PsiMethodCallExpression call) {
+                String mName = call.getMethodExpression().getReferenceName();
+                PsiExpression qual = unwrapParens(call.getMethodExpression().getQualifierExpression());
+                PsiType type = call.getType() != null ? call.getType() : expectedType;
+                if (("of".equals(mName) || "defaultBounds".equals(mName))
+                    && (isPaginationType(type) || (qual != null && (qual.getText().endsWith("Page")
+                        || qual.getText().endsWith("PageDTO") || qual.getText().endsWith("RowBounds"))))) {
+                    PageVarState st = new PageVarState();
+                    st.isRowBounds = isRowBoundsType(type) || (qual != null && qual.getText().endsWith("RowBounds"));
+                    PsiExpression[] args = call.getArgumentList().getExpressions();
+                    if (args.length >= 2) {
+                        st.currentOrOffset = args[0];
+                        st.sizeOrLimit = args[1];
+                    }
+                    return st;
+                }
+            }
+            return null;
+        }
+
+        private void parsePageMutationChain(@NotNull PsiMethodCallExpression call, @NotNull PageVarState state) {
+            for (PsiMethodCallExpression step : collectCallChain(call)) {
+                String name = step.getMethodExpression().getReferenceName();
+                PsiExpression[] args = step.getArgumentList().getExpressions();
+                if (args.length == 1) {
+                    if ("setCurrent".equals(name)) {
+                        state.currentOrOffset = args[0];
+                    } else if ("setSize".equals(name)) {
+                        state.sizeOrLimit = args[0];
+                    }
+                }
+            }
+        }
+
+        private @Nullable PaginationSpec resolvePaginationSpec(@NotNull PsiExpression rawPageArg) {
+            PsiExpression arg = unwrapParens(rawPageArg);
+            if (arg == null || isNullLiteral(arg)) {
+                return null;
+            }
+            PageVarState st = null;
+            if (arg instanceof PsiReferenceExpression ref && ref.getQualifierExpression() == null) {
+                String varName = ref.getReferenceName();
+                if (varName != null) {
+                    st = pageVars.get(varName);
+                    if (st == null && simpleLocalVars.containsKey(varName)) {
+                        st = tryParsePageInitializer(simpleLocalVars.get(varName), arg.getType());
+                    }
+                }
+            }
+            if (st == null) {
+                st = tryParsePageInitializer(arg, arg.getType());
+            }
+            if (st == null || st.sizeOrLimit == null) {
+                return null;
+            }
+
+            Long staticSize = tryResolveStaticLong(st.sizeOrLimit);
+            Long staticCur = st.currentOrOffset != null ? tryResolveStaticLong(st.currentOrOffset) : 0L;
+
+            if (st.isRowBounds) {
+                if (staticSize != null && (staticSize <= 0 || staticSize >= Integer.MAX_VALUE)) {
+                    return null;
+                }
+                ValueExpr limitExpr = staticSize != null
+                    ? new ValueExpr.Literal(String.valueOf(staticSize))
+                    : resolveValueExpr(st.sizeOrLimit, "limit");
+                ValueExpr offsetExpr = null;
+                if (st.currentOrOffset != null) {
+                    if (staticCur != null) {
+                        if (staticCur > 0) {
+                            offsetExpr = new ValueExpr.Literal(String.valueOf(staticCur));
+                        }
+                    } else {
+                        offsetExpr = resolveValueExpr(st.currentOrOffset, "offset");
+                    }
+                }
+                return new PaginationSpec(limitExpr, offsetExpr);
+            }
+
+            // MP3 Page(current, size) is 1-based
+            if (staticSize != null && staticSize <= 0) {
+                return null;
+            }
+            ValueExpr limitExpr = staticSize != null
+                ? new ValueExpr.Literal(String.valueOf(staticSize))
+                : resolveValueExpr(st.sizeOrLimit, "pageSize");
+            if (staticCur != null && staticSize != null) {
+                long effCurrent = Math.max(1L, staticCur);
+                long offset = (effCurrent - 1L) * staticSize;
+                ValueExpr offsetExpr = offset > 0 ? new ValueExpr.Literal(String.valueOf(offset)) : null;
+                return new PaginationSpec(limitExpr, offsetExpr);
+            }
+            if (staticCur != null && staticCur <= 1L) {
+                return new PaginationSpec(limitExpr, null);
+            }
+            ValueExpr offsetVar = createVariableWithType(allocateSyntheticVarName("pageOffset"), PsiTypes.longType());
+            return new PaginationSpec(limitExpr, offsetVar);
+        }
+
+        private @Nullable Long tryResolveStaticLong(@NotNull PsiExpression expr) {
+            ValueExpr lit = tryResolveStaticAny(expr);
+            if (lit instanceof ValueExpr.Literal l) {
+                try {
+                    return Long.parseLong(l.sqlLiteral().trim());
+                } catch (NumberFormatException ignored) {
+                    return null;
                 }
             }
             return null;
@@ -949,6 +1713,14 @@ public final class JavaWrapperPsiParser {
                     state.explicitEntityClass = cls;
                     noteEntityClass(cls);
                 });
+                applyWrapperConstructorArg(newExpr.getArgumentList(), state, activeGuard);
+                return;
+            }
+            if (expr instanceof PsiReferenceExpression ref && ref.getQualifierExpression() == null) {
+                String refName = ref.getReferenceName();
+                if (refName != null && wrapperVars.containsKey(refName) && wrapperVars.get(refName) != state) {
+                    state.mergeFrom(wrapperVars.get(refName));
+                }
                 return;
             }
             if (!(expr instanceof PsiMethodCallExpression outerCall)) {
@@ -958,8 +1730,9 @@ public final class JavaWrapperPsiParser {
             if (chain.isEmpty()) {
                 return;
             }
-            // Check root qualifier: `new LambdaQueryWrapperX<DO>()`, tracked var, or 1-level helper call
+            // Check root qualifier: `new LambdaQueryWrapperX<DO>()`, tracked var, Wrappers/Condition/ChainWrappers/Db, Service starter, or 1-level helper call
             PsiMethodCallExpression first = chain.get(0);
+            String firstName = first.getMethodExpression().getReferenceName();
             PsiExpression rootQual = unwrapParens(first.getMethodExpression().getQualifierExpression());
             int startIdx = 0;
             if (rootQual instanceof PsiNewExpression newExpr) {
@@ -967,16 +1740,20 @@ public final class JavaWrapperPsiParser {
                     state.explicitEntityClass = cls;
                     noteEntityClass(cls);
                 });
+                applyWrapperConstructorArg(newExpr.getArgumentList(), state, activeGuard);
+            } else if (firstName != null && (CHAIN_STARTER_METHOD_NAMES.contains(firstName)
+                || (("create".equals(firstName) || "wrapper".equals(firstName)) && rootQual != null && rootQual.getText().endsWith("Condition"))
+                || ("emptyWrapper".equals(firstName) && rootQual != null && rootQual.getText().endsWith("Wrappers")))
+                && !(rootQual instanceof PsiReferenceExpression r && r.getQualifierExpression() == null && wrapperVars.containsKey(r.getReferenceName()))) {
+                handleWrapperFactoryOrChainStarter(first, rootQual, state, activeGuard);
+                startIdx = 1;
             } else if (rootQual instanceof PsiReferenceExpression ref && ref.getQualifierExpression() == null) {
                 String refName = ref.getReferenceName();
                 if (refName != null && wrapperVars.containsKey(refName) && wrapperVars.get(refName) != state) {
                     state.mergeFrom(wrapperVars.get(refName));
-                } else if ("Wrappers".equals(refName)) {
-                    // Wrappers.lambdaQuery() / Wrappers.<DO>lambdaQuery() / Wrappers.lambdaUpdate()
-                    extractWrapperGenericEntity(first.getType()).ifPresent(cls -> {
-                        state.explicitEntityClass = cls;
-                        noteEntityClass(cls);
-                    });
+                } else if ("Wrappers".equals(refName) || "Condition".equals(refName)
+                    || "ChainWrappers".equals(refName) || "Db".equals(refName)) {
+                    handleWrapperFactoryOrChainStarter(first, rootQual, state, activeGuard);
                     startIdx = 1;
                 }
             } else if (rootQual == null) {
@@ -985,6 +1762,7 @@ public final class JavaWrapperPsiParser {
                 if (resolvedHelper != null
                     && resolvedHelper != method
                     && helperDepth < 1
+                    && mapperClass != null
                     && mapperClass.equals(resolvedHelper.getContainingClass())
                     && resolvedHelper.getBody() != null) {
                     inlineWrapperHelper(resolvedHelper, state, activeGuard);
@@ -997,6 +1775,69 @@ public final class JavaWrapperPsiParser {
             }
         }
 
+        private void applyWrapperConstructorArg(@Nullable PsiExpressionList argList,
+                                                @NotNull WrapperState state,
+                                                @NotNull DynamicGuard activeGuard) {
+            if (argList == null) {
+                return;
+            }
+            PsiExpression[] args = argList.getExpressions();
+            if (args.length == 1) {
+                PsiExpression arg = unwrapParens(args[0]);
+                if (arg instanceof PsiClassObjectAccessExpression classObj) {
+                    PsiClass cls = resolveClassFromType(classObj.getOperand().getType());
+                    if (cls != null) {
+                        state.explicitEntityClass = cls;
+                        noteEntityClass(cls);
+                    }
+                } else if (arg != null && !isNullLiteral(arg)) {
+                    applyEntityWhereConditions(arg, state, activeGuard);
+                }
+            }
+        }
+
+        private void handleWrapperFactoryOrChainStarter(@NotNull PsiMethodCallExpression starterCall,
+                                                        @Nullable PsiExpression rootQual,
+                                                        @NotNull WrapperState state,
+                                                        @NotNull DynamicGuard activeGuard) {
+            extractWrapperGenericEntity(starterCall.getType()).ifPresent(cls -> {
+                state.explicitEntityClass = cls;
+                noteEntityClass(cls);
+            });
+            if (rootQual != null) {
+                EntityMetadataResolver.ResolvedMapperContext rx =
+                    EntityMetadataResolver.resolveMapperAndEntityFromType(project, rootQual.getType());
+                noteMapperClass(rx.mapperClass());
+                noteEntityClass(rx.entityClass());
+            } else {
+                PsiClass enclosingCls = PsiTreeUtil.getParentOfType(starterCall, PsiClass.class, true);
+                EntityMetadataResolver.ResolvedMapperContext rx =
+                    EntityMetadataResolver.resolveMapperAndEntityFromEnclosingClass(project, enclosingCls);
+                noteMapperClass(rx.mapperClass());
+                noteEntityClass(rx.entityClass());
+            }
+            PsiExpression[] args = starterCall.getArgumentList().getExpressions();
+            if (args.length == 1) {
+                PsiExpression arg = unwrapParens(args[0]);
+                if (arg instanceof PsiClassObjectAccessExpression classObj) {
+                    PsiClass cls = resolveClassFromType(classObj.getOperand().getType());
+                    if (cls != null) {
+                        state.explicitEntityClass = cls;
+                        noteEntityClass(cls);
+                    }
+                } else if (arg != null && !isNullLiteral(arg)) {
+                    EntityMetadataResolver.ResolvedMapperContext argRx =
+                        EntityMetadataResolver.resolveMapperAndEntityFromType(project, arg.getType());
+                    if (argRx.mapperClass() != null || EntityMetadataResolver.isInheritorOfBaseMapper(resolveClassFromType(arg.getType()))) {
+                        noteMapperClass(argRx.mapperClass());
+                        noteEntityClass(argRx.entityClass());
+                    } else {
+                        applyEntityWhereConditions(arg, state, activeGuard);
+                    }
+                }
+            }
+        }
+
         private void inlineWrapperHelper(@NotNull PsiMethod helper,
                                          @NotNull WrapperState target,
                                          @NotNull DynamicGuard activeGuard) {
@@ -1006,7 +1847,7 @@ public final class JavaWrapperPsiParser {
                 if (body == null) {
                     return;
                 }
-                ParserContext sub = new ParserContext(project, mapperClass, helper);
+                ParserContext sub = new ParserContext(project, mapperClass, helper, helper.getName(), false);
                 sub.helperDepth = this.helperDepth;
                 sub.detectedEntityClass = this.detectedEntityClass;
                 for (PsiStatement st : body.getStatements()) {
@@ -1084,18 +1925,45 @@ public final class JavaWrapperPsiParser {
                         warn("Could not resolve column in ." + name + "(...)", true);
                     }
                 }
-                case "or" -> {
+                case "or", "orNew" -> {
                     if (args.length == 0) {
                         state.recordFlatOr();
                     } else if (args.length == 1 && isBooleanArg(args[0])) {
                         state.recordFlatOr();
-                    } else {
+                    } else if (hasLambdaArgument(args)) {
                         handleNestedGroupStep(Combinator.OR, args, state, activeGuard);
+                    } else {
+                        // MP2 EntityWrapper .or("age > {0}", 18) / .orNew("age > {0}", 18)
+                        state.recordFlatOr();
+                        handleRawSqlStep(args, null, null, state, activeGuard);
                     }
                 }
-                case "and", "nested" -> handleNestedGroupStep(Combinator.AND, args, state, activeGuard);
-                case "select" -> {
+                case "and", "nested", "andNew" -> {
+                    if (args.length == 0) {
+                        // MP2 .andNew() with no args continues AND group
+                    } else if (hasLambdaArgument(args)) {
+                        handleNestedGroupStep(Combinator.AND, args, state, activeGuard);
+                    } else {
+                        // MP2 EntityWrapper .and("age > {0}", 18) / .andNew("age > {0}", 18)
+                        handleRawSqlStep(args, null, null, state, activeGuard);
+                    }
+                }
+                case "where" -> handleRawSqlStep(args, null, null, state, activeGuard);
+                case "exists", "notExists" -> {
+                    boolean negated = "notExists".equals(name);
+                    handleRawSqlStep(args, negated ? "NOT EXISTS (" : "EXISTS (", ")", state, activeGuard);
+                }
+                case "select", "setSqlSelect" -> {
                     for (PsiExpression arg : args) {
+                        String literalCols = resolveStringLiteral(arg);
+                        if (literalCols != null && literalCols.contains(",")) {
+                            for (String part : splitTopLevelCommaColumns(literalCols)) {
+                                if (!part.isBlank()) {
+                                    state.explicitSelectColumns.add(part);
+                                }
+                            }
+                            continue;
+                        }
                         String col = resolveColumnArg(arg, state);
                         if (col != null) {
                             state.explicitSelectColumns.add(col);
@@ -1104,8 +1972,8 @@ public final class JavaWrapperPsiParser {
                         }
                     }
                 }
-                case "orderByAsc", "orderByDesc" -> {
-                    boolean asc = "orderByAsc".equals(name);
+                case "orderByAsc", "orderByDesc", "orderAsc", "orderDesc" -> {
+                    boolean asc = "orderByAsc".equals(name) || "orderAsc".equals(name);
                     int start = 0;
                     DynamicGuard guard = activeGuard;
                     if (args.length >= 2 && isBooleanArg(args[0])) {
@@ -1113,6 +1981,16 @@ public final class JavaWrapperPsiParser {
                         start = 1;
                     }
                     for (int i = start; i < args.length; i++) {
+                        ValueExpr.LiteralList colList = tryResolveStaticLiteralList(unwrapParens(args[i]));
+                        if (colList != null) {
+                            for (String rawLit : colList.sqlLiterals()) {
+                                String unquoted = stripSingleQuotes(rawLit);
+                                if (!unquoted.isBlank()) {
+                                    state.orderByItems.add(new OrderByItem(unquoted, asc, guard));
+                                }
+                            }
+                            continue;
+                        }
                         String col = resolveColumnArg(args[i], state);
                         if (col != null) {
                             state.orderByItems.add(new OrderByItem(col, asc, guard));
@@ -1120,7 +1998,8 @@ public final class JavaWrapperPsiParser {
                     }
                 }
                 case "orderBy" -> {
-                    if (args.length >= 3) {
+                    if (args.length >= 3 && isBooleanArg(args[0]) && isBooleanArg(args[1])) {
+                        // MP3: orderBy(boolean condition, boolean isAsc, R... columns)
                         DynamicGuard guard = combineConditionArg(args[0], activeGuard);
                         boolean asc = resolveBooleanLiteral(args[1], true);
                         for (int i = 2; i < args.length; i++) {
@@ -1129,6 +2008,22 @@ public final class JavaWrapperPsiParser {
                                 state.orderByItems.add(new OrderByItem(col, asc, guard));
                             }
                         }
+                    } else if (args.length == 3 && isBooleanArg(args[0]) && isBooleanArg(args[2])) {
+                        // MP2: orderBy(boolean condition, String columns, boolean isAsc)
+                        DynamicGuard guard = combineConditionArg(args[0], activeGuard);
+                        boolean asc = resolveBooleanLiteral(args[2], true);
+                        appendMp2OrderByColumns(args[1], asc, guard, state);
+                    } else if (args.length == 2 && isBooleanArg(args[1])) {
+                        // MP2: orderBy(String columns, boolean isAsc)
+                        boolean asc = resolveBooleanLiteral(args[1], true);
+                        appendMp2OrderByColumns(args[0], asc, activeGuard, state);
+                    } else if (args.length == 2 && isBooleanArg(args[0])) {
+                        // MP2: orderBy(boolean condition, String columns)
+                        DynamicGuard guard = combineConditionArg(args[0], activeGuard);
+                        appendMp2OrderByColumns(args[1], true, guard, state);
+                    } else if (args.length == 1) {
+                        // MP2: orderBy(String columns)
+                        appendMp2OrderByColumns(args[0], true, activeGuard, state);
                     }
                 }
                 case "groupBy" -> {
@@ -1168,26 +2063,7 @@ public final class JavaWrapperPsiParser {
                         }
                     }
                 }
-                case "apply" -> {
-                    int start = 0;
-                    DynamicGuard guard = activeGuard;
-                    if (args.length >= 2 && isBooleanArg(args[0])) {
-                        guard = combineConditionArg(args[0], activeGuard);
-                        start = 1;
-                    }
-                    if (start < args.length) {
-                        String sql = resolveStringLiteral(args[start]);
-                        if (sql != null) {
-                            List<ValueExpr> applyParams = new ArrayList<>();
-                            for (int i = start + 1; i < args.length; i++) {
-                                applyParams.add(resolveValueExpr(args[i], "applyParam" + (i - start)));
-                            }
-                            state.currentAndGroup.add(new ConditionNode.RawSql(sql, applyParams, guard));
-                        } else {
-                            warn("Dynamic .apply(...) SQL could not be statically resolved.", true);
-                        }
-                    }
-                }
+                case "apply" -> handleRawSqlStep(args, null, null, state, activeGuard);
                 case "set", "setIfPresent" -> {
                     boolean ifPresent = "setIfPresent".equals(name);
                     DynamicGuard guard = activeGuard;
@@ -1247,6 +2123,67 @@ public final class JavaWrapperPsiParser {
                 }
                 default -> warn("Unrecognized Wrapper method skipped: ." + name + "(...)", true);
             }
+        }
+
+        private void handleRawSqlStep(@NotNull PsiExpression[] args,
+                                      @Nullable String wrapPrefix,
+                                      @Nullable String wrapSuffix,
+                                      @NotNull WrapperState state,
+                                      @NotNull DynamicGuard activeGuard) {
+            int start = 0;
+            DynamicGuard guard = activeGuard;
+            if (args.length >= 2 && isBooleanArg(args[0])) {
+                guard = combineConditionArg(args[0], activeGuard);
+                start = 1;
+            }
+            if (start < args.length) {
+                String sql = resolveStringLiteral(args[start]);
+                if (sql != null) {
+                    String wrapped = (wrapPrefix != null ? wrapPrefix : "")
+                        + sql.trim()
+                        + (wrapSuffix != null ? wrapSuffix : "");
+                    List<ValueExpr> applyParams = new ArrayList<>();
+                    for (int i = start + 1; i < args.length; i++) {
+                        applyParams.add(resolveValueExpr(args[i], "sqlParam" + (i - start)));
+                    }
+                    state.currentAndGroup.add(new ConditionNode.RawSql(wrapped, applyParams, guard));
+                } else {
+                    warn("Dynamic raw SQL fragment could not be statically resolved.", true);
+                }
+            }
+        }
+
+        private void appendMp2OrderByColumns(@NotNull PsiExpression colExpr,
+                                             boolean defaultAsc,
+                                             @NotNull DynamicGuard guard,
+                                             @NotNull WrapperState state) {
+            String rawCols = resolveStringLiteral(colExpr);
+            if (rawCols == null || rawCols.isBlank()) {
+                return;
+            }
+            for (String part : splitTopLevelCommaColumns(rawCols)) {
+                String trimmed = part.trim();
+                if (trimmed.isEmpty()) {
+                    continue;
+                }
+                String upper = trimmed.toUpperCase(Locale.ROOT);
+                if (upper.endsWith(" DESC")) {
+                    state.orderByItems.add(new OrderByItem(trimmed.substring(0, trimmed.length() - 5).trim(), false, guard));
+                } else if (upper.endsWith(" ASC")) {
+                    state.orderByItems.add(new OrderByItem(trimmed.substring(0, trimmed.length() - 4).trim(), true, guard));
+                } else {
+                    state.orderByItems.add(new OrderByItem(trimmed, defaultAsc, guard));
+                }
+            }
+        }
+
+        private boolean hasLambdaArgument(@NotNull PsiExpression[] args) {
+            for (PsiExpression arg : args) {
+                if (unwrapParens(arg) instanceof PsiLambdaExpression) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         private void handleComparisonStep(@NotNull CompareOp op,
@@ -1502,6 +2439,12 @@ public final class JavaWrapperPsiParser {
             if (constField != null) {
                 return constField;
             }
+            // 6.5 Static factory method / accessor on static final value object or record
+            //     (e.g. ValueObj.defaultItem().value(), ValueObj.DEFAULT.getCode())
+            ValueExpr staticCall = tryResolveStaticMethodValue(expr, 0);
+            if (staticCall != null) {
+                return staticCall;
+            }
             // 7. Degrade unresolvable expression to an editable variable placeholder + warning
             String synthName = allocateSyntheticVarName(fallbackHint);
             warn("Expression '" + summarizeExpr(expr) + "' could not be statically evaluated; exposed as variable #{" + synthName + "}.", true);
@@ -1525,7 +2468,10 @@ public final class JavaWrapperPsiParser {
             return null;
         }
 
-        private @Nullable ValueExpr.LiteralList tryResolveStaticLiteralList(@NotNull PsiExpression expr) {
+        private @Nullable ValueExpr.LiteralList tryResolveStaticLiteralList(@Nullable PsiExpression expr) {
+            if (expr == null) {
+                return null;
+            }
             if (expr instanceof PsiMethodCallExpression call) {
                 String methodName = call.getMethodExpression().getReferenceName();
                 if (methodName != null && LIST_FACTORY_METHODS.contains(methodName)) {
@@ -1567,7 +2513,16 @@ public final class JavaWrapperPsiParser {
             return new ValueExpr.LiteralList(out);
         }
 
+        private static final int MAX_STATIC_EVAL_DEPTH = 6;
+
         private @Nullable ValueExpr tryResolveStaticAny(@NotNull PsiExpression raw) {
+            return tryResolveStaticAny(raw, 0);
+        }
+
+        private @Nullable ValueExpr tryResolveStaticAny(@NotNull PsiExpression raw, int depth) {
+            if (depth > MAX_STATIC_EVAL_DEPTH) {
+                return null;
+            }
             PsiExpression expr = unwrapParens(raw);
             if (expr == null) {
                 return null;
@@ -1580,7 +2535,145 @@ public final class JavaWrapperPsiParser {
             if (enumVal != null) {
                 return enumVal;
             }
-            return tryResolveConstantField(expr);
+            ValueExpr constField = tryResolveConstantField(expr);
+            if (constField != null) {
+                return constField;
+            }
+            return tryResolveStaticMethodValue(expr, depth);
+        }
+
+        private @Nullable ValueExpr tryResolveStaticMethodValue(@NotNull PsiExpression rawExpr, int depth) {
+            if (depth > MAX_STATIC_EVAL_DEPTH) {
+                return null;
+            }
+            if (!(unwrapParens(rawExpr) instanceof PsiMethodCallExpression call)) {
+                return null;
+            }
+            String methodName = call.getMethodExpression().getReferenceName();
+            if (methodName == null || call.getArgumentList().getExpressionCount() != 0) {
+                return null;
+            }
+            // 1. Direct static 0-arg method returning a static literal / constant / enum
+            PsiMethod resolvedMethod = call.resolveMethod();
+            if (resolvedMethod != null && resolvedMethod.hasModifierProperty(PsiModifier.STATIC)) {
+                PsiExpression retExpr = extractSingleReturnExpr(resolvedMethod);
+                return retExpr != null ? tryResolveStaticAny(retExpr, depth + 1) : null;
+            }
+            // 2. 0-arg getter / record accessor on a static final object or static factory call
+            PsiExpression qual = unwrapParens(call.getMethodExpression().getQualifierExpression());
+            if (qual != null) {
+                return resolveStaticObjectGetter(qual, methodName, Map.of(), depth + 1);
+            }
+            return null;
+        }
+
+        private @Nullable ValueExpr resolveStaticObjectGetter(@NotNull PsiExpression rawTarget,
+                                                              @NotNull String getterName,
+                                                              @NotNull Map<String, PsiExpression> bindings,
+                                                              int depth) {
+            if (depth > MAX_STATIC_EVAL_DEPTH) {
+                return null;
+            }
+            PsiExpression target = unwrapParens(rawTarget);
+            if (target == null) {
+                return null;
+            }
+            if (target instanceof PsiReferenceExpression ref) {
+                String refName = ref.getReferenceName();
+                if (ref.getQualifierExpression() == null && refName != null && bindings.containsKey(refName)) {
+                    return resolveStaticObjectGetter(bindings.get(refName), getterName, Map.of(), depth + 1);
+                }
+                PsiElement resolved = ref.resolve();
+                if (resolved instanceof PsiField field
+                    && field.hasModifierProperty(PsiModifier.STATIC)
+                    && field.hasModifierProperty(PsiModifier.FINAL)
+                    && field.getInitializer() != null) {
+                    return resolveStaticObjectGetter(field.getInitializer(), getterName, Map.of(), depth + 1);
+                }
+                return null;
+            }
+            if (target instanceof PsiNewExpression newExpr) {
+                PsiExpressionList argList = newExpr.getArgumentList();
+                if (argList == null || argList.getExpressionCount() == 0) {
+                    return null;
+                }
+                PsiClass targetClass = resolveClassFromType(newExpr.getType());
+                if (targetClass == null) {
+                    return null;
+                }
+                String fieldName = resolveGetterFieldName(targetClass, getterName);
+                int argIndex = resolveConstructorArgIndex(targetClass, fieldName, argList.getExpressionCount());
+                if (argIndex >= 0 && argIndex < argList.getExpressionCount()) {
+                    PsiExpression argExpr = unwrapParens(argList.getExpressions()[argIndex]);
+                    if (argExpr != null) {
+                        return resolveBoundStaticValue(argExpr, bindings, depth + 1);
+                    }
+                }
+                return null;
+            }
+            if (target instanceof PsiMethodCallExpression factoryCall) {
+                PsiMethod factory = factoryCall.resolveMethod();
+                if (factory == null || !factory.hasModifierProperty(PsiModifier.STATIC)) {
+                    return null;
+                }
+                PsiExpression returnExpr = extractSingleReturnExpr(factory);
+                if (returnExpr == null) {
+                    return null;
+                }
+                Map<String, PsiExpression> nextBindings = bindCallArgs(factory, factoryCall.getArgumentList().getExpressions());
+                if (nextBindings == null) {
+                    return null;
+                }
+                return resolveStaticObjectGetter(returnExpr, getterName, nextBindings, depth + 1);
+            }
+            return null;
+        }
+
+        private @Nullable ValueExpr resolveBoundStaticValue(@NotNull PsiExpression rawExpr,
+                                                            @NotNull Map<String, PsiExpression> bindings,
+                                                            int depth) {
+            if (depth > MAX_STATIC_EVAL_DEPTH) {
+                return null;
+            }
+            PsiExpression expr = unwrapParens(rawExpr);
+            if (expr == null) {
+                return null;
+            }
+            if (expr instanceof PsiReferenceExpression ref && ref.getQualifierExpression() == null) {
+                String refName = ref.getReferenceName();
+                if (refName != null && bindings.containsKey(refName)) {
+                    return tryResolveStaticAny(bindings.get(refName), depth + 1);
+                }
+            }
+            return tryResolveStaticAny(expr, depth + 1);
+        }
+
+        private static @Nullable PsiExpression extractSingleReturnExpr(@NotNull PsiMethod method) {
+            PsiCodeBlock body = method.getBody();
+            if (body == null) {
+                return null;
+            }
+            PsiStatement[] statements = body.getStatements();
+            if (statements.length != 1 || !(statements[0] instanceof PsiReturnStatement ret)) {
+                return null;
+            }
+            return unwrapParens(ret.getReturnValue());
+        }
+
+        private static @Nullable Map<String, PsiExpression> bindCallArgs(@NotNull PsiMethod method,
+                                                                         @NotNull PsiExpression[] args) {
+            PsiParameter[] params = method.getParameterList().getParameters();
+            if (params.length != args.length) {
+                return null;
+            }
+            if (params.length == 0) {
+                return Map.of();
+            }
+            Map<String, PsiExpression> bindings = new HashMap<>();
+            for (int i = 0; i < params.length; i++) {
+                bindings.put(params[i].getName(), args[i]);
+            }
+            return bindings;
         }
 
         private @Nullable ValueExpr tryResolveConstantField(@NotNull PsiExpression expr) {
@@ -1663,16 +2756,16 @@ public final class JavaWrapperPsiParser {
             if (enumClass == null) {
                 return null;
             }
-            String targetField = resolveEnumGetterFieldName(enumClass, getterName);
-            int argIndex = resolveEnumConstructorArgIndex(enumClass, targetField, constArgs.getExpressionCount());
+            String targetField = resolveGetterFieldName(enumClass, getterName);
+            int argIndex = resolveConstructorArgIndex(enumClass, targetField, constArgs.getExpressionCount());
             if (argIndex >= 0 && argIndex < constArgs.getExpressionCount()) {
                 return tryResolveStaticAny(constArgs.getExpressions()[argIndex]);
             }
             return null;
         }
 
-        private @NotNull String resolveEnumGetterFieldName(@NotNull PsiClass enumClass, @NotNull String getterName) {
-            for (PsiMethod m : enumClass.findMethodsByName(getterName, false)) {
+        private @NotNull String resolveGetterFieldName(@NotNull PsiClass targetClass, @NotNull String getterName) {
+            for (PsiMethod m : targetClass.findMethodsByName(getterName, false)) {
                 if (m.getParameterList().getParametersCount() == 0 && m.getBody() != null) {
                     for (PsiStatement st : m.getBody().getStatements()) {
                         if (st instanceof PsiReturnStatement ret && ret.getReturnValue() instanceof PsiReferenceExpression ref) {
@@ -1684,14 +2777,17 @@ public final class JavaWrapperPsiParser {
                     }
                 }
             }
+            if (targetClass.isRecord()) {
+                return getterName;
+            }
             return EntityMetadataResolver.extractPropertyNameFromAccessor(getterName);
         }
 
-        private int resolveEnumConstructorArgIndex(@NotNull PsiClass enumClass,
-                                                   @NotNull String fieldName,
-                                                   int argCount) {
+        private int resolveConstructorArgIndex(@NotNull PsiClass targetClass,
+                                               @NotNull String fieldName,
+                                               int argCount) {
             // 1. Check explicit constructors matching argCount
-            for (PsiMethod ctor : enumClass.getConstructors()) {
+            for (PsiMethod ctor : targetClass.getConstructors()) {
                 PsiParameter[] params = ctor.getParameterList().getParameters();
                 if (params.length != argCount) {
                     continue;
@@ -1702,9 +2798,20 @@ public final class JavaWrapperPsiParser {
                     }
                 }
             }
-            // 2. Fallback for Lombok @AllArgsConstructor: match order of non-static instance fields
+            // 2. Check Java record components
+            if (targetClass.isRecord()) {
+                PsiRecordComponent[] components = targetClass.getRecordComponents();
+                if (components.length == argCount) {
+                    for (int i = 0; i < components.length; i++) {
+                        if (fieldName.equals(components[i].getName())) {
+                            return i;
+                        }
+                    }
+                }
+            }
+            // 3. Fallback for Lombok @AllArgsConstructor: match order of non-static instance fields
             int idx = 0;
-            for (PsiField field : enumClass.getFields()) {
+            for (PsiField field : targetClass.getFields()) {
                 if (field instanceof PsiEnumConstant || field.hasModifierProperty(PsiModifier.STATIC)) {
                     continue;
                 }
@@ -2063,38 +3170,44 @@ public final class JavaWrapperPsiParser {
             return null;
         }
 
-        private @NotNull Optional<WrapperSqlIr> buildIr() {
+        private @NotNull Optional<WrapperSqlIr> buildIr(@Nullable PsiFile contextPsiFile) {
             if (terminalResult == null) {
                 return Optional.empty();
             }
             WrapperState ws = terminalResult.wrapperState();
             noteEntityClass(ws.explicitEntityClass);
             EntityMetadata meta = entityMeta();
-            PsiFile file = method.getContainingFile();
+            PsiFile file = contextPsiFile != null ? contextPsiFile : (method != null ? method.getContainingFile() : null);
             VirtualFile vf = file != null ? file.getVirtualFile() : null;
             LogicDeleteConfig logicDeleteConfig = LogicDeleteResolver.resolve(project, meta, vf);
 
-            String namespace = mapperClass.getQualifiedName();
-            if (namespace == null || namespace.isBlank()) {
-                namespace = mapperClass.getName() != null ? mapperClass.getName() : "";
+            String namespace = "";
+            if (mapperClass != null) {
+                namespace = mapperClass.getQualifiedName() != null
+                    ? mapperClass.getQualifiedName()
+                    : (mapperClass.getName() != null ? mapperClass.getName() : "");
+            } else if (meta.entityClass() != null && meta.entityClass().getName() != null) {
+                namespace = meta.entityClass().getName();
             }
             String filePath = vf != null ? vf.getPath() : (file != null ? file.getName() : null);
 
             return Optional.of(new WrapperSqlIr(
                 namespace,
-                method.getName(),
+                statementMethodName,
                 filePath,
                 terminalResult.operation(),
                 meta.tableName(),
                 meta.columns(),
                 ws.explicitSelectColumns,
                 terminalResult.distinct(),
+                ws.insertAssignments,
                 ws.updateAssignments,
                 ws.buildConditions(),
                 ws.groupByColumns,
                 ws.havingSql,
                 ws.orderByItems,
                 ws.limit,
+                ws.pagination,
                 ws.rawLastSql,
                 logicDeleteConfig,
                 javaTypeHints,
@@ -2184,17 +3297,151 @@ public final class JavaWrapperPsiParser {
             return false;
         }
         String text = classType.getPresentableText();
-        return text.contains("Wrapper");
+        return text.contains("Wrapper") || text.equals("Condition") || text.startsWith("Condition<");
     }
 
     private static boolean isWrapperClass(@NotNull PsiClass cls) {
         String name = cls.getName();
-        return name != null && name.contains("Wrapper");
+        String qName = cls.getQualifiedName();
+        return (name != null && name.contains("Wrapper"))
+            || "com.baomidou.mybatisplus.mapper.Condition".equals(qName);
     }
 
     private static boolean isWrapperExpression(@NotNull PsiExpression expr) {
         String text = expr.getText();
-        return text.contains("Wrapper") || text.contains("Wrappers.");
+        return text.contains("Wrapper")
+            || text.contains("Wrappers.")
+            || text.contains("Condition.create")
+            || text.contains("Condition.wrapper")
+            || text.contains("ChainWrappers.")
+            || looksLikeChainStarterExpression(expr);
+    }
+
+    private static boolean looksLikeChainStarterExpression(@NotNull PsiExpression expr) {
+        PsiExpression unwrapped = unwrapParens(expr);
+        if (!(unwrapped instanceof PsiMethodCallExpression outer)) {
+            return false;
+        }
+        List<PsiMethodCallExpression> chain = collectCallChain(outer);
+        if (chain.isEmpty()) {
+            return false;
+        }
+        PsiMethodCallExpression first = chain.get(0);
+        String name = first.getMethodExpression().getReferenceName();
+        if (name == null || !CHAIN_STARTER_METHOD_NAMES.contains(name)) {
+            return false;
+        }
+        if (("update".equals(name) || "query".equals(name)) && first.getArgumentList().getExpressionCount() > 0) {
+            PsiExpression qual = unwrapParens(first.getMethodExpression().getQualifierExpression());
+            return qual != null && "Db".equals(qual.getText());
+        }
+        return true;
+    }
+
+    private static boolean isMapType(@Nullable PsiType type) {
+        if (!(type instanceof PsiClassType classType)) {
+            return false;
+        }
+        PsiClass cls = classType.resolve();
+        if (cls != null) {
+            String qName = cls.getQualifiedName();
+            if ("java.util.Map".equals(qName)) {
+                return true;
+            }
+            PsiClass mapCls = JavaPsiFacade.getInstance(cls.getProject())
+                .findClass("java.util.Map", GlobalSearchScope.allScope(cls.getProject()));
+            if (mapCls != null && cls.isInheritor(mapCls, true)) {
+                return true;
+            }
+        }
+        String text = classType.getPresentableText();
+        return text.startsWith("Map<") || text.startsWith("HashMap<") || text.startsWith("LinkedHashMap<")
+            || "Map".equals(text) || "HashMap".equals(text);
+    }
+
+    private static boolean isPaginationArg(@NotNull PsiExpression rawArg) {
+        PsiExpression arg = unwrapParens(rawArg);
+        return arg != null && isPaginationType(arg.getType());
+    }
+
+    private static boolean isPaginationType(@Nullable PsiType type) {
+        if (!(type instanceof PsiClassType classType)) {
+            return false;
+        }
+        PsiClass cls = classType.resolve();
+        if (cls != null) {
+            Set<PsiClass> visited = new HashSet<>();
+            java.util.Deque<PsiClass> queue = new java.util.ArrayDeque<>();
+            queue.add(cls);
+            while (!queue.isEmpty()) {
+                PsiClass cur = queue.poll();
+                if (cur == null || !visited.add(cur)) {
+                    continue;
+                }
+                String simple = cur.getName() == null ? "" : cur.getName();
+                String qName = cur.getQualifiedName() == null ? "" : cur.getQualifiedName();
+                if (isPaginationClassName(simple, qName)) {
+                    return true;
+                }
+                for (PsiClass sup : cur.getInterfaces()) {
+                    queue.add(sup);
+                }
+                if (cur.getSuperClass() != null) {
+                    queue.add(cur.getSuperClass());
+                }
+            }
+        }
+        String text = classType.getPresentableText();
+        return text.startsWith("IPage") || text.startsWith("Page<") || text.startsWith("PageDTO")
+            || text.equals("Page") || text.equals("RowBounds");
+    }
+
+    private static boolean isRowBoundsType(@Nullable PsiType type) {
+        if (!(type instanceof PsiClassType classType)) {
+            return false;
+        }
+        PsiClass cls = classType.resolve();
+        if (cls != null && "org.apache.ibatis.session.RowBounds".equals(cls.getQualifiedName())) {
+            return true;
+        }
+        return classType.getPresentableText().endsWith("RowBounds");
+    }
+
+    private static boolean isPaginationClassName(@NotNull String simple, @NotNull String qName) {
+        return "org.apache.ibatis.session.RowBounds".equals(qName)
+            || "com.baomidou.mybatisplus.core.metadata.IPage".equals(qName)
+            || "com.baomidou.mybatisplus.extension.plugins.pagination.Page".equals(qName)
+            || "com.baomidou.mybatisplus.extension.plugins.pagination.PageDTO".equals(qName)
+            || "com.baomidou.mybatisplus.plugins.Page".equals(qName)
+            || "IPage".equals(simple)
+            || "RowBounds".equals(simple);
+    }
+
+    public static @NotNull List<String> splitTopLevelCommaColumns(@NotNull String raw) {
+        List<String> parts = new ArrayList<>();
+        int depth = 0;
+        int start = 0;
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (c == '(') {
+                depth++;
+            } else if (c == ')' && depth > 0) {
+                depth--;
+            } else if (c == ',' && depth == 0) {
+                parts.add(raw.substring(start, i).trim());
+                start = i + 1;
+            }
+        }
+        parts.add(raw.substring(start).trim());
+        return parts;
+    }
+
+    private static @NotNull String stripSingleQuotes(@NotNull String s) {
+        String t = s.trim();
+        if (t.length() >= 2 && t.startsWith("'") && t.endsWith("'")) {
+            return t.substring(1, t.length() - 1);
+        }
+        return t;
     }
 
     private static @NotNull Optional<PsiClass> extractWrapperGenericEntity(@Nullable PsiType type) {

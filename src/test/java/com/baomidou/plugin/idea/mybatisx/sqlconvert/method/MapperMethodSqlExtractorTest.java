@@ -595,4 +595,106 @@ public class MapperMethodSqlExtractorTest extends LightJavaCodeInsightFixtureTes
         myFixture.getEditor().getCaretModel().moveToOffset(defOffset);
         assertTrue("Intention must be available inside default Wrapper method", intention.isAvailable(getProject(), myFixture.getEditor(), file));
     }
+
+    public void testStaticFactoryAndValueObjectAccessorEvaluation() {
+        myFixture.addClass("""
+            package com.example.dal;
+            import com.baomidou.mybatisplus.annotation.TableName;
+            @TableName("t_generic_item")
+            public class GenericItemDO {
+                private Long id;
+                private String code;
+                private String tag;
+                public Long getId() { return id; }
+                public String getCode() { return code; }
+                public String getTag() { return tag; }
+            }
+            """);
+        myFixture.addClass("""
+            package com.example.value;
+            public final class ItemCode {
+                private static final String FALLBACK_VALUE = "FALLBACK";
+                public static final ItemCode SPECIAL = new ItemCode("SPECIAL_VAL");
+                private static final ItemCode UNKNOWN = new ItemCode("UNKNOWN");
+                private static final ItemCode DEFAULT_ITEM = of("DEFAULT");
+
+                private final String value;
+
+                public ItemCode(String value) {
+                    this.value = value;
+                }
+
+                public static ItemCode of(String value) {
+                    return new ItemCode(value);
+                }
+
+                public static ItemCode unknown() {
+                    return UNKNOWN;
+                }
+
+                public static ItemCode defaultItem() {
+                    return DEFAULT_ITEM;
+                }
+
+                public static String fallbackCode() {
+                    return FALLBACK_VALUE;
+                }
+
+                public String value() {
+                    return value;
+                }
+            }
+            """);
+        PsiFile file = myFixture.configureByText(
+            "GenericItemMapper.java",
+            """
+            package com.example.mapper;
+            import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+            import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+            import com.example.dal.GenericItemDO;
+            import com.example.value.ItemCode;
+            import java.util.List;
+
+            public interface GenericItemMapper extends BaseMapper<GenericItemDO> {
+                default List<GenericItemDO> findUnknown() {
+                    return selectList(new LambdaQueryWrapper<GenericItemDO>()
+                        .eq(GenericItemDO::getCode, ItemCode.unknown().value()));
+                }
+
+                default List<GenericItemDO> findDefaultViaFactory() {
+                    return selectList(new LambdaQueryWrapper<GenericItemDO>()
+                        .eq(GenericItemDO::getCode, ItemCode.defaultItem().value()));
+                }
+
+                default List<GenericItemDO> findSpecialField() {
+                    return selectList(new LambdaQueryWrapper<GenericItemDO>()
+                        .eq(GenericItemDO::getCode, ItemCode.SPECIAL.value()));
+                }
+
+                default List<GenericItemDO> findFallbackMethod() {
+                    return selectList(new LambdaQueryWrapper<GenericItemDO>()
+                        .eq(GenericItemDO::getTag, ItemCode.fallbackCode()));
+                }
+            }
+            """
+        );
+        PsiClass cls = ((PsiJavaFile) file).getClasses()[0];
+
+        assertConstantResolved(cls, "findUnknown", "code = 'UNKNOWN'");
+        assertConstantResolved(cls, "findDefaultViaFactory", "code = 'DEFAULT'");
+        assertConstantResolved(cls, "findSpecialField", "code = 'SPECIAL_VAL'");
+        assertConstantResolved(cls, "findFallbackMethod", "tag = 'FALLBACK'");
+    }
+
+    private void assertConstantResolved(PsiClass mapperClass, String methodName, String expectedSqlFragment) {
+        PsiMethod method = mapperClass.findMethodsByName(methodName, false)[0];
+        Optional<WrapperSqlIr> irOpt = JavaWrapperPsiParser.parse(method);
+        assertTrue("Expected parsed IR for " + methodName, irOpt.isPresent());
+        assertTrue("Expected no fallback warnings for " + methodName + ", got: " + irOpt.get().warnings(),
+            irOpt.get().warnings().isEmpty());
+        MapperMethodSqlExtractor.ExtractedTarget target = MapperMethodSqlExtractor.extract(getProject(), method);
+        assertNotNull("Expected extracted target for " + methodName, target);
+        String xml = target.source().getRawXmlBody();
+        assertTrue("Expected '" + expectedSqlFragment + "' in: " + xml, xml.contains(expectedSqlFragment));
+    }
 }
