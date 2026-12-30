@@ -59,11 +59,14 @@ import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ExcelColumnHeaderR
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.ResultExcelExporter;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.SqlColumnCommentQueryHelper;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.extractor.SqlColumnOriginResolver;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.CallerRunSqlLineMarkerProvider;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.ConvertXmlToSqlAction;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.ConvertXmlToSqlIntention;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.MapperXmlSqlInlayHintsProvider;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.PsiXmlStatementExtractor;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.ide.SqlVariableSessionStore;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.CallerSqlExtractor;
+import com.baomidou.plugin.idea.mybatisx.sqlconvert.method.KotlinCallerSqlSupport;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.DataSourceRanker;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.JdbcUrlParser;
 import com.baomidou.plugin.idea.mybatisx.sqlconvert.match.SpringConfigDataSourceScanner;
@@ -661,7 +664,10 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
             SpringConfigDataSourceScanner.class,
             XmlDataSourceContext.class,
             XmlDataSourceContextResolver.class,
-            DataSourceRanker.class
+            DataSourceRanker.class,
+            CallerSqlExtractor.class,
+            KotlinCallerSqlSupport.class,
+            CallerRunSqlLineMarkerProvider.class
         };
         for (Class<?> clazz : coreClasses) {
             String resource = "/" + clazz.getName().replace('.', '/') + ".class";
@@ -671,6 +677,10 @@ public class SqlConvertPluginIntegrationTest extends LightJavaCodeInsightFixture
                 assertFalse(
                     clazz.getName() + " must not reference com/intellij/database/ directly (breaks Community Edition)",
                     latin1.contains("com/intellij/database/")
+                );
+                assertFalse(
+                    clazz.getName() + " must not reference org/jetbrains/kotlin/ directly (breaks when Kotlin plugin disabled)",
+                    latin1.contains("org/jetbrains/kotlin/")
                 );
             }
         }
